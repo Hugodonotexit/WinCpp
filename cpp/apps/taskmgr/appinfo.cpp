@@ -64,7 +64,7 @@ struct AppInfos::State {
         int icon = 0;
     };
     struct Running {
-        std::wstring name, path; // the name tells a reused pid from the process that had it
+        std::wstring name, path, user; // the name tells a reused pid from the process that had it
     };
     HWND owner = nullptr;
     UINT message = 0;
@@ -143,8 +143,9 @@ void AppInfos::fill(std::span<Proc> procs) {
         alive.insert(p.pid);
         auto running = s.paths.find(p.pid);
         if (running == s.paths.end() || running->second.name != p.name) {
-            running = s.paths.insert_or_assign(p.pid, State::Running{p.name, exe_path(p.pid).value_or(std::wstring())}).first;
+            running = s.paths.insert_or_assign(p.pid, State::Running{p.name, exe_path(p.pid).value_or(std::wstring()), process_user(p.pid).value_or(std::wstring())}).first;
         }
+        p.user = running->second.user;
         p.path = running->second.path;
         if (p.path.empty()) {
             continue; // a protected process: no file to read

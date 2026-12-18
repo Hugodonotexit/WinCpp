@@ -36,6 +36,7 @@ struct Proc {
     std::uint64_t memory = 0, commit = 0;
     std::uint32_t threads = 0, handles = 0;
     std::wstring path, description; // of the program's file; empty until the window has found them out
+    std::wstring user;              // the account it runs as; empty when Windows does not tell
 };
 
 /// Remembers the previous snapshot, so that the next one gives rates.
@@ -76,7 +77,7 @@ struct Row {
 };
 
 /// `performance` is no table: it has no columns and no rows.
-enum class Page { processes, performance, details, services, startup };
+enum class Page { processes, performance, history, startup, users, details, services };
 struct ColumnInfo {
     const wchar_t* name; // English; the window translates the ones that need it
     int width;

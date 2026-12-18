@@ -1,8 +1,10 @@
 // What the task manager asks of Windows and does to processes.
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "procs.h"
@@ -21,6 +23,18 @@ wchar_t decimal_point() noexcept;
 
 /// The full path of a process's exe; nothing for a protected process.
 std::optional<std::wstring> exe_path(std::uint32_t pid);
+/// The account a process runs as ("PC\\name"); nothing for a process Windows does not let us look into.
+std::optional<std::wstring> process_user(std::uint32_t pid);
+
+/// The file of the App history page; nothing when the user's data folder is not known.
+std::optional<std::filesystem::path> history_path();
+/// Adds text to the end of a file, creating it (and its folder) when it is not there.
+bool append_text(const std::filesystem::path& file, std::string_view text) noexcept;
+/// Seconds since 1970 UTC.
+std::int64_t unix_now() noexcept;
+/// The user's short local date and time for such a moment.
+std::wstring local_time_text(std::int64_t unix_seconds);
+
 /// Ends the process. The value is the Windows error code, 0 on success.
 unsigned long end_process(std::uint32_t pid) noexcept;
 /// `priority_class` is one of Windows' *_PRIORITY_CLASS values.

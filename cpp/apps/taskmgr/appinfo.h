@@ -22,7 +22,7 @@ public:
     AppInfos(const AppInfos&) = delete;
     AppInfos& operator=(const AppInfos&) = delete;
 
-    /// Fills `path` and `description` of each process from what is known and asks the worker for the rest.
+    /// Fills `path`, `user` and `description` of each process from what is known and asks the worker for the rest.
     void fill(std::span<Proc> procs);
     /// Takes over what the worker has read. True when anything came.
     bool collect();

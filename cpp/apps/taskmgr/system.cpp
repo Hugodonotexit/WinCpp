@@ -62,6 +62,66 @@ std::optional<std::wstring> exe_path(std::uint32_t pid) {
     return path;
 }
 
+std::optional<std::wstring> process_user(std::uint32_t pid) {
+    const wil::unique_process_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    wil::unique_handle token;
+    if (!process || !OpenProcessToken(process.get(), TOKEN_QUERY, &token)) {
+        return std::nullopt;
+    }
+    alignas(TOKEN_USER) std::byte buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE] = {};
+    DWORD used = 0;
+    if (!GetTokenInformation(token.get(), TokenUser, buffer, sizeof(buffer), &used)) {
+        return std::nullopt;
+    }
+    wchar_t name[257] = {}, domain[257] = {};
+    DWORD name_size = 257, domain_size = 257;
+    SID_NAME_USE use = SidTypeUnknown;
+    if (!LookupAccountSidW(nullptr, reinterpret_cast<const TOKEN_USER*>(buffer)->User.Sid, name, &name_size, domain, &domain_size, &use)) {
+        return std::nullopt;
+    }
+    return domain[0] != L'\0' ? std::wstring(domain) + L"\\" + name : std::wstring(name);
+}
+
+std::optional<std::filesystem::path> history_path() {
+    wchar_t local[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        return std::nullopt;
+    }
+    return std::filesystem::path(local) / L"WinCpp" / L"taskmgr-history.tsv";
+}
+
+bool append_text(const std::filesystem::path& file, std::string_view text) noexcept {
+    std::error_code ignored;
+    std::filesystem::create_directories(file.parent_path(), ignored);
+    const wil::unique_hfile out(CreateFileW(file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    DWORD written = 0;
+    return out && WriteFile(out.get(), text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size();
+}
+
+std::int64_t unix_now() noexcept {
+    FILETIME now = {};
+    GetSystemTimeAsFileTime(&now);
+    const std::uint64_t ticks = (static_cast<std::uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    return static_cast<std::int64_t>(ticks / 10'000'000ULL) - 11'644'473'600LL;
+}
+
+std::wstring local_time_text(std::int64_t unix_seconds) {
+    if (unix_seconds < 0 || unix_seconds > 400'000'000'000LL) {
+        return {};
+    }
+    const std::uint64_t ticks = (static_cast<std::uint64_t>(unix_seconds) + 11'644'473'600ULL) * 10'000'000ULL;
+    const FILETIME utc = {static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
+    SYSTEMTIME universal = {}, local = {};
+    if (!FileTimeToSystemTime(&utc, &universal) || !SystemTimeToTzSpecificLocalTime(nullptr, &universal, &local)) {
+        return {};
+    }
+    wchar_t date[64] = {}, time[64] = {};
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &local, nullptr, date, 64, nullptr);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, time, 64);
+    return std::wstring(date) + L"  " + time;
+}
+
 unsigned long end_process(std::uint32_t pid) noexcept {
     const wil::unique_process_handle process(OpenProcess(PROCESS_TERMINATE, FALSE, pid));
     if (!process) {

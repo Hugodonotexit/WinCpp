@@ -1,11 +1,14 @@
 // wincpp-taskmgr: what runs and what it costs. Processes (one line per program), Details (one per process),
-// Performance (a minute of graphs), Services and Startup. The process pages refresh every second; search and sorting work on every page.
+// Performance (a minute of graphs), App history (a line a minute), Startup, Users, Services. The process pages refresh every second; search and sorting work on every page.
 #include <algorithm>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <wincpp/config.h>
+#include <wincpp/files.h>
 #include <wincpp/processes.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
@@ -20,6 +23,7 @@
 #include "sampler.h"
 #include "system.h"
 #include "tables.h"
+#include "usage.h"
 
 using namespace wincpp;
 using namespace wincpp::ui;
@@ -42,14 +46,15 @@ struct PageTab {
     tmg::Page page;
     Text name;
 };
-constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes}, {tmg::Page::performance, Text::tm_performance}, {tmg::Page::details, Text::tm_details}, {tmg::Page::services, Text::tm_services},
-    {tmg::Page::startup, Text::tm_startup}};
+constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes}, {tmg::Page::performance, Text::tm_performance}, {tmg::Page::history, Text::tm_history},
+    {tmg::Page::startup, Text::tm_startup}, {tmg::Page::users, Text::tm_users}, {tmg::Page::details, Text::tm_details}, {tmg::Page::services, Text::tm_services}};
 
 struct State {
     HWND main = nullptr, list = nullptr, search = nullptr, status = nullptr, perf = nullptr;
     std::unique_ptr<tmg::Sampler> sampler;
     std::unique_ptr<tmg::AppInfos> infos;
     HWND tabs[std::size(kPages)] = {};
+    HIMAGELIST no_icons = nullptr;
     HMENU menus[std::size(kPages)] = {}; // one per page, built once; the window owns only the one it shows
     tmg::Page page = tmg::Page::processes;
     int sort_column = 1;
@@ -59,6 +64,10 @@ struct State {
     std::vector<tmg::Proc> procs;
     std::vector<tmg::Service> services;
     std::vector<tmg::StartupItem> startup;
+    std::vector<tmg::Minute> minutes; // the App history log, oldest first
+    tmg::MinuteMeter meter;
+    std::optional<std::filesystem::path> log; // no value: the log is not written (no folder, or a file of a newer version)
+    bool log_foreign = false;
     std::vector<tmg::Row> rows; // what the list shows; it asks for the cells
     tmg::Words words;
     wchar_t point = L'.';
@@ -73,7 +82,8 @@ bool process_page() {
 std::wstring column_title(std::wstring_view name) {
     static constexpr std::pair<std::wstring_view, Text> kNames[] = {{L"Name", Text::tm_col_name}, {L"CPU", Text::tm_col_cpu}, {L"Memory", Text::tm_col_memory},
         {L"Disk", Text::tm_col_disk}, {L"Commit", Text::tm_col_commit}, {L"Threads", Text::tm_col_threads}, {L"Handles", Text::tm_col_handles},
-        {L"Description", Text::tm_col_description}, {L"Status", Text::tm_col_status}, {L"Command", Text::tm_col_command}, {L"Source", Text::tm_col_source}};
+        {L"Description", Text::tm_col_description}, {L"Status", Text::tm_col_status}, {L"Command", Text::tm_col_command}, {L"Source", Text::tm_col_source},
+        {L"User", Text::tm_col_user}, {L"Processes", Text::tm_processes}, {L"Time", Text::tm_col_time}, {L"Busiest program", Text::tm_col_busiest}};
     for (const auto& [english, key] : kNames) {
         if (english == name) {
             return std::wstring(t(key));
@@ -110,9 +120,59 @@ std::vector<tmg::Row> build_rows() {
     case tmg::Page::details: return tmg::detail_rows(g.procs, g.point);
     case tmg::Page::services: return tmg::service_rows(g.services, g.words);
     case tmg::Page::startup: return tmg::startup_rows(g.startup, g.words);
+    case tmg::Page::users: return tmg::user_rows(g.procs, t(Text::tm_system_user), g.point);
+    case tmg::Page::history: return tmg::history_rows(g.minutes, tmg::local_time_text, g.point);
     case tmg::Page::performance: break;
     }
     return {};
+}
+
+/// Reads the App history log. A file of a version this program does not know is left alone and not added to.
+void load_log() {
+    g.log = tmg::history_path();
+    if (!g.log) {
+        return;
+    }
+    const auto bytes = read_file(*g.log);
+    if (!bytes) {
+        g.log.reset(); // unreadable: do not write over it
+        return;
+    }
+    const std::string content = bytes.value().value_or(std::string());
+    auto minutes = tmg::read_log(content);
+    if (!minutes) {
+        g.log.reset();
+        g.log_foreign = true;
+        return;
+    }
+    g.minutes = std::move(*minutes);
+    // a file that has outgrown a week by a day is cut back; one without the header (new or empty) gets it
+    const auto lines = static_cast<std::size_t>(std::count(content.begin(), content.end(), '\n'));
+    if (lines > tmg::kLogLimit + 1440) {
+        (void)write_file_atomic(*g.log, tmg::write_log(g.minutes));
+    } else if (content.empty()) {
+        (void)tmg::append_text(*g.log, tmg::kLogHeader);
+    }
+}
+
+void show();
+
+/// A second more for the App history; every sixtieth makes a line.
+void count_minute(float cpu) {
+    auto minute = g.meter.add(cpu, static_cast<float>(tmg::memory_percent()), g.procs, tmg::unix_now());
+    if (!minute) {
+        return;
+    }
+    if (g.log) {
+        (void)tmg::append_text(*g.log, tmg::log_line(*minute));
+    }
+    g.minutes.push_back(std::move(*minute));
+    if (g.minutes.size() > tmg::kLogLimit) {
+        g.minutes.erase(g.minutes.begin());
+    }
+    if (g.page == tmg::Page::history) {
+        show();
+    }
 }
 
 /// Builds the rows of the current page from the data at hand.
@@ -149,8 +209,12 @@ void refresh(bool all) {
         }
     }
     const std::wstring status = tf<Text::tm_status>(std::to_wstring(g.procs.size()), tmg::format_cpu(std::min(cpu, 100.0F), g.point), std::to_wstring(tmg::memory_percent()));
-    if (text(g.status) != status) {
+    const bool notice = g.page == tmg::Page::history && g.log_foreign; // the status line says why the page is empty
+    if (!notice && text(g.status) != status) {
         set_text(g.status, status);
+    }
+    if (!samples.empty()) {
+        count_minute(cpu);
     }
     if (g.page == tmg::Page::performance) {
         return;
@@ -160,7 +224,7 @@ void refresh(bool all) {
     } else if (g.page == tmg::Page::startup && all) {
         g.startup = tmg::startup_items(); // only on request: it walks the registry and two folders
     }
-    if (process_page() || g.page == tmg::Page::services || all) {
+    if (process_page() || g.page == tmg::Page::services || g.page == tmg::Page::users || all) {
         show();
     }
 }
@@ -218,12 +282,16 @@ void open_page(tmg::Page page) {
     g.rows.clear();
     set_row_count(g.list, 0);
     const bool table = page != tmg::Page::performance;
-    // only the process pages have icons; with the image list set, the others would keep an empty gap for one
-    SendMessageW(g.list, LVM_SETIMAGELIST, LVSIL_SMALL, reinterpret_cast<LPARAM>(g.infos && process_page() ? g.infos->icons() : nullptr));
+    // only the process pages have icons. The others get a list of 1 pixel: a list view that had icons once keeps
+    // the gap for them when it is given none
+    SendMessageW(g.list, LVM_SETIMAGELIST, LVSIL_SMALL, reinterpret_cast<LPARAM>(g.infos && process_page() ? g.infos->icons() : g.no_icons));
     ShowWindow(g.list, table ? SW_SHOW : SW_HIDE);
     ShowWindow(g.search, table ? SW_SHOW : SW_HIDE);
     ShowWindow(g.perf, table ? SW_HIDE : SW_SHOW);
     set_columns();
+    if (page == tmg::Page::history && g.log_foreign) {
+        set_text(g.status, t(Text::tm_history_foreign));
+    }
     for (std::size_t i = 0; i < std::size(kPages); ++i) {
         if (kPages[i].page == page) {
             show_menu(g.main, g.menus[i]);
@@ -368,6 +436,8 @@ void create(HWND h) {
     g.perf = tmg::create_perf_view(h, g.point);
     g.sampler = std::make_unique<tmg::Sampler>();
     g.infos = std::make_unique<tmg::AppInfos>(h, kInfoMessage);
+    g.no_icons = ImageList_Create(1, 1, ILC_COLOR32, 1, 1);
+    load_log();
     open_page(tmg::Page::processes);
     SetTimer(h, kTimer, 1000, nullptr);
 }
@@ -461,7 +531,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE: {
         const SIZE c = client(h);
         const int width = static_cast<int>(c.cx), height = static_cast<int>(c.cy);
-        const int top = px(36), bottom = px(26), tab = px(120);
+        const int top = px(36), bottom = px(26), tab = px(112);
         for (std::size_t i = 0; i < std::size(kPages); ++i) {
             place(g.tabs[i], px(4) + static_cast<int>(i) * tab, px(2), tab - px(4), top - px(4));
         }
@@ -476,8 +546,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetFocus(g.page == tmg::Page::performance ? g.perf : g.list);
         return 0;
     case WM_TIMER:
-        if (wp == kTimer && !IsIconic(h)) {
-            refresh(false);
+        if (wp == kTimer) {
+            refresh(false); // minimized too: the graphs and the App history go on
         }
         return 0;
     case kInfoMessage:
@@ -509,7 +579,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     apply_configured_language();
-    const HWND main = window(L"WinCppTaskManager", t(Text::tm_title), 900, 600, window_proc);
+    const HWND main = window(L"WinCppTaskManager", t(Text::tm_title), 1040, 640, window_proc);
     const Key keys[] = {{false, VK_F5, kRefresh}};
     return run(main, keys);
 }
