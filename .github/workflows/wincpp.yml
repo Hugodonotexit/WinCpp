@@ -37,4 +37,5 @@ jobs:
             cpp/build/release/bin/wincpp-notify.exe
             cpp/build/release/bin/wincpp-player.exe
             cpp/build/release/bin/wincpp-disks.exe
+            cpp/build/release/bin/wincpp-taskmgr.exe
             cpp/build/release/bin/wincpp-photo.exe

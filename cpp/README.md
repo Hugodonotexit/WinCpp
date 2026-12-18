@@ -20,6 +20,7 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 | `apps/notify/` | `wincpp-notify`: a notification card in the screen corner, and the notification centre with its history |
 | `apps/player/` | `wincpp-player`: audio and video with the codecs Windows has, playlists, `.srt` subtitles |
 | `apps/disks/` | `wincpp-disks`: disks, partitions and volumes; never changes the system drive, and asks for the letter to be typed before it destroys anything |
+| `apps/taskmgr/` | `wincpp-taskmgr`: task manager; so far the Processes and Details pages |
 | `apps/purge/` | `wincpp-purge`: removes bundled Store apps and telemetry tasks for good (no undo, by design) |
 | `tests/` | Catch2 tests; `tests/fuzz/` has libFuzzer targets for the MFT and journal parsers |
 | `scripts/` | `build.ps1` (configure, build, test), `gen-texts.ps1` (language files to a header) |

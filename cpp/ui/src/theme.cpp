@@ -226,6 +226,7 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
     const RECT rc = c.rc;
     const auto old = wil::SelectObject(c.hdc, reinterpret_cast<HFONT>(SendMessageW(h, WM_GETFONT, 0, 0)));
     switch (kind) {
+    case Kind::page:
     case Kind::tab: {
         const Colour strip = strip_colour();
         fill(c.hdc, rc, strip);
@@ -236,8 +237,8 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
             round_rect(c.hdc, RECT{rc.left, rc.top, rc.right, rc.bottom - px(4)}, radius, mix(strip, p.bg, level * 0.8f));
         }
         const Colour ink = active ? p.text : mix(p.dim, p.text, level);
-        label(c.hdc, caption, RECT{rc.left + px(12), rc.top, rc.right - px(30), rc.bottom}, ink, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
-        if (active || level > 0.0f) {
+        label(c.hdc, caption, RECT{rc.left + px(12), rc.top, rc.right - (kind == Kind::tab ? px(30) : px(12)), rc.bottom}, ink, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (kind == Kind::tab && (active || level > 0.0f)) {
             glyph(c.hdc, L"\uE8BB", RECT{rc.right - px(30), rc.top, rc.right - px(8), rc.bottom}, p.dim, 7);
         }
         break;

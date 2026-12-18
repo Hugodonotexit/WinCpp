@@ -64,7 +64,8 @@ HMENU make_menu(std::span<const Menu> menus);
 void popup(HMENU menu, HWND owner, int x, int y);
 
 /// How the theme paints a push button.
-enum class Kind { normal = 0, tab = 1, flat = 2, flat_strip = 3, accent = 4 };
+/// `tab` is a document tab with a close cross; `page` looks the same without it, for the pages of one window.
+enum class Kind { normal = 0, tab = 1, flat = 2, flat_strip = 3, accent = 4, page = 5 };
 void set_kind(HWND button, Kind kind);
 /// Marks a button as the chosen one of its group (the current tab, the current mode).
 void set_active(HWND button, bool active);
@@ -89,8 +90,16 @@ float hover_level(HWND h, bool hot);
 struct Column {
     std::wstring name;
     int width; // logical pixels
+    bool right = false; // numbers: aligned to the right
 };
 HWND list(HWND parent, UINT id, std::span<const Column> columns);
+/// A list that holds no rows itself: it asks for each visible cell with LVN_GETDISPINFOW. For tables that change
+/// every second; refresh one with set_row_count.
+HWND virtual_list(HWND parent, UINT id, std::span<const Column> columns);
+/// How many rows a virtual list has now; the visible ones are asked for again. Selection and scroll position stay.
+void set_row_count(HWND list, std::size_t rows);
+/// The sort arrow in the header of `column`; no arrow anywhere else.
+void show_sort(HWND list, int column, bool descending);
 void add_row(HWND list, std::span<const std::wstring> cells);
 void clear_list(HWND list);
 std::optional<std::size_t> selected_row(HWND list);

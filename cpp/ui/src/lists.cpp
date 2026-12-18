@@ -5,19 +5,53 @@
 
 namespace wincpp::ui {
 
-HWND list(HWND parent, UINT id, std::span<const Column> columns) {
-    const HWND h = ctl(parent, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, WS_EX_CLIENTEDGE, id);
+namespace {
+
+HWND make_list(HWND parent, UINT id, std::span<const Column> columns, DWORD extra) {
+    const HWND h = ctl(parent, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | extra, WS_EX_CLIENTEDGE, id);
     SendMessageW(h, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     int index = 0;
     for (const Column& column : columns) {
         std::wstring name = column.name;
         LVCOLUMNW c = {};
-        c.mask = LVCF_TEXT | LVCF_WIDTH;
+        c.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
+        c.fmt = column.right ? LVCFMT_RIGHT : LVCFMT_LEFT; // the first column is always left: the list view insists
         c.cx = px(column.width);
         c.pszText = name.data();
         SendMessageW(h, LVM_INSERTCOLUMNW, static_cast<WPARAM>(index++), reinterpret_cast<LPARAM>(&c));
     }
     return h;
+}
+
+} // namespace
+
+HWND list(HWND parent, UINT id, std::span<const Column> columns) {
+    return make_list(parent, id, columns, 0);
+}
+
+HWND virtual_list(HWND parent, UINT id, std::span<const Column> columns) {
+    return make_list(parent, id, columns, LVS_OWNERDATA);
+}
+
+void set_row_count(HWND h, std::size_t rows) {
+    SendMessageW(h, LVM_SETITEMCOUNT, rows, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
+    InvalidateRect(h, nullptr, FALSE);
+}
+
+void show_sort(HWND h, int column, bool descending) {
+    const HWND header = reinterpret_cast<HWND>(SendMessageW(h, LVM_GETHEADER, 0, 0));
+    const int count = static_cast<int>(SendMessageW(header, HDM_GETITEMCOUNT, 0, 0));
+    for (int i = 0; i < count; ++i) {
+        HDITEMW item = {};
+        item.mask = HDI_FORMAT;
+        if (SendMessageW(header, HDM_GETITEMW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&item))) {
+            item.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+            if (i == column) {
+                item.fmt |= descending ? HDF_SORTDOWN : HDF_SORTUP;
+            }
+            SendMessageW(header, HDM_SETITEMW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&item));
+        }
+    }
 }
 
 void add_row(HWND h, std::span<const std::wstring> cells) {
