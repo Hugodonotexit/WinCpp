@@ -14,7 +14,11 @@ constexpr Component kComponents[] = {
     {L"du", L"wincpp-du.exe", Text::comp_du},
     {L"diskmap", L"wincpp-diskmap.exe", Text::comp_diskmap},
     {L"purge", L"wincpp-purge.exe", Text::comp_purge},
+    {L"debloat", L"wincpp-debloat.exe", Text::comp_debloat},
     {L"photo", L"wincpp-photo.exe", Text::comp_photo},
+    {L"calc", L"wincpp-calc.exe", Text::comp_calc},
+    {L"notepad", L"wincpp-notepad.exe", Text::comp_notepad},
+    {L"regedit", L"wincpp-regedit.exe", Text::comp_regedit},
 };
 
 Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {
@@ -27,6 +31,29 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
     }
     // the key's default value: Win+R and `start` find the exe by its name
     return journal.set_reg(layout.app_path_key(c), L"", reg_sz(target.native()));
+}
+
+
+/// Plays back every journal wincpp-debloat wrote (tweaks-<group>.journal, see apps/debloat/rules.h).
+Result<void> undo_tweaks(const Layout& layout) {
+    std::error_code ec;
+    std::vector<std::filesystem::path> found;
+    for (const auto& entry : std::filesystem::directory_iterator(layout.root / L"journal", ec)) {
+        const std::wstring name = entry.path().filename().native();
+        if (name.starts_with(L"tweaks-") && name.ends_with(L".journal")) {
+            found.push_back(entry.path());
+        }
+    }
+    for (const std::filesystem::path& file : found) {
+        auto journal = journal::Journal::open(file);
+        if (!journal) {
+            return journal.error();
+        }
+        if (const auto r = journal.value().undo(); !r) {
+            return r;
+        }
+    }
+    return {};
 }
 
 } // namespace
@@ -95,6 +122,12 @@ Result<void> install(const Component& c, const Layout& layout) {
 Result<void> uninstall(const Component& c, const Layout& layout) {
     if (!is_installed(c, layout)) {
         return Error{tf<Text::inst_not_installed>(c.id)};
+    }
+    if (c.id == L"debloat") {
+        // what the program changed goes back before the program does: without it nobody could undo its tweaks
+        if (const auto r = undo_tweaks(layout); !r) {
+            return r;
+        }
     }
     auto journal = journal::Journal::open(layout.journal(c));
     if (!journal) {

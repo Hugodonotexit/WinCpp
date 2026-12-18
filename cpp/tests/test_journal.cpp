@@ -2,6 +2,7 @@
 
 #include <wincpp/journal.h>
 #include <wincpp/text.h>
+#include <wincpp/textblock.h>
 
 #include "helpers.h"
 
@@ -192,4 +193,98 @@ TEST_CASE("recording goes on after a cut-off record, and a damaged journal chang
     CHECK_FALSE(reg_read(key.path, L"W").value().has_value()); // not recorded, so not written
     CHECK_FALSE(journal.value().undo());
     CHECK(std::filesystem::exists(file)); // kept for a person to look at
+}
+
+TEST_CASE("task, exclusion and block records read back the same", "[journal]") {
+    const Entry entries[] = {
+        TaskEntry{LR"(\Mozilla\Firefox Background Update 30)", true},
+        TaskEntry{LR"(\X)", false},
+        NewTaskEntry{LR"(\WinCpp\Update apps)"},
+        DefenderEntry{defender::Kind::path, LR"(C:\Users\Имя\.cargo)"},
+        DefenderEntry{defender::Kind::process, L"cl.exe"},
+        BlockEntry{LR"(C:\Windows\System32\drivers\etc\hosts)", L"# >>> a\tb >>>", L"# <<< 100% <<<"},
+    };
+    for (const Entry& entry : entries) {
+        CHECK(round_trip(entry) == entry);
+    }
+    CHECK(*to_line(Entry{TaskEntry{L"\\X", false}}) == "task\t\\X\toff");
+    CHECK(*to_line(Entry{DefenderEntry{defender::Kind::process, L"cl.exe"}}) == "mpx\tproc\tcl.exe");
+
+    CHECK_FALSE(to_line(Entry{TaskEntry{L"", true}}));
+    CHECK_FALSE(to_line(Entry{NewTaskEntry{L""}}));
+    CHECK_FALSE(to_line(Entry{DefenderEntry{defender::Kind::path, L""}}));
+    CHECK_FALSE(to_line(Entry{BlockEntry{L"C:\\hosts", L"", L"end"}}));
+    for (const char* bad : {"task\t\\X", "task\t\\X\tmaybe", "task\t\\X\ton\textra", "newtask", "mpx\tfile\tx", "mpx\tpath\t", "mpx\tpath",
+                            "block\tC:\\hosts\tbegin", "block\tC:\\hosts\t\tend", "block\tC:\\hosts\ta\tb\tc"}) {
+        INFO(bad);
+        CHECK_FALSE(parse_line(bad));
+    }
+
+    CHECK(same_target(TaskEntry{L"\\A", true}, TaskEntry{L"\\a", false}));
+    CHECK_FALSE(same_target(TaskEntry{L"\\A", true}, NewTaskEntry{L"\\A"}));
+    CHECK(same_target(DefenderEntry{defender::Kind::path, L"C:\\X"}, DefenderEntry{defender::Kind::path, L"c:\\x"}));
+    CHECK_FALSE(same_target(DefenderEntry{defender::Kind::path, L"x"}, DefenderEntry{defender::Kind::process, L"x"}));
+}
+
+TEST_CASE("a block added to a file is cut out by undo, and the user's later lines stay", "[journal][system]") {
+    const test::TempDir dir;
+    const auto file = dir.path / L"journal" / L"x.journal";
+    const auto hosts = dir.path / L"hosts";
+    test::write_text(hosts, "127.0.0.1 localhost\r\n");
+    auto journal = Journal::open(file);
+    REQUIRE(journal);
+
+    REQUIRE(journal.value().add_text_block(hosts, "# >>> t >>>", "0.0.0.0 a.example\r\n", "# <<< t <<<"));
+    CHECK(test::read_text(hosts) == "127.0.0.1 localhost\r\n\r\n# >>> t >>>\r\n0.0.0.0 a.example\r\n# <<< t <<<\r\n");
+    REQUIRE(journal.value().add_text_block(hosts, "# >>> t >>>", "0.0.0.0 b.example\r\n", "# <<< t <<<")); // already there
+    CHECK(test::read_text(hosts).find("b.example") == std::string::npos);
+    CHECK(journal.value().entries().value().size() == 1);
+
+    test::write_text(hosts, test::read_text(hosts) + "10.0.0.1 nas\r\n");
+    REQUIRE(journal.value().undo());
+    CHECK(test::read_text(hosts) == "127.0.0.1 localhost\r\n10.0.0.1 nas\r\n");
+    CHECK_FALSE(std::filesystem::exists(file));
+}
+
+TEST_CASE("undo of a block is content when the file or the block is gone", "[journal][system]") {
+    const test::TempDir dir;
+    const auto hosts = dir.path / L"hosts";
+    auto journal = Journal::open(dir.path / L"journal" / L"x.journal");
+    REQUIRE(journal);
+    REQUIRE(journal.value().add_text_block(hosts, "# b", "x\r\n", "# e")); // the file did not exist
+    CHECK(test::read_text(hosts) == "# b\r\nx\r\n# e\r\n");
+    std::filesystem::remove(hosts);
+    REQUIRE(journal.value().undo());
+    CHECK_FALSE(std::filesystem::exists(hosts));
+}
+
+TEST_CASE("a journal without a record is thrown away, one with a record is kept", "[journal][system]") {
+    const test::TempDir dir;
+    const test::TempKey key;
+    const auto file = dir.path / L"journal" / L"x.journal";
+    {
+        auto journal = Journal::open(file);
+        REQUIRE(journal);
+        CHECK(std::filesystem::exists(file));
+        journal.value().discard_if_empty();
+        CHECK_FALSE(std::filesystem::exists(file));
+        CHECK_FALSE(std::filesystem::exists(file.parent_path()));
+    }
+    auto journal = Journal::open(file);
+    REQUIRE(journal);
+    REQUIRE(journal.value().set_reg(key.path, L"V", reg_dword(1)));
+    journal.value().discard_if_empty();
+    CHECK(std::filesystem::exists(file));
+    REQUIRE(journal.value().undo());
+}
+
+TEST_CASE("a task that does not exist is not recorded and not changed", "[journal][system]") {
+    const test::TempDir dir;
+    auto journal = Journal::open(dir.path / L"journal" / L"x.journal");
+    REQUIRE(journal);
+    CHECK_FALSE(journal.value().set_task_enabled(LR"(\WinCppTests\no such task)", false));
+    CHECK(journal.value().entries().value().empty());
+    // restoring a record of a task that is gone since has nothing to do
+    CHECK(restore(Entry{TaskEntry{LR"(\WinCppTests\no such task)", true}}));
+    CHECK(restore(Entry{NewTaskEntry{LR"(\WinCppTests\no such task)"}}));
 }

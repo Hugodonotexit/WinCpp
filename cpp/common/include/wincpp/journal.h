@@ -10,6 +10,10 @@
 //   svc  <name> <mode>                    undo sets this start mode
 //   file <path>                           a file we put there: undo deletes it
 //   dir  <path>                           a folder we created: undo removes it if it is empty
+//   task <path> on|off                    a scheduled task's enabled flag before: undo sets it
+//   newtask <path>                        a scheduled task we created: undo deletes it
+//   mpx  path|proc <value>                a Defender exclusion we added: undo removes it
+//   block <file> <begin> <end>            a marked block we added to a text file: undo cuts it out
 // A last line without its line end was cut off by a crash before the change it describes: it is ignored.
 #pragma once
 #include <cstddef>
@@ -20,9 +24,11 @@
 #include <variant>
 #include <vector>
 
+#include <wincpp/defender.h>
 #include <wincpp/registry.h>
 #include <wincpp/result.h>
 #include <wincpp/services.h>
+#include <wincpp/tasks.h>
 
 namespace wincpp::journal {
 
@@ -50,7 +56,25 @@ struct DirEntry {
     std::wstring path;
     bool operator==(const DirEntry&) const = default;
 };
-using Entry = std::variant<RegEntry, KeyEntry, SvcEntry, FileEntry, DirEntry>;
+struct TaskEntry {
+    std::wstring path;
+    bool enabled = true;
+    bool operator==(const TaskEntry&) const = default;
+};
+struct NewTaskEntry {
+    std::wstring path;
+    bool operator==(const NewTaskEntry&) const = default;
+};
+struct DefenderEntry {
+    defender::Kind kind = defender::Kind::path;
+    std::wstring value;
+    bool operator==(const DefenderEntry&) const = default;
+};
+struct BlockEntry {
+    std::wstring file, begin, end; // the markers are whole lines of the file
+    bool operator==(const BlockEntry&) const = default;
+};
+using Entry = std::variant<RegEntry, KeyEntry, SvcEntry, FileEntry, DirEntry, TaskEntry, NewTaskEntry, DefenderEntry, BlockEntry>;
 
 /// The record without its line end. No value when it could not be read back the same (then the change must not be made).
 std::optional<std::string> to_line(const Entry& entry);
@@ -82,6 +106,14 @@ public:
     Result<void> make_dir(const std::filesystem::path& dir);
     /// Copies `from` over `to`.
     Result<void> put_file(const std::filesystem::path& from, const std::filesystem::path& to);
+    Result<void> set_task_enabled(std::wstring_view path, bool on);
+    Result<void> add_weekly_task(const tasks::Weekly& task);
+    Result<void> add_defender_exclusion(defender::Kind kind, std::wstring_view value);
+    /// Appends the block to the file; does nothing when a block with this begin marker is already in it.
+    Result<void> add_text_block(const std::filesystem::path& file, std::string_view begin, std::string_view body, std::string_view end);
+
+    /// Deletes a journal that holds no record (nothing was changed), so that it does not count as "applied".
+    void discard_if_empty();
 
     /// Puts everything back, newest first. The file is deleted only when every record was restored, so a retry can finish.
     Result<void> undo();

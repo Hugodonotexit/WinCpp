@@ -139,6 +139,23 @@ Result<void> write_file_atomic(const std::filesystem::path& path, std::string_vi
     return {};
 }
 
+Result<void> write_file_in_place(const std::filesystem::path& path, std::string_view bytes) {
+    const wil::unique_hfile file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file) {
+        return io_error(path.native(), GetLastError());
+    }
+    std::size_t done = 0;
+    while (done < bytes.size()) {
+        DWORD wrote = 0;
+        if (!WriteFile(file.get(), bytes.data() + done, static_cast<DWORD>(bytes.size() - done), &wrote, nullptr) || wrote == 0) {
+            return io_error(path.native(), GetLastError());
+        }
+        done += wrote;
+    }
+    FlushFileBuffers(file.get());
+    return {};
+}
+
 void write_out(std::wstring_view text) {
     write_to(STD_OUTPUT_HANDLE, text);
 }

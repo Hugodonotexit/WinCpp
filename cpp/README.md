@@ -6,10 +6,15 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 |---|---|
 | `common/` | `wincpp-common`: texts, settings file, registry, services, processes, change journal, MFT reader, treemap layout |
 | `common/lang/` | one file per language; `en.txt` is the reference |
+| `ui/` | `wincpp-ui`: the style from the settings file, window and control helpers, the theme every window is painted in |
 | `installer/` | `wincpp-installer`: install and uninstall through the journal, WinRust detection, restore point |
 | `apps/du/` | `wincpp-du`: the biggest folders and files of an NTFS drive, on the command line |
 | `apps/diskmap/` | `wincpp-diskmap`: the same as a treemap window |
 | `apps/photo/` | `wincpp-photo`: picture viewer (WIC decoder, GDI window) |
+| `apps/debloat/` | `wincpp-debloat`: turns telemetry, ads and background services off through a journal, `--undo` puts them back |
+| `apps/calc/` | `wincpp-calc`: calculator with scientific, programmer and unit converter modes |
+| `apps/notepad/` | `wincpp-notepad`: tabbed text editor that keeps a file's encoding and line ends |
+| `apps/regedit/` | `wincpp-regedit`: registry editor with search and permissions; every delete and rename is backed up to a `.reg` file first |
 | `apps/purge/` | `wincpp-purge`: removes bundled Store apps and telemetry tasks for good (no undo, by design) |
 | `tests/` | Catch2 tests; `tests/fuzz/` has libFuzzer targets for the MFT and journal parsers |
 | `scripts/` | `build.ps1` (configure, build, test), `gen-texts.ps1` (language files to a header) |

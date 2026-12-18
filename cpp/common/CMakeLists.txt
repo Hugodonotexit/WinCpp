@@ -14,6 +14,7 @@ add_custom_command(
 
 add_library(wincpp-common STATIC
     src/config.cpp
+    src/defender.cpp
     src/files.cpp
     src/journal.cpp
     src/mft.cpp
@@ -21,10 +22,12 @@ add_library(wincpp-common STATIC
     src/processes.cpp
     src/registry.cpp
     src/services.cpp
+    src/tasks.cpp
     src/text.cpp
+    src/textblock.cpp
     src/treemap.cpp
     src/utf16.cpp
     "${WINCPP_TEXTS_H}")
 wincpp_target_defaults(wincpp-common)
 target_include_directories(wincpp-common PUBLIC include "${WINCPP_GEN_DIR}")
-target_link_libraries(wincpp-common PUBLIC WIL::WIL PRIVATE advapi32 shell32 ole32)
+target_link_libraries(wincpp-common PUBLIC WIL::WIL PRIVATE advapi32 shell32 ole32 oleaut32 taskschd wbemuuid secur32)

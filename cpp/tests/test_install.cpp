@@ -1,6 +1,7 @@
 // The installer's logic against a temporary folder and a registry key of the test's own: nothing of the real system changes.
 #include <catch2/catch_test_macros.hpp>
 
+#include <wincpp/journal.h>
 #include <wincpp/registry.h>
 #include <wincpp/utf16.h>
 
@@ -32,7 +33,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 4);
+    CHECK(components().size() == 8);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -106,4 +107,23 @@ TEST_CASE("an installed WinRust is noticed", "[install]") {
     CHECK_FALSE(winrust_dir(dir.path).has_value()); // an empty folder left behind is no install
     test::write_text(dir.path / L"WinRust" / L"topbar.exe", "MZ");
     CHECK(winrust_dir(dir.path) == dir.path / L"WinRust");
+}
+
+TEST_CASE("uninstalling debloat first puts back what debloat changed", "[install][system]") {
+    Sandbox f;
+    const Component* debloat = find_component(L"debloat");
+    REQUIRE(debloat);
+    REQUIRE(install(*debloat, f.layout));
+
+    const std::wstring tweak = f.key.path + LR"(\Policies)";
+    {
+        auto journal = journal::Journal::open(f.layout.root / L"journal" / L"tweaks-base.journal");
+        REQUIRE(journal);
+        REQUIRE(journal.value().set_reg(tweak, L"AllowTelemetry", reg_dword(0)));
+    }
+    CHECK(reg_read(tweak, L"AllowTelemetry").value());
+
+    REQUIRE(uninstall(*debloat, f.layout));
+    CHECK_FALSE(reg_key_exists(tweak).value());
+    CHECK_FALSE(std::filesystem::exists(f.layout.root));
 }

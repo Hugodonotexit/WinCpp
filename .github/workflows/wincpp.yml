@@ -28,4 +28,8 @@ jobs:
             cpp/build/release/bin/wincpp-du.exe
             cpp/build/release/bin/wincpp-diskmap.exe
             cpp/build/release/bin/wincpp-purge.exe
+            cpp/build/release/bin/wincpp-debloat.exe
+            cpp/build/release/bin/wincpp-calc.exe
+            cpp/build/release/bin/wincpp-notepad.exe
+            cpp/build/release/bin/wincpp-regedit.exe
             cpp/build/release/bin/wincpp-photo.exe

@@ -3,8 +3,6 @@
 #include <algorithm>
 
 #include <windows.h>
-#include <oleauto.h>
-#include <taskschd.h>
 
 #include <winrt/base.h>
 #include <winrt/Windows.ApplicationModel.h>
@@ -12,10 +10,9 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Management.Deployment.h>
 
-#include <wil/com.h>
 #include <wil/resource.h>
 
-#include <wincpp/files.h>
+#include <wincpp/tasks.h>
 #include <wincpp/text.h>
 
 #include "junk.h"
@@ -54,30 +51,6 @@ void add_if_junk(std::vector<App>& out, const Package& package, bool provisioned
     } catch (const winrt::hresult_error&) {
         // a half-removed package that cannot even say its name: leave it alone
     }
-}
-
-/// The task folder of a full task path and the task's own name.
-wil::com_ptr_nothrow<ITaskFolder> folder_of(std::wstring_view path, wil::unique_bstr& leaf) {
-    const std::size_t slash = path.rfind(L'\\');
-    if (slash == std::wstring_view::npos) {
-        return nullptr;
-    }
-    wil::com_ptr_nothrow<ITaskService> service;
-    if (FAILED(CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&service)))) {
-        return nullptr;
-    }
-    const wil::unique_variant none;
-    if (FAILED(service->Connect(none, none, none, none))) {
-        return nullptr;
-    }
-    const std::wstring parent(slash == 0 ? L"\\" : path.substr(0, slash));
-    const wil::unique_bstr parent_b(SysAllocString(parent.c_str()));
-    leaf.reset(SysAllocString(std::wstring(path.substr(slash + 1)).c_str()));
-    wil::com_ptr_nothrow<ITaskFolder> folder;
-    if (!parent_b || !leaf || FAILED(service->GetFolder(parent_b.get(), &folder))) {
-        return nullptr;
-    }
-    return folder;
 }
 
 } // namespace
@@ -124,23 +97,12 @@ Result<void> remove_app(const App& app) try {
 }
 
 bool task_exists(std::wstring_view path) {
-    wil::unique_bstr leaf;
-    const auto folder = folder_of(path, leaf);
-    wil::com_ptr_nothrow<IRegisteredTask> task;
-    return folder && SUCCEEDED(folder->GetTask(leaf.get(), &task));
+    const auto state = tasks::enabled(path);
+    return state && state.value().has_value();
 }
 
 Result<void> delete_task(std::wstring_view path) {
-    wil::unique_bstr leaf;
-    const auto folder = folder_of(path, leaf);
-    if (!folder) {
-        return io_error(path, ERROR_PATH_NOT_FOUND);
-    }
-    const HRESULT hr = folder->DeleteTask(leaf.get(), 0);
-    if (FAILED(hr)) {
-        return io_error(path, static_cast<unsigned long>(hr));
-    }
-    return {};
+    return tasks::remove(path);
 }
 
 std::optional<std::filesystem::path> onedrive_setup() {

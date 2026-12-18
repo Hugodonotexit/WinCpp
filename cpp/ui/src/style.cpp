@@ -1,0 +1,167 @@
+#include <wincpp/ui/style.h>
+
+#include <cmath>
+
+#include <windows.h>
+
+#include <wincpp/config.h>
+#include <wincpp/files.h>
+#include <wincpp/utf16.h>
+
+namespace wincpp::ui {
+
+namespace {
+
+constexpr Style kAll[] = {Style::normal, Style::terminal, Style::dock, Style::tiling, Style::road, Style::ruby,
+                          Style::win98, Style::win7, Style::win11_light, Style::win11_dark, Style::oxid};
+constexpr std::string_view kNames[] = {"normal", "terminal", "dock", "tiling", "road", "ruby", "win98", "win7", "win11-light", "win11-dark", "oxid"};
+
+/// In the order of kAll. Neutral, low-contrast surfaces and one restrained accent.
+constexpr Palette kPalettes[] = {
+    // normal: graphite with blue
+    {rgb(22, 22, 24), rgb(46, 46, 50), rgb(36, 36, 40), rgb(44, 44, 49), rgb(10, 132, 255), rgb(245, 245, 247), rgb(142, 142, 147)},
+    // terminal: green on black
+    {rgb(8, 11, 9), rgb(30, 48, 35), rgb(16, 28, 20), rgb(22, 38, 27), rgb(74, 222, 128), rgb(204, 232, 212), rgb(98, 132, 108)},
+    // dock: midnight ink with indigo
+    {rgb(17, 18, 25), rgb(40, 42, 56), rgb(29, 31, 42), rgb(37, 40, 54), rgb(124, 134, 255), rgb(240, 241, 246), rgb(138, 142, 160)},
+    // tiling: dark with amber
+    {rgb(16, 17, 20), rgb(38, 40, 46), rgb(27, 29, 34), rgb(35, 37, 43), rgb(245, 182, 82), rgb(224, 226, 231), rgb(120, 125, 138)},
+    // road: warm ivory with gold
+    {rgb(247, 245, 240), rgb(226, 220, 207), rgb(238, 233, 222), rgb(232, 225, 210), rgb(176, 134, 52), rgb(28, 26, 22), rgb(124, 117, 104)},
+    // ruby: deep garnet, a bright ruby accent
+    {rgb(26, 7, 13), rgb(72, 22, 36), rgb(46, 13, 24), rgb(60, 17, 31), rgb(232, 52, 84), rgb(252, 238, 241), rgb(178, 126, 139)},
+    // win98: button-face grey, navy
+    {rgb(192, 192, 192), rgb(128, 128, 128), rgb(212, 208, 200), rgb(160, 160, 160), rgb(0, 0, 128), rgb(0, 0, 0), rgb(64, 64, 64)},
+    // win7: glass blue
+    {rgb(31, 58, 96), rgb(72, 108, 154), rgb(58, 92, 138), rgb(74, 112, 160), rgb(120, 190, 255), rgb(255, 255, 255), rgb(176, 198, 226)},
+    // win11 light
+    {rgb(243, 243, 243), rgb(229, 229, 229), rgb(234, 234, 234), rgb(214, 214, 214), rgb(0, 103, 192), rgb(26, 26, 26), rgb(97, 97, 97)},
+    // win11 dark
+    {rgb(32, 32, 32), rgb(59, 59, 59), rgb(42, 42, 42), rgb(51, 51, 51), rgb(96, 205, 255), rgb(255, 255, 255), rgb(157, 157, 157)},
+    // oxid: dark graphite, blue
+    {rgb(30, 30, 32), rgb(62, 62, 66), rgb(50, 50, 54), rgb(64, 64, 68), rgb(10, 132, 255), rgb(242, 242, 247), rgb(152, 152, 158)},
+};
+static_assert(std::size(kNames) == std::size(kAll) && std::size(kPalettes) == std::size(kAll));
+
+Style g_style = Style::normal;
+bool g_read = false;
+ULONGLONG g_read_at = 0;
+
+Style read_style() {
+    wchar_t forced[32] = {};
+    // WINCPP_STYLE overrides the file for this process only: to look at a style without switching every window
+    const DWORD n = GetEnvironmentVariableW(L"WINCPP_STYLE", forced, static_cast<DWORD>(std::size(forced)));
+    if (n > 0 && n < std::size(forced)) {
+        return parse_style(to_utf8(forced));
+    }
+    const auto config = load_config(config_path());
+    return parse_style(config ? config.value().get("look", "style").value_or("") : "");
+}
+
+} // namespace
+
+std::span<const Style> all_styles() noexcept {
+    return kAll;
+}
+
+std::string_view style_name(Style style) noexcept {
+    return kNames[static_cast<std::size_t>(style) % std::size(kNames)];
+}
+
+Style parse_style(std::string_view name) noexcept {
+    const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!name.empty() && blank(name.front())) {
+        name.remove_prefix(1);
+    }
+    while (!name.empty() && blank(name.back())) {
+        name.remove_suffix(1);
+    }
+    for (std::size_t i = 0; i < std::size(kNames); ++i) {
+        if (name.size() != kNames[i].size()) {
+            continue;
+        }
+        bool same = true;
+        for (std::size_t c = 0; c < name.size() && same; ++c) {
+            const char lower = name[c] >= 'A' && name[c] <= 'Z' ? static_cast<char>(name[c] - 'A' + 'a') : name[c];
+            same = lower == kNames[i][c];
+        }
+        if (same) {
+            return kAll[i];
+        }
+    }
+    return Style::normal;
+}
+
+bool is_square(Style style) noexcept {
+    return style == Style::terminal || style == Style::win98;
+}
+
+bool is_light(Style style) noexcept {
+    return style == Style::road || style == Style::win98 || style == Style::win11_light;
+}
+
+std::wstring_view font_face(Style style) noexcept {
+    switch (style) {
+    case Style::terminal: return L"Consolas";
+    case Style::win98: return L"Tahoma";
+    default: return L"Segoe UI";
+    }
+}
+
+const Palette& palette_of(Style style) noexcept {
+    return kPalettes[static_cast<std::size_t>(style) % std::size(kPalettes)];
+}
+
+Colour mix(Colour a, Colour b, float t) noexcept {
+    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    Colour out = 0;
+    for (int i = 0; i < 3; ++i) {
+        const float x = static_cast<float>((a >> (8 * i)) & 255u), y = static_cast<float>((b >> (8 * i)) & 255u);
+        out |= static_cast<Colour>(std::lround(x + (y - x) * t)) << (8 * i);
+    }
+    return out;
+}
+
+Colour ink_on(Colour c) noexcept {
+    const unsigned r = c & 255u, g = (c >> 8) & 255u, b = (c >> 16) & 255u;
+    return r * 299 + g * 587 + b * 114 > 150'000 ? 0u : 0xFF'FFFFu;
+}
+
+Style current_style() {
+    const ULONGLONG now = GetTickCount64();
+    if (!g_read || now - g_read_at > 1000) {
+        g_style = read_style();
+        g_read = true;
+        g_read_at = now;
+    }
+    return g_style;
+}
+
+const Palette& palette() {
+    return palette_of(current_style());
+}
+
+void reload_settings() {
+    apply_configured_language(); // the same broadcast announces a language switch
+    g_read = false;
+    (void)current_style();
+}
+
+void set_style(Style style) {
+    auto config = load_config(config_path());
+    if (config) {
+        config.value().set("look", "style", style_name(style));
+        (void)save_config(config_path(), config.value());
+    }
+    g_style = style;
+    g_read = true;
+    g_read_at = GetTickCount64();
+    PostMessageW(HWND_BROADCAST, settings_message(), 0, 0);
+}
+
+unsigned settings_message() noexcept {
+    static const UINT message = RegisterWindowMessageW(L"WinCppSettingsChanged");
+    return message;
+}
+
+} // namespace wincpp::ui

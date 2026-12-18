@@ -24,6 +24,9 @@ Result<std::optional<std::string>> read_file(const std::filesystem::path& path);
 /// Writes a temporary file next to `path` and renames it over: a crash leaves the old file or the new one, never half.
 Result<void> write_file_atomic(const std::filesystem::path& path, std::string_view bytes);
 
+/// Overwrites the file where it lies, keeping its permissions: for files Windows owns (hosts).
+Result<void> write_file_in_place(const std::filesystem::path& path, std::string_view bytes);
+
 /// A Win32 error as "{what}: error {code}".
 Error io_error(std::wstring_view what, unsigned long code);
 

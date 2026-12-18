@@ -8,6 +8,7 @@
 
 #include <wincpp/files.h>
 #include <wincpp/text.h>
+#include <wincpp/textblock.h>
 #include <wincpp/utf16.h>
 
 namespace wincpp::journal {
@@ -179,6 +180,16 @@ std::optional<std::string> to_line(const Entry& entry) {
         },
         [&](const FileEntry& e) -> std::optional<std::string> { return e.path.empty() ? std::nullopt : join("file", {escape(e.path)}); },
         [&](const DirEntry& e) -> std::optional<std::string> { return e.path.empty() ? std::nullopt : join("dir", {escape(e.path)}); },
+        [&](const TaskEntry& e) -> std::optional<std::string> {
+            return e.path.empty() ? std::nullopt : join("task", {escape(e.path), std::string(e.enabled ? "on" : "off")});
+        },
+        [&](const NewTaskEntry& e) -> std::optional<std::string> { return e.path.empty() ? std::nullopt : join("newtask", {escape(e.path)}); },
+        [&](const DefenderEntry& e) -> std::optional<std::string> {
+            return e.value.empty() ? std::nullopt : join("mpx", {std::string(e.kind == defender::Kind::path ? "path" : "proc"), escape(e.value)});
+        },
+        [&](const BlockEntry& e) -> std::optional<std::string> {
+            return e.file.empty() || e.begin.empty() || e.end.empty() ? std::nullopt : join("block", {escape(e.file), escape(e.begin), escape(e.end)});
+        },
     }, entry);
 }
 
@@ -227,6 +238,26 @@ std::optional<Entry> parse_line(std::string_view line) {
     if (kind == "dir" && f.size() == 2) {
         return Entry{DirEntry{*target}};
     }
+    if (kind == "task" && f.size() == 3 && (f[2] == "on" || f[2] == "off")) {
+        return Entry{TaskEntry{*target, f[2] == "on"}};
+    }
+    if (kind == "newtask" && f.size() == 2) {
+        return Entry{NewTaskEntry{*target}};
+    }
+    if (kind == "mpx" && f.size() == 3 && (f[1] == "path" || f[1] == "proc")) {
+        const auto value = unescape(f[2]);
+        if (!value || value->empty()) {
+            return std::nullopt;
+        }
+        return Entry{DefenderEntry{f[1] == "path" ? defender::Kind::path : defender::Kind::process, *value}};
+    }
+    if (kind == "block" && f.size() == 4) {
+        const auto begin = unescape(f[2]), end = unescape(f[3]);
+        if (!begin || !end || begin->empty() || end->empty()) {
+            return std::nullopt;
+        }
+        return Entry{BlockEntry{*target, *begin, *end}};
+    }
     return std::nullopt;
 }
 
@@ -240,6 +271,10 @@ bool same_target(const Entry& a, const Entry& b) noexcept {
         [&](const SvcEntry& x) { return iequals(x.name, std::get<SvcEntry>(b).name); },
         [&](const FileEntry& x) { return iequals(x.path, std::get<FileEntry>(b).path); },
         [&](const DirEntry& x) { return iequals(x.path, std::get<DirEntry>(b).path); },
+        [&](const TaskEntry& x) { return iequals(x.path, std::get<TaskEntry>(b).path); },
+        [&](const NewTaskEntry& x) { return iequals(x.path, std::get<NewTaskEntry>(b).path); },
+        [&](const DefenderEntry& x) { const auto& y = std::get<DefenderEntry>(b); return x.kind == y.kind && iequals(x.value, y.value); },
+        [&](const BlockEntry& x) { const auto& y = std::get<BlockEntry>(b); return iequals(x.file, y.file) && x.begin == y.begin; },
     }, a);
 }
 
@@ -306,6 +341,50 @@ Result<void> restore(const Entry& entry) {
                 }
             }
             return {};
+        },
+        [](const TaskEntry& e) -> Result<void> {
+            const auto now = tasks::enabled(e.path);
+            if (now && !now.value()) {
+                return {}; // the task is gone since: nothing to restore
+            }
+            return tasks::set_enabled(e.path, e.enabled);
+        },
+        [](const NewTaskEntry& e) -> Result<void> {
+            if (const auto r = tasks::remove(e.path); !r) {
+                return r;
+            }
+            tasks::remove_folder_if_empty(std::wstring_view(e.path).substr(0, e.path.rfind(L'\\')));
+            return {};
+        },
+        [](const DefenderEntry& e) -> Result<void> {
+            if (!service_exists(L"WinDefend")) {
+                // Defender was removed from Windows, its provider with it: only the registry can still hold the exclusion
+                return reg_delete_value(std::wstring(LR"(HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\)") + (e.kind == defender::Kind::path ? L"Paths" : L"Processes"), e.value);
+            }
+            const auto removed = defender::remove(e.kind, e.value);
+            if (removed) {
+                return {};
+            }
+            // an earlier try can have removed it; a list we may not see cannot prove that
+            const auto now = defender::exclusions();
+            if (now && now.value().visible && !defender::contains(e.kind == defender::Kind::path ? now.value().paths : now.value().processes, e.value)) {
+                return {};
+            }
+            return removed;
+        },
+        [](const BlockEntry& e) -> Result<void> {
+            const auto text = read_file(e.file);
+            if (!text) {
+                return text.error();
+            }
+            if (!text.value()) {
+                return {}; // no file, no block
+            }
+            const std::string without = strip_block(*text.value(), to_utf8(e.begin), to_utf8(e.end));
+            if (without == *text.value()) {
+                return {};
+            }
+            return write_file_in_place(e.file, without);
         },
     }, entry);
 }
@@ -465,6 +544,57 @@ Result<void> Journal::put_file(const std::filesystem::path& from, const std::fil
         return io_error(to.native(), GetLastError());
     }
     return {};
+}
+
+Result<void> Journal::set_task_enabled(std::wstring_view path, bool on) {
+    const auto old = tasks::enabled(path);
+    if (!old) {
+        return old.error();
+    }
+    if (!old.value()) {
+        return io_error(path, ERROR_FILE_NOT_FOUND);
+    }
+    if (const auto r = record(TaskEntry{std::wstring(path), *old.value()}); !r) {
+        return r;
+    }
+    return tasks::set_enabled(path, on);
+}
+
+Result<void> Journal::add_weekly_task(const tasks::Weekly& task) {
+    if (const auto r = record(NewTaskEntry{task.path}); !r) {
+        return r;
+    }
+    return tasks::create_weekly(task);
+}
+
+Result<void> Journal::add_defender_exclusion(defender::Kind kind, std::wstring_view value) {
+    if (const auto r = record(DefenderEntry{kind, std::wstring(value)}); !r) {
+        return r;
+    }
+    return defender::add(kind, value);
+}
+
+Result<void> Journal::add_text_block(const std::filesystem::path& file, std::string_view begin, std::string_view body, std::string_view end) {
+    auto text = read_file(file);
+    if (!text) {
+        return text.error();
+    }
+    const std::string old = text.value() ? std::move(*text.value()) : std::string();
+    if (has_block(old, begin)) {
+        return {};
+    }
+    if (const auto r = record(BlockEntry{file.native(), to_wide(begin), to_wide(end)}); !r) {
+        return r;
+    }
+    return write_file_in_place(file, with_block(old, begin, body, end));
+}
+
+void Journal::discard_if_empty() {
+    const auto all = entries();
+    if (all && all.value().empty()) {
+        DeleteFileW(file_.c_str());
+        RemoveDirectoryW(file_.parent_path().c_str()); // only when empty
+    }
 }
 
 Result<void> Journal::undo() {

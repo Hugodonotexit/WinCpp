@@ -1,0 +1,133 @@
+// The few Win32 wrappers every windowed tool needs: a window, native controls, a menu, drawing helpers.
+// theme.cpp paints all of it in the current style, so the tools themselves know nothing about colours.
+#pragma once
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <windows.h>
+#include <commctrl.h>
+
+#include <wil/resource.h>
+
+#include <wincpp/ui/style.h>
+
+namespace wincpp::ui {
+
+/// Logical (96 dpi) pixels to physical.
+int px(int v) noexcept;
+
+std::wstring text(HWND h);
+void set_text(HWND h, std::wstring_view s);
+int msg_box(HWND owner, std::wstring_view s, UINT flags);
+void info(HWND owner, std::wstring_view s);
+bool confirm(HWND owner, std::wstring_view s);
+
+wil::unique_hfont make_font(std::wstring_view face, int pt, int weight = FW_NORMAL);
+/// The interface font of the current style. Owned by the library; replaced when the style changes.
+HFONT ui_font();
+
+inline constexpr DWORD kMainStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+
+/// A top-level window of `width` x `height` logical pixels, centred; controls are made in WM_CREATE. Null on failure.
+HWND window(const wchar_t* class_name, std::wstring_view title, int width, int height, WNDPROC proc, DWORD style = kMainStyle, DWORD ex = 0);
+
+/// A key that is sent to the main window as WM_COMMAND wherever the focus is.
+struct Key {
+    bool ctrl;
+    WORD vk;
+    UINT command;
+};
+/// Themes and shows the window and pumps messages until it is closed. The value is the exit code.
+int run(HWND main, std::span<const Key> keys = {});
+
+HWND ctl(HWND parent, const wchar_t* class_name, std::wstring_view label, DWORD style, DWORD ex, UINT id);
+void place(HWND h, int x, int y, int cx, int cy);
+SIZE client(HWND h);
+
+struct MenuItem {
+    UINT id; // 0 = separator
+    std::wstring label; // "Name\tShortcut"
+};
+struct Menu {
+    std::wstring title;
+    std::vector<MenuItem> items;
+};
+void set_menu(HWND h, std::span<const Menu> menus);
+/// The same menu bar without a window: for menus that open from buttons. The owner must be hooked (hook_theme) first.
+HMENU make_menu(std::span<const Menu> menus);
+/// Opens a popup menu of make_menu() at a screen position; the commands go to `owner`.
+void popup(HMENU menu, HWND owner, int x, int y);
+
+/// How the theme paints a push button.
+enum class Kind { normal = 0, tab = 1, flat = 2, flat_strip = 3, accent = 4 };
+void set_kind(HWND button, Kind kind);
+/// Marks a button as the chosen one of its group (the current tab, the current mode).
+void set_active(HWND button, bool active);
+
+// ---- theme ----
+/// Call once the controls exist: colours the window, its title bar, menu and controls, and keeps them in the style.
+void attach_theme(HWND main);
+/// Before a menu is set: Windows measures its items right away.
+void hook_theme(HWND main);
+/// The darker band behind tabs.
+Colour strip_colour();
+/// The title bar takes the strip's colour: for windows whose tabs sit right under it.
+void strip_caption(HWND main);
+
+// ---- motion (off when Windows' "animation effects" is off) ----
+/// Call just before the window is shown: it rises and fades in.
+void animate_open(HWND h);
+/// The hover level 0..1 of a control, moving towards `hot`.
+float hover_level(HWND h, bool hot);
+
+// ---- list view (report mode) and tree view ----
+struct Column {
+    std::wstring name;
+    int width; // logical pixels
+};
+HWND list(HWND parent, UINT id, std::span<const Column> columns);
+void add_row(HWND list, std::span<const std::wstring> cells);
+void clear_list(HWND list);
+std::optional<std::size_t> selected_row(HWND list);
+void select_row(HWND list, std::size_t row);
+
+HWND tree(HWND parent, UINT id);
+/// Adds a node; `has_children` shows the [+] before they are loaded. A null `parent` is the top level.
+HTREEITEM add_node(HWND tree, HTREEITEM parent, std::wstring_view label, LPARAM param, bool has_children);
+/// TVGN_CARET, TVGN_PARENT, TVGN_CHILD, TVGN_NEXT, TVGN_ROOT from `item`.
+HTREEITEM tree_next(HWND tree, UINT relation, HTREEITEM item);
+std::wstring node_text(HWND tree, HTREEITEM item);
+void set_node_text(HWND tree, HTREEITEM item, std::wstring_view label);
+std::optional<LPARAM> node_param(HWND tree, HTREEITEM item);
+void expand_node(HWND tree, HTREEITEM item);
+
+// ---- dialogs ----
+/// "{what}: error {code}" in a message box.
+void os_error(HWND owner, std::wstring_view what, unsigned long code);
+/// `filter` as "Text|*.txt|All|*.*|". No value when the user cancelled.
+std::optional<std::filesystem::path> open_file(HWND owner, std::wstring_view filter);
+std::optional<std::filesystem::path> save_file(HWND owner, const std::filesystem::path& initial, std::wstring_view filter);
+/// A modal one-line input box. No value when cancelled.
+std::optional<std::wstring> prompt(HWND owner, std::wstring_view title, std::wstring_view initial);
+/// Restores a minimized window and brings it to the front.
+void bring_forward(HWND h);
+
+// ---- drawing ----
+/// The width of `s` in the font selected into `dc`.
+int text_width(HDC dc, std::wstring_view s);
+void fill(HDC dc, const RECT& r, Colour colour);
+/// A rounded rectangle; `radius` is the corner's diameter, as RoundRect takes it.
+void round_rect(HDC dc, const RECT& r, int radius, Colour back, std::optional<Colour> border = std::nullopt);
+/// One line of text in the font selected into `dc`.
+void label(HDC dc, std::wstring_view s, RECT r, Colour colour, UINT format);
+/// One icon-font glyph (Segoe MDL2 Assets) centred in `r`.
+void glyph(HDC dc, std::wstring_view g, RECT r, Colour colour, int pt);
+/// WM_PAINT of a whole window through a back buffer; `draw` paints in client coordinates.
+void paint_buffered(HWND h, const std::function<void(HDC, const RECT&)>& draw);
+
+} // namespace wincpp::ui

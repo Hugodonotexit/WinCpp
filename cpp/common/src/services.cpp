@@ -107,4 +107,27 @@ Result<void> set_service_start_mode(std::wstring_view name, StartMode mode) {
     return {};
 }
 
+bool service_exists(std::wstring_view name) {
+    const std::wstring name_z(name);
+    const wil::unique_schandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    if (!manager) {
+        return false;
+    }
+    const wil::unique_schandle service(OpenServiceW(manager.get(), name_z.c_str(), SERVICE_QUERY_STATUS));
+    return service || GetLastError() == ERROR_ACCESS_DENIED;
+}
+
+void stop_service(std::wstring_view name) {
+    const std::wstring name_z(name);
+    const wil::unique_schandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    if (!manager) {
+        return;
+    }
+    const wil::unique_schandle service(OpenServiceW(manager.get(), name_z.c_str(), SERVICE_STOP));
+    SERVICE_STATUS status = {};
+    if (service) {
+        (void)ControlService(service.get(), SERVICE_CONTROL_STOP, &status);
+    }
+}
+
 } // namespace wincpp

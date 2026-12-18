@@ -1,14 +1,19 @@
 add_executable(wincpp-tests
+    test_calc.cpp
     test_config.cpp
+    test_debloat.cpp
     test_install.cpp
     test_journal.cpp
     test_mft.cpp
+    test_notepad.cpp
     test_photo.cpp
     test_purge.cpp
+    test_regedit.cpp
     test_system.cpp
-    test_text.cpp)
+    test_text.cpp
+    test_ui.cpp)
 wincpp_target_defaults(wincpp-tests)
-target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-purge-rules wincpp-photo-image Catch2::Catch2WithMain)
+target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-purge-rules wincpp-debloat-rules wincpp-photo-image wincpp-calc-core wincpp-notepad-core wincpp-regedit-core wincpp-ui Catch2::Catch2WithMain)
 
 include(Catch)
 catch_discover_tests(wincpp-tests)
