@@ -1,0 +1,56 @@
+# Русский. Ключи и аргументы {N} должны совпадать с en.txt.
+
+io_failed = {0}: ошибка {1}
+size_logical = логический
+size_on_disk = на диске
+
+config_bad_line = {0}: строка {1} файла настроек повреждена
+config_no_version = {0}: файл настроек должен начинаться с версии
+config_bad_version = {0}: версия формата файла настроек {1}, этот WinCpp знает версию {2}
+
+reg_bad_key = {0}: это не раздел реестра
+reg_failed = реестр {0}, значение «{1}»: ошибка {2}
+svc_failed = служба {0}: ошибка {1}
+svc_unknown_start = служба {0}: неизвестный тип запуска
+
+journal_no_header = {0}: это не журнал WinCpp
+journal_bad_version = {0}: версия формата журнала {1}, этот WinCpp знает версию {2}
+journal_bad_line = {0}: повреждена строка журнала {1}
+journal_cannot_store = {0}: не могу сохранить старое значение, поэтому ничего не изменено
+
+mft_open_failed = не удалось открыть том {0}: (нужны права администратора), код {1}
+mft_not_ntfs = {0}: не NTFS (код {1})
+mft_record_size = размер записи MFT {0} не подходит
+mft_read_record0 = не удалось прочитать запись $MFT, код {0}
+mft_no_data_runs = в записи $MFT нет потоков $DATA
+mft_read_failed = не удалось прочитать MFT на байте {0}, код {1}
+
+du_usage = wincpp-du [X:] [--top N] [--depth D] [--logical] [--json]\nПоказывает самые большие папки и файлы диска NTFS. Нужны права администратора.
+du_summary = {0}: записей {1}, всего {2} ({3}), {4} с
+du_folders = Папки (глубина <= {0}):
+du_files = Файлы:
+
+diskmap_title = WinCpp Disk
+diskmap_reading = Чтение MFT диска {0}: ...
+diskmap_hint = Щелчок: открыть папку    Ctrl+щелчок: показать в проводнике    ПКМ, Backspace: вверх    Tab: диск    F5: обновить
+diskmap_need_admin = WinCpp Disk нужны права администратора, чтобы читать диски, а Windows их не дала.
+
+inst_usage = wincpp-installer list\nwincpp-installer install <компонент>... [--dry-run] [--no-restore-point]\nwincpp-installer uninstall <компонент>...
+inst_unknown_component = {0}: такого компонента нет (см. wincpp-installer list)
+inst_need_admin = Для установки и удаления нужны права администратора: запустите из терминала с повышенными правами.
+inst_winrust_found = Установлен WinRust ({0}). WinCpp не ставится рядом с ним: сначала удалите WinRust.
+inst_missing_source = {0} нет рядом с установщиком
+inst_installed = {0}: установлено
+inst_uninstalled = {0}: удалено
+inst_not_installed = {0}: не установлено
+inst_failed = {0}: {1}
+inst_plan = Установка {0}:
+inst_step_dir = создать папку {0}
+inst_step_file = скопировать {0} в {1}
+inst_step_reg = записать значение реестра {0}
+inst_restore_point_name = Установка WinCpp
+inst_restore_point_failed = Точка восстановления не создана ({0}); установка продолжается.
+inst_state_yes = установлено
+inst_state_no = не установлено
+comp_du = занятое место на диске в командной строке
+comp_diskmap = занятое место на диске в виде карты

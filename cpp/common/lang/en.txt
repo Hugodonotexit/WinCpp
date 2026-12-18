@@ -1,0 +1,66 @@
+# English: the reference language. Every other file in this folder must have exactly these keys,
+# and each text must use the same {N} arguments. The build fails otherwise (scripts/gen-texts.ps1).
+# Escapes: \n is a new line, \\ is a backslash.
+
+# shared
+io_failed = {0}: error {1}
+size_logical = logical
+size_on_disk = on disk
+
+# settings file
+config_bad_line = {0}: line {1} of the settings file is not valid
+config_no_version = {0}: the settings file must start with its version
+config_bad_version = {0}: the settings file has format version {1}, this WinCpp knows version {2}
+
+# registry and services
+reg_bad_key = {0} is not a registry key
+reg_failed = registry {0}, value "{1}": error {2}
+svc_failed = service {0}: error {1}
+svc_unknown_start = service {0}: unknown start type
+
+# journal
+journal_no_header = {0}: this is not a WinCpp journal
+journal_bad_version = {0}: the journal has format version {1}, this WinCpp knows version {2}
+journal_bad_line = {0}: invalid journal record on line {1}
+journal_cannot_store = {0}: cannot save the old value, so nothing was changed
+
+# MFT reader
+mft_open_failed = cannot open volume {0}: (run as administrator), error {1}
+mft_not_ntfs = {0}: is not NTFS (error {1})
+mft_record_size = the MFT record size {0} is not usable
+mft_read_record0 = cannot read the $MFT record, error {0}
+mft_no_data_runs = no $DATA runs in the $MFT record
+mft_read_failed = reading the MFT failed at byte {0}, error {1}
+
+# wincpp-du
+du_usage = wincpp-du [X:] [--top N] [--depth D] [--logical] [--json]\nPrints the biggest folders and files of an NTFS drive. Needs administrator rights.
+du_summary = {0}: {1} records, {2} total ({3}), {4} s
+du_folders = Folders (depth <= {0}):
+du_files = Files:
+
+# wincpp-diskmap
+diskmap_title = WinCpp Disk
+diskmap_reading = Reading the MFT of {0}: ...
+diskmap_hint = Click: open folder    Ctrl+click: show in Explorer    Right click, Backspace: up    Tab: drive    F5: rescan
+diskmap_need_admin = WinCpp Disk needs administrator rights to read the drives, and Windows did not give them.
+
+# installer
+inst_usage = wincpp-installer list\nwincpp-installer install <component>... [--dry-run] [--no-restore-point]\nwincpp-installer uninstall <component>...
+inst_unknown_component = {0}: there is no such component (see: wincpp-installer list)
+inst_need_admin = Installing and uninstalling need administrator rights: start this from an elevated terminal.
+inst_winrust_found = WinRust is installed ({0}). WinCpp does not install next to it: uninstall WinRust first.
+inst_missing_source = {0} is not next to the installer
+inst_installed = {0}: installed
+inst_uninstalled = {0}: uninstalled
+inst_not_installed = {0}: is not installed
+inst_failed = {0}: {1}
+inst_plan = Installing {0} would:
+inst_step_dir = create the folder {0}
+inst_step_file = copy {0} to {1}
+inst_step_reg = set the registry value {0}
+inst_restore_point_name = WinCpp install
+inst_restore_point_failed = No restore point was created ({0}); installing anyway.
+inst_state_yes = installed
+inst_state_no = not installed
+comp_du = disk usage on the command line
+comp_diskmap = disk usage as a treemap

@@ -1,0 +1,29 @@
+# Builds and tests the C++ project (cpp/) on pushes to main and pull requests that touch it:
+# a release build, an AddressSanitizer build and a build with the MSVC static analyzer. Warnings are errors in all three.
+name: wincpp
+on:
+  push:
+    branches: [main]
+    paths: ['cpp/**', '.github/workflows/wincpp.yml']
+  pull_request:
+    paths: ['cpp/**', '.github/workflows/wincpp.yml']
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [release, asan, analyze]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test (${{ matrix.preset }})
+        run: powershell -ExecutionPolicy Bypass -File cpp\scripts\build.ps1 -Preset ${{ matrix.preset }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.preset == 'release' && github.event_name == 'push'
+        with:
+          name: WinCpp
+          path: |
+            cpp/build/release/bin/wincpp-installer.exe
+            cpp/build/release/bin/wincpp-du.exe
+            cpp/build/release/bin/wincpp-diskmap.exe

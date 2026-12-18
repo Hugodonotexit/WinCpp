@@ -1,0 +1,15 @@
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  clang-analyzer-*,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-no-malloc,
+  misc-unused-parameters,
+  modernize-use-nullptr,
+  modernize-use-override,
+  performance-*,
+  readability-container-size-empty
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(common|installer|apps|tests)[\\/]'

@@ -1,0 +1,117 @@
+#include "install.h"
+
+#include <windows.h>
+
+#include <wincpp/files.h>
+#include <wincpp/journal.h>
+#include <wincpp/registry.h>
+
+namespace wincpp::installer {
+
+namespace {
+
+constexpr Component kComponents[] = {
+    {L"du", L"wincpp-du.exe", Text::comp_du},
+    {L"diskmap", L"wincpp-diskmap.exe", Text::comp_diskmap},
+};
+
+Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {
+    const std::filesystem::path target = layout.target(c);
+    if (const auto r = journal.make_dir(target.parent_path()); !r) {
+        return r;
+    }
+    if (const auto r = journal.put_file(layout.source / c.exe, target); !r) {
+        return r;
+    }
+    // the key's default value: Win+R and `start` find the exe by its name
+    return journal.set_reg(layout.app_path_key(c), L"", reg_sz(target.native()));
+}
+
+} // namespace
+
+std::span<const Component> components() noexcept {
+    return kComponents;
+}
+
+const Component* find_component(std::wstring_view id) noexcept {
+    for (const Component& c : kComponents) {
+        if (c.id == id) {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+
+std::filesystem::path Layout::journal(const Component& c) const {
+    return root / L"journal" / (std::wstring(c.id) + L".journal");
+}
+
+std::filesystem::path Layout::target(const Component& c) const {
+    return root / c.id / c.exe;
+}
+
+std::wstring Layout::app_path_key(const Component& c) const {
+    return app_paths + L'\\' + std::wstring(c.exe);
+}
+
+Layout system_layout() {
+    return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)"};
+}
+
+std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
+    const std::filesystem::path target = layout.target(c);
+    return {
+        tf<Text::inst_step_dir>(target.parent_path().native()),
+        tf<Text::inst_step_file>((layout.source / c.exe).native(), target.native()),
+        tf<Text::inst_step_reg>(layout.app_path_key(c)),
+    };
+}
+
+bool is_installed(const Component& c, const Layout& layout) {
+    std::error_code ec;
+    return std::filesystem::exists(layout.journal(c), ec);
+}
+
+Result<void> install(const Component& c, const Layout& layout) {
+    const std::filesystem::path source = layout.source / c.exe;
+    std::error_code ec;
+    if (!std::filesystem::exists(source, ec)) {
+        return Error{tf<Text::inst_missing_source>(source.native())};
+    }
+    const bool first = !is_installed(c, layout);
+    auto journal = journal::Journal::open(layout.journal(c));
+    if (!journal) {
+        return journal.error();
+    }
+    const auto done = apply(journal.value(), c, layout);
+    if (!done && first) {
+        (void)uninstall(c, layout); // put back what was changed before the failure; the first error is the one to report
+    }
+    return done;
+}
+
+Result<void> uninstall(const Component& c, const Layout& layout) {
+    if (!is_installed(c, layout)) {
+        return Error{tf<Text::inst_not_installed>(c.id)};
+    }
+    auto journal = journal::Journal::open(layout.journal(c));
+    if (!journal) {
+        return journal.error();
+    }
+    if (const auto r = journal.value().undo(); !r) {
+        return r;
+    }
+    RemoveDirectoryW(layout.root.c_str()); // only when nothing else of WinCpp is left
+    return {};
+}
+
+std::optional<std::filesystem::path> winrust_dir(const std::filesystem::path& program_files) {
+    std::filesystem::path dir = program_files / L"WinRust";
+    std::error_code ec;
+    if (std::filesystem::is_directory(dir, ec) && !std::filesystem::is_empty(dir, ec) && !ec) {
+        return dir;
+    }
+    return std::nullopt;
+}
+
+} // namespace wincpp::installer

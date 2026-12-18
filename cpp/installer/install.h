@@ -1,0 +1,54 @@
+// What each component changes in Windows and how that is undone. Every change goes through the component's journal
+// (common/journal.h): the old state is written down first, uninstall plays it back.
+// The functions take a Layout so that the tests install into a temporary folder and a test registry key.
+#pragma once
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <wincpp/result.h>
+#include <wincpp/text.h>
+
+namespace wincpp::installer {
+
+struct Component {
+    std::wstring_view id; // the name on the command line
+    std::wstring_view exe;
+    Text about;
+};
+
+std::span<const Component> components() noexcept;
+const Component* find_component(std::wstring_view id) noexcept;
+
+struct Layout {
+    std::filesystem::path source; // where the exes to install lie: the installer's own folder
+    std::filesystem::path root; // %ProgramFiles%\WinCpp
+    std::wstring app_paths; // the registry key under which Windows looks exe names up (Win+R, `start`)
+
+    /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
+    /// would be a way to write any HKLM value.
+    std::filesystem::path journal(const Component& c) const;
+    std::filesystem::path target(const Component& c) const;
+    std::wstring app_path_key(const Component& c) const;
+};
+Layout system_layout();
+
+/// What install() would do, one line per step, in the current language.
+std::vector<std::wstring> plan(const Component& c, const Layout& layout);
+bool is_installed(const Component& c, const Layout& layout);
+/// A first install that fails is rolled back; an update that fails leaves the journal for a retry or an uninstall.
+Result<void> install(const Component& c, const Layout& layout);
+Result<void> uninstall(const Component& c, const Layout& layout);
+
+/// WinRust's folder under `program_files` when it holds an install. WinCpp refuses to install next to it.
+std::optional<std::filesystem::path> winrust_dir(const std::filesystem::path& program_files);
+
+/// Starts a system restore point; the value is its sequence number for end_restore_point().
+/// Fails when System Restore is off or Windows made a point in the last 24 hours: the caller warns and goes on.
+Result<long long> begin_restore_point(std::wstring_view description);
+void end_restore_point(long long sequence);
+
+} // namespace wincpp::installer

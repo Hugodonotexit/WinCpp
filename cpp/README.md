@@ -1,0 +1,52 @@
+# WinCpp (C++)
+
+The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So far: the foundations and the disk tools.
+
+| Path | What |
+|---|---|
+| `common/` | `wincpp-common`: texts, settings file, registry, services, processes, change journal, MFT reader, treemap layout |
+| `common/lang/` | one file per language; `en.txt` is the reference |
+| `installer/` | `wincpp-installer`: install and uninstall through the journal, WinRust detection, restore point |
+| `apps/du/` | `wincpp-du`: the biggest folders and files of an NTFS drive, on the command line |
+| `apps/diskmap/` | `wincpp-diskmap`: the same as a treemap window |
+| `tests/` | Catch2 tests; `tests/fuzz/` has libFuzzer targets for the MFT and journal parsers |
+| `scripts/` | `build.ps1` (configure, build, test), `gen-texts.ps1` (language files to a header) |
+
+## Build and test
+
+Needs Visual Studio 2022 (or its Build Tools) with the C++ workload, CMake, Ninja and vcpkg.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File cpp\scripts\build.ps1                    # release build + tests
+powershell -ExecutionPolicy Bypass -File cpp\scripts\build.ps1 -Preset asan       # AddressSanitizer
+powershell -ExecutionPolicy Bypass -File cpp\scripts\build.ps1 -Preset analyze    # MSVC /analyze
+powershell -ExecutionPolicy Bypass -File cpp\scripts\build.ps1 -Preset fuzz -NoTest
+```
+
+The exes land in `cpp\build\<preset>\bin`. Warnings are errors (`/W4 /WX`).
+
+The tests write only to a temporary folder and to `HKCU\Software\WinCppTests`, and remove both.
+
+## Try it
+
+```powershell
+cd cpp\build\release\bin
+.\wincpp-installer.exe list
+.\wincpp-installer.exe install du diskmap --dry-run   # shows what would change, changes nothing
+.\wincpp-du.exe C: --top 10                            # from an elevated terminal
+.\wincpp-diskmap.exe C:                                # asks for administrator rights itself
+```
+
+`wincpp-installer install` and `uninstall` change the system (files under `%ProgramFiles%\WinCpp`, an `App Paths`
+registry value, a restore point). Each component's journal in `%ProgramFiles%\WinCpp\journal` records what was there
+before; `uninstall` plays it back.
+
+## Rules
+
+- A user-visible text gets a key in `common/lang/en.txt` and a line in every other language file. The build fails on a
+  missing key or on `{N}` arguments that differ from English. In code: `t(Text::key)`, `tf<Text::key>(args...)`.
+- Every shared file format (settings, journal) carries a version; a program that meets another version stops with a
+  message instead of guessing.
+- A change to Windows goes through `journal::Journal`, which writes the old state down before the change.
+- Win32 handles are WIL RAII types; no raw `new` / `delete`. Functions return `Result<T>` with a message in the user's language.
+- Logic that needs no Windows call stays in pure functions with tests (`mft.cpp`, `treemap.cpp`, the journal and config parsers).
