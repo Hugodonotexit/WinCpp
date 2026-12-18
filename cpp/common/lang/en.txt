@@ -337,3 +337,32 @@ dev_rescan = Scan for hardware changes
 dev_refresh = Refresh
 dev_elevate = Restart as administrator
 comp_devices = device manager that protects the devices Windows needs
+
+# wincpp-notify
+nt_title = Notifications
+nt_open = Open
+nt_quiet = Do not disturb
+nt_clear = Clear all
+nt_clear_ask = Delete all notifications?
+nt_empty = No notifications
+nt_empty_hint = WinCpp notifications will appear here
+nt_today = Today
+nt_yesterday = Yesterday
+comp_notify = notification card and notification centre
+
+# wincpp-player
+pl_title = Player
+pl_open = Open…
+pl_file = File
+pl_save_list = Save playlist…
+pl_view = View
+pl_full_screen = Full screen
+pl_playlist = Playlist
+pl_speed = Speed
+pl_subtitles = Subtitles
+pl_load_srt = Load .srt…
+pl_subtitles_off = Off
+pl_empty_list = The list has no files
+pl_no_subtitles = No subtitles in that file
+pl_cannot_play = This file cannot be played (missing codec?)
+comp_player = audio and video player with playlists and subtitles

@@ -30,6 +30,8 @@ add_subdirectory(apps/notepad)
 add_subdirectory(apps/regedit)
 add_subdirectory(apps/events)
 add_subdirectory(apps/devices)
+add_subdirectory(apps/notify)
+add_subdirectory(apps/player)
 add_subdirectory(apps/photo)
 
 if(WINCPP_TESTS)

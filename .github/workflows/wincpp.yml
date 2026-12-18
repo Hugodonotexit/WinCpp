@@ -34,4 +34,6 @@ jobs:
             cpp/build/release/bin/wincpp-regedit.exe
             cpp/build/release/bin/wincpp-events.exe
             cpp/build/release/bin/wincpp-devices.exe
+            cpp/build/release/bin/wincpp-notify.exe
+            cpp/build/release/bin/wincpp-player.exe
             cpp/build/release/bin/wincpp-photo.exe

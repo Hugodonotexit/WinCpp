@@ -325,3 +325,32 @@ dev_rescan = Искать новое оборудование
 dev_refresh = Обновить
 dev_elevate = Перезапустить от администратора
 comp_devices = диспетчер устройств, который бережёт нужные системе устройства
+
+# wincpp-notify
+nt_title = Уведомления
+nt_open = Открыть
+nt_quiet = Не беспокоить
+nt_clear = Очистить всё
+nt_clear_ask = Удалить все уведомления?
+nt_empty = Уведомлений нет
+nt_empty_hint = Здесь появятся уведомления WinCpp
+nt_today = Сегодня
+nt_yesterday = Вчера
+comp_notify = карточка уведомления и центр уведомлений
+
+# wincpp-player
+pl_title = Плеер
+pl_open = Открыть…
+pl_file = Файл
+pl_save_list = Сохранить список…
+pl_view = Вид
+pl_full_screen = Во весь экран
+pl_playlist = Список воспроизведения
+pl_speed = Скорость
+pl_subtitles = Субтитры
+pl_load_srt = Загрузить .srt…
+pl_subtitles_off = Выключить
+pl_empty_list = В списке нет файлов
+pl_no_subtitles = В файле нет субтитров
+pl_cannot_play = Не получается воспроизвести этот файл (нет кодека?)
+comp_player = аудио- и видеоплеер со списками и субтитрами
