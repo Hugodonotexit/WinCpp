@@ -231,3 +231,43 @@ TEST_CASE("processes Windows cannot live without are not ended", "[taskmgr]") {
     CHECK_FALSE(is_critical(L"notepad.exe", 1234));
     CHECK_FALSE(is_critical(L"svchost.exe", 1000));
 }
+
+TEST_CASE("a program is called by its file's description", "[taskmgr]") {
+    CHECK(clean_description(L"  Google Chrome \r\n") == L"Google Chrome");
+    CHECK(clean_description(std::wstring(L"Edge\0junk", 9)) == L"Edge");
+    CHECK(clean_description(L"a\tb") == L"a b");
+    CHECK(clean_description(L" \t ").empty());
+    CHECK(clean_description(L"").empty());
+    CHECK(clean_description(std::wstring(500, L'x')).size() == 120);
+
+    std::vector<Proc> procs(3);
+    procs[0].pid = 10;
+    procs[0].name = L"chrome.exe";
+    procs[1].pid = 11;
+    procs[1].name = L"Chrome.exe";
+    procs[1].description = L"Google Chrome";
+    procs[1].path = L"C:\\chrome.exe";
+    procs[2].pid = 12;
+    procs[2].name = L"tool.exe";
+
+    auto rows = process_rows(procs, L'.');
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].cells[0] == L"Google Chrome (2)"); // the description of the first process that has one
+    CHECK(rows[0].icon == L"C:\\chrome.exe");
+    CHECK(rows[0].key == L"chrome.exe"); // the selection still follows the file name
+    CHECK(rows[1].cells[0] == L"tool");
+    CHECK(rows[1].icon.empty());
+
+    // the search finds a row by the file name under its description
+    filter_rows(rows, L"chrome.e");
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].cells[0] == L"Google Chrome (2)");
+    rows = process_rows(procs, L'.');
+    filter_rows(rows, L"google");
+    CHECK(rows.size() == 1);
+
+    const auto details = detail_rows(procs, L'.');
+    CHECK(details[1].cells.back() == L"Google Chrome");
+    CHECK(details[1].icon == L"C:\\chrome.exe");
+    CHECK(details[0].cells.size() == columns(Page::details).size());
+}

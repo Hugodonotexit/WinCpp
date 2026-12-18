@@ -155,7 +155,7 @@ std::wstring_view without_exe(std::wstring_view name) noexcept {
 std::span<const ColumnInfo> columns(Page page) noexcept {
     static constexpr ColumnInfo kProcesses[] = {{L"Name", 300, false}, {L"CPU", 84, true}, {L"Memory", 110, true}, {L"Disk", 100, true}};
     static constexpr ColumnInfo kDetails[] = {{L"Name", 240, false}, {L"PID", 70, true}, {L"CPU", 70, true}, {L"Memory", 110, true}, {L"Commit", 110, true},
-        {L"Disk", 100, true}, {L"Threads", 80, true}, {L"Handles", 80, true}};
+        {L"Disk", 100, true}, {L"Threads", 80, true}, {L"Handles", 80, true}, {L"Description", 280, false}};
     static constexpr ColumnInfo kServices[] = {{L"Name", 220, false}, {L"PID", 70, true}, {L"Description", 380, false}, {L"Status", 110, false}};
     static constexpr ColumnInfo kStartup[] = {{L"Name", 220, false}, {L"Status", 100, false}, {L"Command", 340, false}, {L"Source", 220, false}};
     switch (page) {
@@ -176,6 +176,25 @@ std::pair<int, bool> default_sort(Page page) noexcept {
     }
 }
 
+std::wstring clean_description(std::wstring_view raw) {
+    std::wstring out;
+    for (const wchar_t ch : raw) {
+        if (ch == L'\0') {
+            break; // the resource counts its terminator in
+        }
+        out.push_back(ch < L' ' || ch == 0x7F ? L' ' : ch);
+    }
+    const auto first = out.find_first_not_of(L' ');
+    if (first == std::wstring::npos) {
+        return {};
+    }
+    out = out.substr(first, out.find_last_not_of(L' ') - first + 1);
+    if (out.size() > 120) {
+        out.resize(120);
+    }
+    return out;
+}
+
 std::vector<Row> detail_rows(std::span<const Proc> procs, wchar_t point) {
     std::vector<Row> rows;
     rows.reserve(procs.size());
@@ -183,10 +202,11 @@ std::vector<Row> detail_rows(std::span<const Proc> procs, wchar_t point) {
         Row r;
         r.key = std::to_wstring(p.pid);
         r.cells = {p.name, std::to_wstring(p.pid), format_cpu(p.cpu, point), format_memory(p.memory, point), format_memory(p.commit, point), format_rate(p.disk, point),
-            std::to_wstring(p.threads), std::to_wstring(p.handles)};
+            std::to_wstring(p.threads), std::to_wstring(p.handles), p.description};
         r.sort = {kNoNumber, static_cast<double>(p.pid), p.cpu, static_cast<double>(p.memory), static_cast<double>(p.commit), p.disk, static_cast<double>(p.threads),
-            static_cast<double>(p.handles)};
+            static_cast<double>(p.handles), kNoNumber};
         r.pids = {p.pid};
+        r.icon = p.path;
         rows.push_back(std::move(r));
     }
     return rows;
@@ -195,6 +215,7 @@ std::vector<Row> detail_rows(std::span<const Proc> procs, wchar_t point) {
 std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
     struct Group {
         std::wstring name; // as the first process spells it
+        std::wstring description, path; // of the first process that has them
         float cpu = 0;
         std::uint64_t memory = 0;
         double disk = 0;
@@ -205,6 +226,12 @@ std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
         Group& g = groups[lower(p.name)];
         if (g.pids.empty()) {
             g.name = without_exe(p.name);
+        }
+        if (g.description.empty()) {
+            g.description = p.description;
+        }
+        if (g.path.empty()) {
+            g.path = p.path;
         }
         g.cpu += p.cpu;
         g.memory += p.memory;
@@ -217,10 +244,13 @@ std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
         Row r;
         r.key = key;
         const float cpu = std::min(g.cpu, 100.0F);
-        r.cells = {g.pids.size() > 1 ? g.name + L" (" + std::to_wstring(g.pids.size()) + L")" : g.name, format_cpu(cpu, point), format_memory(g.memory, point),
+        const std::wstring& title = g.description.empty() ? g.name : g.description;
+        r.cells = {g.pids.size() > 1 ? title + L" (" + std::to_wstring(g.pids.size()) + L")" : title, format_cpu(cpu, point), format_memory(g.memory, point),
             format_rate(g.disk, point)};
         r.sort = {kNoNumber, cpu, static_cast<double>(g.memory), g.disk};
         r.pids = std::move(g.pids);
+        r.alias = key;
+        r.icon = std::move(g.path);
         rows.push_back(std::move(r));
     }
     return rows;
@@ -240,6 +270,9 @@ void filter_rows(std::vector<Row>& rows, std::wstring_view lowered_query) {
     }
     std::erase_if(rows, [&](const Row& r) {
         if (!r.cells.empty() && lower(r.cells[0]).find(lowered_query) != std::wstring::npos) {
+            return false;
+        }
+        if (r.alias.find(lowered_query) != std::wstring::npos) {
             return false;
         }
         return std::none_of(r.pids.begin(), r.pids.end(), [&](std::uint32_t pid) { return std::to_wstring(pid) == lowered_query; });

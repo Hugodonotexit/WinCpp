@@ -13,6 +13,7 @@
 
 #include <shellapi.h>
 
+#include "appinfo.h"
 #include "autostart.h"
 #include "perfview.h"
 #include "procs.h"
@@ -29,6 +30,7 @@ namespace {
 constexpr UINT kListId = 1, kSearchId = 2, kStatusId = 3, kTabFirst = 10;
 enum Command : UINT { kEnd = 1001, kLocation, kElevate, kRefresh, kStart, kStop, kEnable, kDisable, kPriorityFirst = 1100 };
 constexpr UINT_PTR kTimer = 1;
+constexpr UINT kInfoMessage = WM_APP + 1; // the worker has read descriptions and icons
 
 struct Priority {
     Text name;
@@ -46,6 +48,7 @@ constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes}, {tmg::
 struct State {
     HWND main = nullptr, list = nullptr, search = nullptr, status = nullptr, perf = nullptr;
     std::unique_ptr<tmg::Sampler> sampler;
+    std::unique_ptr<tmg::AppInfos> infos;
     HWND tabs[std::size(kPages)] = {};
     HMENU menus[std::size(kPages)] = {}; // one per page, built once; the window owns only the one it shows
     tmg::Page page = tmg::Page::processes;
@@ -129,6 +132,9 @@ void refresh(bool all) {
     const std::vector<tmg::Sample> samples = tmg::snapshot();
     if (!samples.empty()) {
         g.procs = g.tracker.update(samples, g.last_ticks == 0 ? 0 : now - g.last_ticks, tmg::core_count());
+        if (g.infos) {
+            g.infos->fill(g.procs);
+        }
         g.last_ticks = now;
     }
     // the processor load of the whole machine, as the Performance page shows it; the processes' sum only without it
@@ -212,6 +218,8 @@ void open_page(tmg::Page page) {
     g.rows.clear();
     set_row_count(g.list, 0);
     const bool table = page != tmg::Page::performance;
+    // only the process pages have icons; with the image list set, the others would keep an empty gap for one
+    SendMessageW(g.list, LVM_SETIMAGELIST, LVSIL_SMALL, reinterpret_cast<LPARAM>(g.infos && process_page() ? g.infos->icons() : nullptr));
     ShowWindow(g.list, table ? SW_SHOW : SW_HIDE);
     ShowWindow(g.search, table ? SW_SHOW : SW_HIDE);
     ShowWindow(g.perf, table ? SW_HIDE : SW_SHOW);
@@ -359,6 +367,7 @@ void create(HWND h) {
     g.status = ctl(h, L"STATIC", L"", SS_NOPREFIX | SS_CENTERIMAGE, 0, kStatusId);
     g.perf = tmg::create_perf_view(h, g.point);
     g.sampler = std::make_unique<tmg::Sampler>();
+    g.infos = std::make_unique<tmg::AppInfos>(h, kInfoMessage);
     open_page(tmg::Page::processes);
     SetTimer(h, kTimer, 1000, nullptr);
 }
@@ -426,6 +435,9 @@ LRESULT notify(LPARAM lp) {
             // the rows change only on this thread, between messages, so the pointer lives long enough
             info->item.pszText = const_cast<wchar_t*>(g.rows[row].cells[column].c_str());
         }
+        if ((info->item.mask & LVIF_IMAGE) != 0 && column == 0 && row < g.rows.size() && g.infos && process_page()) {
+            info->item.iImage = g.infos->icon(g.rows[row].icon);
+        }
     } else if (n->code == LVN_COLUMNCLICK) {
         const int column = reinterpret_cast<const NMLISTVIEW*>(lp)->iSubItem;
         // the same column again turns the order; a new one starts with names A to Z and numbers largest first
@@ -468,12 +480,19 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             refresh(false);
         }
         return 0;
+    case kInfoMessage:
+        if (g.infos && g.infos->collect() && process_page()) {
+            g.infos->fill(g.procs); // the descriptions that came go into the processes at hand
+            show();
+        }
+        return 0;
     case WM_NOTIFY:
         return notify(lp);
     case WM_COMMAND:
         command(h, LOWORD(wp), HIWORD(wp), lp != 0);
         return 0;
     case WM_DESTROY:
+        g.infos.reset(); // stops the worker before the window it posts to is gone
         for (const HMENU menu : g.menus) {
             if (menu != GetMenu(h)) {
                 DestroyMenu(menu); // the one in the window goes with it

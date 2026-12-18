@@ -35,6 +35,7 @@ struct Proc {
     double disk = 0; // bytes per second, read + written
     std::uint64_t memory = 0, commit = 0;
     std::uint32_t threads = 0, handles = 0;
+    std::wstring path, description; // of the program's file; empty until the window has found them out
 };
 
 /// Remembers the previous snapshot, so that the next one gives rates.
@@ -58,6 +59,9 @@ std::wstring format_cpu(float percent, wchar_t point);
 std::wstring format_memory(std::uint64_t bytes, wchar_t point);
 /// Bytes per second as "0.4 MB/s".
 std::wstring format_rate(double bytes_per_second, wchar_t point);
+/// A description as a file's version resource holds it, made fit for one table cell: no control characters, no
+/// spaces around it, at most 120 characters.
+std::wstring clean_description(std::wstring_view raw);
 /// "chrome.exe" -> "chrome".
 std::wstring_view without_exe(std::wstring_view name) noexcept;
 
@@ -67,6 +71,8 @@ struct Row {
     std::vector<std::wstring> cells;
     std::vector<double> sort;        // per column; NaN = sort by the cell's text
     std::vector<std::uint32_t> pids; // the processes behind the row
+    std::wstring alias;              // lowered; the search finds the row by it too (the exe name under a description)
+    std::wstring icon;               // the file whose icon the row shows; empty for none
 };
 
 /// `performance` is no table: it has no columns and no rows.
@@ -82,11 +88,12 @@ std::pair<int, bool> default_sort(Page page) noexcept;
 
 /// Details: one row per process.
 std::vector<Row> detail_rows(std::span<const Proc> procs, wchar_t point);
-/// Processes: one row per program name, its processes added up.
+/// Processes: one row per program name, its processes added up. The row is called by the file's description
+/// when one is known ("Google Chrome"), else by the name without ".exe".
 std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point);
 
 std::wstring lower(std::wstring_view s);
-/// Keeps the rows whose first cell contains the lowered query, or one of whose pids is the query.
+/// Keeps the rows whose first cell or alias contains the lowered query, or one of whose pids is the query.
 void filter_rows(std::vector<Row>& rows, std::wstring_view lowered_query);
 /// Sorts by the column; rows that compare equal keep a steady order (by key), so the table does not jump.
 void sort_rows(std::vector<Row>& rows, std::size_t column, bool descending);
