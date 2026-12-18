@@ -46,6 +46,10 @@ std::filesystem::path roaming_app_data() {
     return known_folder(FOLDERID_RoamingAppData);
 }
 
+std::filesystem::path program_data() {
+    return known_folder(FOLDERID_ProgramData);
+}
+
 std::filesystem::path exe_path() {
     std::wstring buf(MAX_PATH, L'\0');
     for (;;) {

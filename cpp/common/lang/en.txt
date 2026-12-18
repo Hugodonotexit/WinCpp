@@ -64,3 +64,32 @@ inst_state_yes = installed
 inst_state_no = not installed
 comp_du = disk usage on the command line
 comp_diskmap = disk usage as a treemap
+
+# wincpp-purge
+purge_usage = wincpp-purge [--apply | --ask] [--onedrive] [--edge]\nLists the bundled Store apps and telemetry tasks it would remove. --apply REMOVES them for good (administrator).\n--ask lists them, then asks before removing.
+purge_dry_run = Dry run: nothing is removed. --apply REMOVES it FOR GOOD (no undo).
+purge_user_only = Not run as administrator: only this user's apps are listed, without the ones Windows keeps for new users.
+purge_list_failed = cannot list apps: {0}
+purge_app_installed = app (installed)    {0}
+purge_app_provisioned = app (provisioned)  {0}
+purge_apps_found = {0} app entries found
+purge_task = task               {0}
+purge_not_present = not present
+purge_need_admin = Removing needs administrator rights: start this from an elevated terminal.
+purge_removed = removed  {0}
+purge_failed = FAILED   {0}: {1}
+purge_skip = skip     {0}: not present
+purge_exit_code = exit code {0}
+purge_edge = Edge (best effort, Windows may refuse)
+purge_done_log = This cannot be undone. A log of what was removed: {0}
+purge_failed_count = {0} item(s) failed
+purge_ask = This REMOVES the apps above FOR GOOD, there is no undo. Type YES to continue:
+purge_nothing = Nothing removed.
+purge_press_enter = Press Enter to close.
+comp_purge = removes bundled Store apps and telemetry tasks for good
+
+# wincpp-photo
+photo_title = Photo viewer
+photo_hint = Open a picture with this program, or drop one here
+photo_cannot_open = Cannot open this picture: {0}
+comp_photo = picture viewer

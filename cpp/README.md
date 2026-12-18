@@ -9,6 +9,8 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 | `installer/` | `wincpp-installer`: install and uninstall through the journal, WinRust detection, restore point |
 | `apps/du/` | `wincpp-du`: the biggest folders and files of an NTFS drive, on the command line |
 | `apps/diskmap/` | `wincpp-diskmap`: the same as a treemap window |
+| `apps/photo/` | `wincpp-photo`: picture viewer (WIC decoder, GDI window) |
+| `apps/purge/` | `wincpp-purge`: removes bundled Store apps and telemetry tasks for good (no undo, by design) |
 | `tests/` | Catch2 tests; `tests/fuzz/` has libFuzzer targets for the MFT and journal parsers |
 | `scripts/` | `build.ps1` (configure, build, test), `gen-texts.ps1` (language files to a header) |
 

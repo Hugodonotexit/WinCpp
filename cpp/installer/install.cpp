@@ -13,6 +13,8 @@ namespace {
 constexpr Component kComponents[] = {
     {L"du", L"wincpp-du.exe", Text::comp_du},
     {L"diskmap", L"wincpp-diskmap.exe", Text::comp_diskmap},
+    {L"purge", L"wincpp-purge.exe", Text::comp_purge},
+    {L"photo", L"wincpp-photo.exe", Text::comp_photo},
 };
 
 Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {

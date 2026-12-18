@@ -11,6 +11,7 @@ namespace wincpp {
 
 std::filesystem::path program_files();
 std::filesystem::path roaming_app_data();
+std::filesystem::path program_data();
 std::filesystem::path exe_path();
 
 /// %ProgramFiles%\WinCpp: the programs and the journals. Only administrators can write here.

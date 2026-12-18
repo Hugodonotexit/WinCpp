@@ -56,4 +56,33 @@ bool relaunch_elevated(std::wstring_view args) {
     return ShellExecuteExW(&info) != FALSE;
 }
 
+Result<unsigned long> run_and_wait(const std::filesystem::path& exe, std::wstring_view args) {
+    std::wstring command = L"\"" + exe.native() + L"\" " + std::wstring(args); // CreateProcess may write into it
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    wil::unique_process_information process;
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+        return io_error(exe.native(), GetLastError());
+    }
+    DWORD code = 0;
+    if (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.hProcess, &code)) {
+        return io_error(exe.native(), GetLastError());
+    }
+    return static_cast<unsigned long>(code);
+}
+
+std::size_t kill_processes(std::wstring_view exe_name) {
+    std::size_t ended = 0;
+    for (const ProcessInfo& process : list_processes()) {
+        if (!iequals(process.exe, exe_name) || process.pid == GetCurrentProcessId()) {
+            continue;
+        }
+        const wil::unique_process_handle handle(OpenProcess(PROCESS_TERMINATE, FALSE, process.pid));
+        if (handle && TerminateProcess(handle.get(), 1)) {
+            ++ended;
+        }
+    }
+    return ended;
+}
+
 } // namespace wincpp

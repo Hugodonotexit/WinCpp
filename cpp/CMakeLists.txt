@@ -22,6 +22,8 @@ add_subdirectory(common)
 add_subdirectory(installer)
 add_subdirectory(apps/du)
 add_subdirectory(apps/diskmap)
+add_subdirectory(apps/purge)
+add_subdirectory(apps/photo)
 
 if(WINCPP_TESTS)
     enable_testing()
