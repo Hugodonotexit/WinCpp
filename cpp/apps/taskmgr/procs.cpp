@@ -163,6 +163,7 @@ std::span<const ColumnInfo> columns(Page page) noexcept {
     case Page::details: return kDetails;
     case Page::services: return kServices;
     case Page::startup: return kStartup;
+    case Page::performance: break;
     }
     return {};
 }

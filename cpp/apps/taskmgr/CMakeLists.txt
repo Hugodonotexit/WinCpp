@@ -1,7 +1,7 @@
-add_library(wincpp-taskmgr-core STATIC procs.cpp tables.cpp)
+add_library(wincpp-taskmgr-core STATIC procs.cpp tables.cpp perf.cpp)
 wincpp_target_defaults(wincpp-taskmgr-core)
 target_include_directories(wincpp-taskmgr-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(wincpp-taskmgr-core PUBLIC wincpp-common PRIVATE user32)
 
-wincpp_add_exe(wincpp-taskmgr WIN32 main.cpp system.cpp autostart.cpp)
-target_link_libraries(wincpp-taskmgr PRIVATE wincpp-taskmgr-core wincpp-ui ntdll shell32 advapi32)
+wincpp_add_exe(wincpp-taskmgr WIN32 main.cpp system.cpp autostart.cpp sampler.cpp perfview.cpp)
+target_link_libraries(wincpp-taskmgr PRIVATE wincpp-taskmgr-core wincpp-ui ntdll shell32 advapi32 pdh psapi gdi32)

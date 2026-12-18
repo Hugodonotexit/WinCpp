@@ -69,7 +69,8 @@ struct Row {
     std::vector<std::uint32_t> pids; // the processes behind the row
 };
 
-enum class Page { processes, details, services, startup };
+/// `performance` is no table: it has no columns and no rows.
+enum class Page { processes, performance, details, services, startup };
 struct ColumnInfo {
     const wchar_t* name; // English; the window translates the ones that need it
     int width;

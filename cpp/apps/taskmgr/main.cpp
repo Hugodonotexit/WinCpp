@@ -1,6 +1,7 @@
 // wincpp-taskmgr: what runs and what it costs. Processes (one line per program), Details (one per process),
-// Services and Startup. The process pages refresh every second; search and sorting work on every page.
+// Performance (a minute of graphs), Services and Startup. The process pages refresh every second; search and sorting work on every page.
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,7 +14,9 @@
 #include <shellapi.h>
 
 #include "autostart.h"
+#include "perfview.h"
 #include "procs.h"
+#include "sampler.h"
 #include "system.h"
 #include "tables.h"
 
@@ -37,11 +40,12 @@ struct PageTab {
     tmg::Page page;
     Text name;
 };
-constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes}, {tmg::Page::details, Text::tm_details}, {tmg::Page::services, Text::tm_services},
+constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes}, {tmg::Page::performance, Text::tm_performance}, {tmg::Page::details, Text::tm_details}, {tmg::Page::services, Text::tm_services},
     {tmg::Page::startup, Text::tm_startup}};
 
 struct State {
-    HWND main = nullptr, list = nullptr, search = nullptr, status = nullptr;
+    HWND main = nullptr, list = nullptr, search = nullptr, status = nullptr, perf = nullptr;
+    std::unique_ptr<tmg::Sampler> sampler;
     HWND tabs[std::size(kPages)] = {};
     HMENU menus[std::size(kPages)] = {}; // one per page, built once; the window owns only the one it shows
     tmg::Page page = tmg::Page::processes;
@@ -103,6 +107,7 @@ std::vector<tmg::Row> build_rows() {
     case tmg::Page::details: return tmg::detail_rows(g.procs, g.point);
     case tmg::Page::services: return tmg::service_rows(g.services, g.words);
     case tmg::Page::startup: return tmg::startup_rows(g.startup, g.words);
+    case tmg::Page::performance: break;
     }
     return {};
 }
@@ -126,13 +131,23 @@ void refresh(bool all) {
         g.procs = g.tracker.update(samples, g.last_ticks == 0 ? 0 : now - g.last_ticks, tmg::core_count());
         g.last_ticks = now;
     }
+    // the processor load of the whole machine, as the Performance page shows it; the processes' sum only without it
     float cpu = 0;
-    for (const tmg::Proc& p : g.procs) {
-        cpu += p.cpu;
+    if (g.sampler) {
+        const tmg::PerfSample sample = g.sampler->sample();
+        cpu = sample.cpu;
+        tmg::perf_view_add(g.perf, sample); // every second on every page: the graphs open with a full minute
+    } else {
+        for (const tmg::Proc& p : g.procs) {
+            cpu += p.cpu;
+        }
     }
     const std::wstring status = tf<Text::tm_status>(std::to_wstring(g.procs.size()), tmg::format_cpu(std::min(cpu, 100.0F), g.point), std::to_wstring(tmg::memory_percent()));
     if (text(g.status) != status) {
         set_text(g.status, status);
+    }
+    if (g.page == tmg::Page::performance) {
+        return;
     }
     if (g.page == tmg::Page::services) {
         g.services = tmg::services();
@@ -175,11 +190,13 @@ HMENU page_menu(tmg::Page page) {
     } else if (page == tmg::Page::services) {
         add(kStart, Text::tm_start);
         add(kStop, Text::tm_stop);
-    } else {
+    } else if (page == tmg::Page::startup) {
         add(kEnable, Text::tm_enable);
         add(kDisable, Text::tm_disable);
     }
-    items.push_back({0, L""});
+    if (!items.empty()) {
+        items.push_back({0, L""});
+    }
     add(kRefresh, Text::tm_refresh, L"\tF5");
     add(kElevate, Text::tm_elevate);
     const Menu menus[] = {{std::wstring(t(Text::tm_action)), std::move(items)}};
@@ -194,6 +211,10 @@ void open_page(tmg::Page page) {
     }
     g.rows.clear();
     set_row_count(g.list, 0);
+    const bool table = page != tmg::Page::performance;
+    ShowWindow(g.list, table ? SW_SHOW : SW_HIDE);
+    ShowWindow(g.search, table ? SW_SHOW : SW_HIDE);
+    ShowWindow(g.perf, table ? SW_HIDE : SW_SHOW);
     set_columns();
     for (std::size_t i = 0; i < std::size(kPages); ++i) {
         if (kPages[i].page == page) {
@@ -336,6 +357,8 @@ void create(HWND h) {
     SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(std::wstring(t(Text::tm_search)).c_str()));
     g.list = virtual_list(h, kListId, {});
     g.status = ctl(h, L"STATIC", L"", SS_NOPREFIX | SS_CENTERIMAGE, 0, kStatusId);
+    g.perf = tmg::create_perf_view(h, g.point);
+    g.sampler = std::make_unique<tmg::Sampler>();
     open_page(tmg::Page::processes);
     SetTimer(h, kTimer, 1000, nullptr);
 }
@@ -343,7 +366,9 @@ void create(HWND h) {
 void command(HWND h, UINT id, UINT code, bool from_control) {
     if (from_control) {
         if (id == kSearchId && code == EN_CHANGE) {
-            show();
+            if (g.page != tmg::Page::performance) {
+                show();
+            }
         } else if (id >= kTabFirst && id < kTabFirst + std::size(kPages) && code == BN_CLICKED) {
             open_page(kPages[id - kTabFirst].page);
         }
@@ -431,11 +456,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         const int search = std::min(px(260), std::max(width - static_cast<int>(std::size(kPages)) * tab - px(16), px(60)));
         place(g.search, width - search - px(6), px(6), search, px(24));
         place(g.list, 0, top, width, height - top - bottom);
+        place(g.perf, 0, top, width, height - top - bottom);
         place(g.status, px(8), height - bottom, width - px(16), bottom);
         return 0;
     }
     case WM_SETFOCUS:
-        SetFocus(g.list);
+        SetFocus(g.page == tmg::Page::performance ? g.perf : g.list);
         return 0;
     case WM_TIMER:
         if (wp == kTimer && !IsIconic(h)) {
