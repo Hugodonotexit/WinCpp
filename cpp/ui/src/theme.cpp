@@ -352,8 +352,18 @@ void strip_caption(HWND main) {
 }
 
 void set_menu(HWND h, std::span<const Menu> menus) {
+    show_menu(h, make_menu(menus));
+}
+
+void show_menu(HWND h, HMENU menu) {
     hook_theme(h);
-    SetMenu(h, make_menu(menus));
+    MENUINFO info = {};
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
+    info.hbrBack = brush();
+    SetMenuInfo(menu, &info); // a bar put in after the theme was attached would stay white
+    SetMenu(h, menu);
+    DrawMenuBar(h);
 }
 
 void popup(HMENU menu, HWND owner, int x, int y) {

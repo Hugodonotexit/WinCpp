@@ -58,6 +58,8 @@ struct Menu {
     std::vector<MenuItem> items;
 };
 void set_menu(HWND h, std::span<const Menu> menus);
+/// Puts a ready menu of make_menu() into the window as its bar, in the style's colours. The bar it replaces is not destroyed.
+void show_menu(HWND h, HMENU menu);
 /// The same menu bar without a window: for menus that open from buttons. The owner must be hooked (hook_theme) first.
 HMENU make_menu(std::span<const Menu> menus);
 /// Opens a popup menu of make_menu() at a screen position; the commands go to `owner`.

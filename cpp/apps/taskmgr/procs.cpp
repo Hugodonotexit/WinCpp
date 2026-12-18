@@ -156,11 +156,23 @@ std::span<const ColumnInfo> columns(Page page) noexcept {
     static constexpr ColumnInfo kProcesses[] = {{L"Name", 300, false}, {L"CPU", 84, true}, {L"Memory", 110, true}, {L"Disk", 100, true}};
     static constexpr ColumnInfo kDetails[] = {{L"Name", 240, false}, {L"PID", 70, true}, {L"CPU", 70, true}, {L"Memory", 110, true}, {L"Commit", 110, true},
         {L"Disk", 100, true}, {L"Threads", 80, true}, {L"Handles", 80, true}};
-    return page == Page::processes ? std::span<const ColumnInfo>(kProcesses) : std::span<const ColumnInfo>(kDetails);
+    static constexpr ColumnInfo kServices[] = {{L"Name", 220, false}, {L"PID", 70, true}, {L"Description", 380, false}, {L"Status", 110, false}};
+    static constexpr ColumnInfo kStartup[] = {{L"Name", 220, false}, {L"Status", 100, false}, {L"Command", 340, false}, {L"Source", 220, false}};
+    switch (page) {
+    case Page::processes: return kProcesses;
+    case Page::details: return kDetails;
+    case Page::services: return kServices;
+    case Page::startup: return kStartup;
+    }
+    return {};
 }
 
 std::pair<int, bool> default_sort(Page page) noexcept {
-    return page == Page::processes ? std::pair(1, true) : std::pair(2, true); // CPU, largest first
+    switch (page) {
+    case Page::processes: return {1, true}; // CPU, largest first
+    case Page::details: return {2, true};
+    default: return {0, false}; // by name
+    }
 }
 
 std::vector<Row> detail_rows(std::span<const Proc> procs, wchar_t point) {

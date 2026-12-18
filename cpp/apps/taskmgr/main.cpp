@@ -1,5 +1,5 @@
-// wincpp-taskmgr: what runs and what it costs. Processes (one line per program) and Details (one per process),
-// refreshed every second; search, sorting, end task, priority, open file location.
+// wincpp-taskmgr: what runs and what it costs. Processes (one line per program), Details (one per process),
+// Services and Startup. The process pages refresh every second; search and sorting work on every page.
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -12,8 +12,10 @@
 
 #include <shellapi.h>
 
+#include "autostart.h"
 #include "procs.h"
 #include "system.h"
+#include "tables.h"
 
 using namespace wincpp;
 using namespace wincpp::ui;
@@ -22,7 +24,7 @@ namespace tmg = wincpp::taskmgr;
 namespace {
 
 constexpr UINT kListId = 1, kSearchId = 2, kStatusId = 3, kTabFirst = 10;
-enum Command : UINT { kEnd = 1001, kLocation, kElevate, kRefresh, kPriorityFirst = 1100 };
+enum Command : UINT { kEnd = 1001, kLocation, kElevate, kRefresh, kStart, kStop, kEnable, kDisable, kPriorityFirst = 1100 };
 constexpr UINT_PTR kTimer = 1;
 
 struct Priority {
@@ -31,26 +33,40 @@ struct Priority {
 };
 constexpr Priority kPriorities[] = {{Text::tm_low, IDLE_PRIORITY_CLASS}, {Text::tm_below, BELOW_NORMAL_PRIORITY_CLASS}, {Text::tm_normal, NORMAL_PRIORITY_CLASS},
     {Text::tm_above, ABOVE_NORMAL_PRIORITY_CLASS}, {Text::tm_high, HIGH_PRIORITY_CLASS}};
-constexpr tmg::Page kPages[] = {tmg::Page::processes, tmg::Page::details};
+struct PageTab {
+    tmg::Page page;
+    Text name;
+};
+constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes}, {tmg::Page::details, Text::tm_details}, {tmg::Page::services, Text::tm_services},
+    {tmg::Page::startup, Text::tm_startup}};
 
 struct State {
     HWND main = nullptr, list = nullptr, search = nullptr, status = nullptr;
     HWND tabs[std::size(kPages)] = {};
+    HMENU menus[std::size(kPages)] = {}; // one per page, built once; the window owns only the one it shows
     tmg::Page page = tmg::Page::processes;
     int sort_column = 1;
     bool descending = true;
     tmg::Tracker tracker;
     std::uint64_t last_ticks = 0;
     std::vector<tmg::Proc> procs;
+    std::vector<tmg::Service> services;
+    std::vector<tmg::StartupItem> startup;
     std::vector<tmg::Row> rows; // what the list shows; it asks for the cells
+    tmg::Words words;
     wchar_t point = L'.';
 };
 State g;
 
+bool process_page() {
+    return g.page == tmg::Page::processes || g.page == tmg::Page::details;
+}
+
 /// The column titles are kept in English next to their widths; here they get the user's language.
 std::wstring column_title(std::wstring_view name) {
     static constexpr std::pair<std::wstring_view, Text> kNames[] = {{L"Name", Text::tm_col_name}, {L"CPU", Text::tm_col_cpu}, {L"Memory", Text::tm_col_memory},
-        {L"Disk", Text::tm_col_disk}, {L"Commit", Text::tm_col_commit}, {L"Threads", Text::tm_col_threads}, {L"Handles", Text::tm_col_handles}};
+        {L"Disk", Text::tm_col_disk}, {L"Commit", Text::tm_col_commit}, {L"Threads", Text::tm_col_threads}, {L"Handles", Text::tm_col_handles},
+        {L"Description", Text::tm_col_description}, {L"Status", Text::tm_col_status}, {L"Command", Text::tm_col_command}, {L"Source", Text::tm_col_source}};
     for (const auto& [english, key] : kNames) {
         if (english == name) {
             return std::wstring(t(key));
@@ -81,10 +97,20 @@ void keep_selection(const std::wstring& key) {
     }
 }
 
-/// Builds the rows of the current page from the processes at hand.
+std::vector<tmg::Row> build_rows() {
+    switch (g.page) {
+    case tmg::Page::processes: return tmg::process_rows(g.procs, g.point);
+    case tmg::Page::details: return tmg::detail_rows(g.procs, g.point);
+    case tmg::Page::services: return tmg::service_rows(g.services, g.words);
+    case tmg::Page::startup: return tmg::startup_rows(g.startup, g.words);
+    }
+    return {};
+}
+
+/// Builds the rows of the current page from the data at hand.
 void show() {
     const std::wstring key = selected_key();
-    std::vector<tmg::Row> rows = g.page == tmg::Page::processes ? tmg::process_rows(g.procs, g.point) : tmg::detail_rows(g.procs, g.point);
+    std::vector<tmg::Row> rows = build_rows();
     tmg::filter_rows(rows, tmg::lower(text(g.search)));
     tmg::sort_rows(rows, static_cast<std::size_t>(g.sort_column), g.descending);
     g.rows = std::move(rows);
@@ -92,14 +118,14 @@ void show() {
     keep_selection(key);
 }
 
-void refresh() {
+/// Reads again what the current page shows. The processes are read on every page: their rates need each second.
+void refresh(bool all) {
     const std::uint64_t now = tmg::now_ticks();
     const std::vector<tmg::Sample> samples = tmg::snapshot();
-    if (samples.empty()) {
-        return; // keep what is shown
+    if (!samples.empty()) {
+        g.procs = g.tracker.update(samples, g.last_ticks == 0 ? 0 : now - g.last_ticks, tmg::core_count());
+        g.last_ticks = now;
     }
-    g.procs = g.tracker.update(samples, g.last_ticks == 0 ? 0 : now - g.last_ticks, tmg::core_count());
-    g.last_ticks = now;
     float cpu = 0;
     for (const tmg::Proc& p : g.procs) {
         cpu += p.cpu;
@@ -108,7 +134,14 @@ void refresh() {
     if (text(g.status) != status) {
         set_text(g.status, status);
     }
-    show();
+    if (g.page == tmg::Page::services) {
+        g.services = tmg::services();
+    } else if (g.page == tmg::Page::startup && all) {
+        g.startup = tmg::startup_items(); // only on request: it walks the registry and two folders
+    }
+    if (process_page() || g.page == tmg::Page::services || all) {
+        show();
+    }
 }
 
 void set_columns() {
@@ -127,16 +160,47 @@ void set_columns() {
     show_sort(g.list, g.sort_column, g.descending);
 }
 
+/// The menu holds what can be done on the page it belongs to.
+HMENU page_menu(tmg::Page page) {
+    const bool processes = page == tmg::Page::processes || page == tmg::Page::details;
+    std::vector<MenuItem> items;
+    const auto add = [&](UINT id, Text name, const wchar_t* key = L"") { items.push_back({id, std::wstring(t(name)) + key}); };
+    if (processes) {
+        add(kEnd, Text::tm_end, L"\tDel");
+        add(kLocation, Text::tm_location);
+        items.push_back({0, L""});
+        for (std::size_t i = 0; i < std::size(kPriorities); ++i) {
+            items.push_back({kPriorityFirst + static_cast<UINT>(i), tf<Text::tm_priority>(std::wstring(t(kPriorities[i].name)))});
+        }
+    } else if (page == tmg::Page::services) {
+        add(kStart, Text::tm_start);
+        add(kStop, Text::tm_stop);
+    } else {
+        add(kEnable, Text::tm_enable);
+        add(kDisable, Text::tm_disable);
+    }
+    items.push_back({0, L""});
+    add(kRefresh, Text::tm_refresh, L"\tF5");
+    add(kElevate, Text::tm_elevate);
+    const Menu menus[] = {{std::wstring(t(Text::tm_action)), std::move(items)}};
+    return make_menu(menus);
+}
+
 void open_page(tmg::Page page) {
     g.page = page;
     std::tie(g.sort_column, g.descending) = tmg::default_sort(page);
     for (std::size_t i = 0; i < std::size(kPages); ++i) {
-        set_active(g.tabs[i], kPages[i] == page);
+        set_active(g.tabs[i], kPages[i].page == page);
     }
     g.rows.clear();
     set_row_count(g.list, 0);
     set_columns();
-    show();
+    for (std::size_t i = 0; i < std::size(kPages); ++i) {
+        if (kPages[i].page == page) {
+            show_menu(g.main, g.menus[i]);
+        }
+    }
+    refresh(true);
 }
 
 const tmg::Row* current() {
@@ -151,6 +215,15 @@ const tmg::Row* current() {
 const tmg::Proc* proc_of(std::uint32_t pid) {
     const auto found = std::find_if(g.procs.begin(), g.procs.end(), [&](const tmg::Proc& p) { return p.pid == pid; });
     return found == g.procs.end() ? nullptr : &*found;
+}
+
+/// A change that Windows refused: without administrator rights that is the likely reason, and the menu has the cure.
+void failed(std::wstring_view what, unsigned long code) {
+    if (code == ERROR_ACCESS_DENIED && !is_elevated()) {
+        info(g.main, t(Text::tm_need_admin));
+    } else {
+        os_error(g.main, what, code);
+    }
 }
 
 void end_task() {
@@ -170,20 +243,20 @@ void end_task() {
     if (!confirm(g.main, ask)) {
         return;
     }
-    unsigned long failed = ERROR_SUCCESS;
+    unsigned long error = ERROR_SUCCESS;
     for (const std::uint32_t pid : row.pids) {
         if (pid == GetCurrentProcessId()) {
             continue; // not from under itself
         }
         const unsigned long code = tmg::end_process(pid);
         if (code != ERROR_SUCCESS && code != ERROR_INVALID_PARAMETER) { // already gone is fine
-            failed = code;
+            error = code;
         }
     }
-    if (failed != ERROR_SUCCESS) {
-        os_error(g.main, row.cells[0], failed);
+    if (error != ERROR_SUCCESS) {
+        failed(row.cells[0], error);
     }
-    refresh();
+    refresh(true);
 }
 
 void open_location() {
@@ -205,40 +278,65 @@ void set_priority(DWORD value) {
         return;
     }
     const tmg::Row row = *chosen;
-    unsigned long failed = ERROR_SUCCESS;
+    unsigned long error = ERROR_SUCCESS;
     for (const std::uint32_t pid : row.pids) {
         if (const unsigned long code = tmg::set_priority(pid, value); code != ERROR_SUCCESS) {
-            failed = code;
+            error = code;
         }
     }
-    if (failed != ERROR_SUCCESS) {
-        os_error(g.main, row.cells[0], failed);
+    if (error != ERROR_SUCCESS) {
+        failed(row.cells[0], error);
     }
+}
+
+void control_service(bool start) {
+    const tmg::Row* chosen = current();
+    if (chosen == nullptr) {
+        return;
+    }
+    const std::wstring name = chosen->key;
+    if (!start && !confirm(g.main, tf<Text::tm_stop_ask>(name))) {
+        return;
+    }
+    const unsigned long code = tmg::control_service(name, start);
+    if (code != ERROR_SUCCESS && code != ERROR_SERVICE_ALREADY_RUNNING && code != ERROR_SERVICE_NOT_ACTIVE) {
+        failed(name, code);
+    }
+    refresh(true);
+}
+
+void set_startup(bool enabled) {
+    const tmg::Row* chosen = current();
+    if (chosen == nullptr) {
+        return;
+    }
+    const std::wstring key = chosen->key;
+    const auto item = std::find_if(g.startup.begin(), g.startup.end(), [&](const tmg::StartupItem& i) { return tmg::startup_key(i) == key; });
+    if (item == g.startup.end()) {
+        return;
+    }
+    if (const unsigned long code = tmg::set_startup_enabled(*item, enabled); code != ERROR_SUCCESS) {
+        failed(item->name, code);
+    }
+    refresh(true);
 }
 
 void create(HWND h) {
     g.main = h;
     g.point = tmg::decimal_point();
-    const Text tab_names[] = {Text::tm_processes, Text::tm_details};
+    g.words = {std::wstring(t(Text::tm_running)), std::wstring(t(Text::tm_stopped)), std::wstring(t(Text::tm_enabled)), std::wstring(t(Text::tm_disabled)),
+        {std::wstring(t(Text::tm_src_run_user)), std::wstring(t(Text::tm_src_run_machine)), std::wstring(t(Text::tm_src_run_machine_32)),
+            std::wstring(t(Text::tm_src_folder_user)), std::wstring(t(Text::tm_src_folder_machine))}};
     for (std::size_t i = 0; i < std::size(kPages); ++i) {
-        g.tabs[i] = ctl(h, L"BUTTON", t(tab_names[i]), WS_TABSTOP, 0, kTabFirst + static_cast<UINT>(i));
+        g.tabs[i] = ctl(h, L"BUTTON", t(kPages[i].name), WS_TABSTOP, 0, kTabFirst + static_cast<UINT>(i));
         set_kind(g.tabs[i], Kind::page);
+        g.menus[i] = page_menu(kPages[i].page);
     }
     g.search = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kSearchId);
     SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(std::wstring(t(Text::tm_search)).c_str()));
     g.list = virtual_list(h, kListId, {});
     g.status = ctl(h, L"STATIC", L"", SS_NOPREFIX | SS_CENTERIMAGE, 0, kStatusId);
-    std::vector<MenuItem> items = {{kEnd, std::wstring(t(Text::tm_end)) + L"\tDel"}, {kLocation, std::wstring(t(Text::tm_location))}, {0, L""}};
-    for (std::size_t i = 0; i < std::size(kPriorities); ++i) {
-        items.push_back({kPriorityFirst + static_cast<UINT>(i), tf<Text::tm_priority>(std::wstring(t(kPriorities[i].name)))});
-    }
-    items.push_back({0, L""});
-    items.push_back({kRefresh, std::wstring(t(Text::tm_refresh)) + L"\tF5"});
-    items.push_back({kElevate, std::wstring(t(Text::tm_elevate))});
-    const Menu menus[] = {{std::wstring(t(Text::tm_process)), std::move(items)}};
-    set_menu(h, menus);
     open_page(tmg::Page::processes);
-    refresh();
     SetTimer(h, kTimer, 1000, nullptr);
 }
 
@@ -247,18 +345,41 @@ void command(HWND h, UINT id, UINT code, bool from_control) {
         if (id == kSearchId && code == EN_CHANGE) {
             show();
         } else if (id >= kTabFirst && id < kTabFirst + std::size(kPages) && code == BN_CLICKED) {
-            open_page(kPages[id - kTabFirst]);
+            open_page(kPages[id - kTabFirst].page);
         }
         return;
     }
     if (id >= kPriorityFirst && id < kPriorityFirst + std::size(kPriorities)) {
-        set_priority(kPriorities[id - kPriorityFirst].value);
+        if (process_page()) {
+            set_priority(kPriorities[id - kPriorityFirst].value);
+        }
         return;
     }
+    // a command comes from the menu of its own page, but a late message must not act on another page
     switch (id) {
-    case kEnd: end_task(); break;
-    case kLocation: open_location(); break;
-    case kRefresh: refresh(); break;
+    case kEnd:
+        if (process_page()) {
+            end_task();
+        }
+        break;
+    case kLocation:
+        if (process_page()) {
+            open_location();
+        }
+        break;
+    case kStart:
+    case kStop:
+        if (g.page == tmg::Page::services) {
+            control_service(id == kStart);
+        }
+        break;
+    case kEnable:
+    case kDisable:
+        if (g.page == tmg::Page::startup) {
+            set_startup(id == kEnable);
+        }
+        break;
+    case kRefresh: refresh(true); break;
     case kElevate:
         if (relaunch_elevated(L"")) {
             DestroyWindow(h);
@@ -283,11 +404,13 @@ LRESULT notify(LPARAM lp) {
     } else if (n->code == LVN_COLUMNCLICK) {
         const int column = reinterpret_cast<const NMLISTVIEW*>(lp)->iSubItem;
         // the same column again turns the order; a new one starts with names A to Z and numbers largest first
-        g.descending = column == g.sort_column ? !g.descending : column != 0;
+        const auto info = tmg::columns(g.page);
+        const bool numeric = static_cast<std::size_t>(column) < info.size() && info[static_cast<std::size_t>(column)].right;
+        g.descending = column == g.sort_column ? !g.descending : numeric;
         g.sort_column = column;
         show_sort(g.list, g.sort_column, g.descending);
         show();
-    } else if (n->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lp)->wVKey == VK_DELETE) {
+    } else if (n->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lp)->wVKey == VK_DELETE && process_page()) {
         end_task();
     }
     return 0;
@@ -301,7 +424,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE: {
         const SIZE c = client(h);
         const int width = static_cast<int>(c.cx), height = static_cast<int>(c.cy);
-        const int top = px(36), bottom = px(26), tab = px(130);
+        const int top = px(36), bottom = px(26), tab = px(120);
         for (std::size_t i = 0; i < std::size(kPages); ++i) {
             place(g.tabs[i], px(4) + static_cast<int>(i) * tab, px(2), tab - px(4), top - px(4));
         }
@@ -316,7 +439,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_TIMER:
         if (wp == kTimer && !IsIconic(h)) {
-            refresh();
+            refresh(false);
         }
         return 0;
     case WM_NOTIFY:
@@ -325,6 +448,11 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         command(h, LOWORD(wp), HIWORD(wp), lp != 0);
         return 0;
     case WM_DESTROY:
+        for (const HMENU menu : g.menus) {
+            if (menu != GetMenu(h)) {
+                DestroyMenu(menu); // the one in the window goes with it
+            }
+        }
         PostQuitMessage(0);
         return 0;
     default:
@@ -336,7 +464,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     apply_configured_language();
-    const HWND main = window(L"WinCppTaskManager", t(Text::tm_title), 860, 600, window_proc);
+    const HWND main = window(L"WinCppTaskManager", t(Text::tm_title), 900, 600, window_proc);
     const Key keys[] = {{false, VK_F5, kRefresh}};
     return run(main, keys);
 }

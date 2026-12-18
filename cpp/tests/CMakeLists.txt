@@ -13,6 +13,7 @@ add_executable(wincpp-tests
     test_player.cpp
     test_regedit.cpp
     test_taskmgr.cpp
+    test_taskmgr_tables.cpp
     test_tools.cpp
     test_system.cpp
     test_text.cpp
