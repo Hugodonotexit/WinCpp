@@ -104,6 +104,9 @@ foreach ($code in $codes) { [void]$sb.AppendLine("    $($code.Replace('-', '_'))
 [void]$sb.AppendLine('enum class Text : std::size_t {')
 foreach ($key in $keys) { [void]$sb.AppendLine("    $key,") }
 [void]$sb.AppendLine('};')
+# With exactly 365 texts the analyser takes the tables for days of a year (C6393); they are not.
+[void]$sb.AppendLine('#pragma warning(push)')
+[void]$sb.AppendLine('#pragma warning(disable : 6393)')
 [void]$sb.AppendLine("inline constexpr std::size_t kTextCount = $($keys.Count);")
 [void]$sb.AppendLine('// how many {N} arguments each text takes')
 [void]$sb.AppendLine('inline constexpr std::size_t kTextArgs[kTextCount] = {' + (($keys | ForEach-Object { $argCount[$_] }) -join ', ') + '};')
@@ -115,6 +118,7 @@ foreach ($code in $codes) {
     [void]$sb.AppendLine('    },')
 }
 [void]$sb.AppendLine('};')
+[void]$sb.AppendLine('#pragma warning(pop)')
 [void]$sb.AppendLine('')
 [void]$sb.AppendLine('} // namespace wincpp')
 
