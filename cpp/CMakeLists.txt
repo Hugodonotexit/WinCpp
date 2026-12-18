@@ -28,6 +28,8 @@ add_subdirectory(apps/debloat)
 add_subdirectory(apps/calc)
 add_subdirectory(apps/notepad)
 add_subdirectory(apps/regedit)
+add_subdirectory(apps/events)
+add_subdirectory(apps/devices)
 add_subdirectory(apps/photo)
 
 if(WINCPP_TESTS)
