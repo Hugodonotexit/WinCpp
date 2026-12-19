@@ -1,12 +1,13 @@
 // wincpp-settings [page]: settings without Explorer or the Store's Settings app. Pages so far: Display (resolution,
 // refresh rate, orientation, scale, HDR; a new mode is kept only after a question, else undone after 15 seconds),
-// Network (the cards and their addresses, read-only), Sound (volume and
+// Network (the cards and their addresses, read-only), Wi-Fi (networks in range: connect, disconnect, forget), Sound (volume and
 // mute of the default speakers and microphone), Power and storage (battery, power plan, screen-off and sleep times,
 // drives, Recycle Bin, temporary files), Personalization (the WinCpp style and language, Windows' dark mode and
 // transparency), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
 // Windows' ms-settings: addresses.
 // Changed are only: the WinCpp settings file, the three HKCU numbers of the Personalization page, the volume and
-// mute of the two default devices, the active power plan and its two times. Deleted are only, after a question:
+// mute of the two default devices, the active power plan and its two times, Windows' saved Wi-Fi profiles (one is
+// added for a new network, one is deleted by "Forget" after a question). Deleted are only, after a question:
 // the Recycle Bin's contents (Windows asks) and files in the user's temporary folder older than a day. Started is
 // only: a program's own uninstaller, after a question.
 #include <algorithm>
@@ -33,6 +34,7 @@
 #include "setapps.h"
 #include "setmodel.h"
 #include "sysinfo.h"
+#include "wifi.h"
 
 using namespace wincpp;
 using namespace wincpp::ui;
@@ -44,9 +46,11 @@ constexpr UINT kNavFirst = 10;
 enum RowId : unsigned {
     kStyle = 1, kLanguage, kDarkApps, kDarkSystem, kTransparency,
     kOutVolume, kOutMute, kInVolume, kInMute, kPlan, kScreenOff, kSleepAfter, kRecycle, kTemp,
-    kMonitor, kResolution, kRate, kOrientation, kScale, kHdr,
+    kMonitor, kResolution, kRate, kOrientation, kScale, kHdr, kWifiScan,
+    kWifiFirst = 500, kWifiLast = 899,
     kAppFirst = 1000
 };
+constexpr UINT kWifiEvent = WM_APP + 31; // see wifi_watch
 constexpr UINT kTempDone = WM_APP + 30; // from the worker: wParam says whether it deleted
 constexpr UINT_PTR kSoundTimer = 1, kRevertTimer = 2;
 constexpr UINT kRevertAfter = 15000; // ms: a mode that shows nothing must go away by itself
@@ -75,7 +79,7 @@ struct PageInfo {
     st::Page page;
     Text title;
 };
-constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::apps, Text::set_apps}, {st::Page::about, Text::set_about}};
+constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::apps, Text::set_apps}, {st::Page::about, Text::set_about}};
 
 struct State {
     HWND main = nullptr, rows = nullptr;
@@ -84,6 +88,8 @@ struct State {
     std::vector<st::App> apps; // of the Apps page, in the order of its rows
     HMENU styles = nullptr, languages = nullptr;
     wchar_t point = L'.';
+    std::vector<st::Network> wifi; // of the Wi-Fi page, in the order of its rows
+    std::wstring wifi_new;         // the profile just made for a new network: forgotten again if connecting fails
     std::size_t monitor = 0; // which display the Display page acts on
     bool reverted = false;   // the 15 seconds ran out while the question was open
     std::optional<st::TempUse> temp; // what cleaning would free; nothing while it is measured
@@ -365,6 +371,126 @@ std::vector<st::Row> network_rows() {
     return rows;
 }
 
+void show(bool keep_place);
+
+std::vector<st::Row> wifi_rows() {
+    std::vector<st::Row> rows;
+    rows.push_back({st::RowKind::header, L"Wi-Fi", L"", false, true, 0});
+    g.wifi.clear();
+    const auto radio = st::wifi_radio();
+    if (!radio) {
+        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_net_status)), std::wstring(t(Text::set_wifi_none)), false, false, 0});
+        return rows;
+    }
+    const bool on = radio->software_on && radio->hardware_on;
+    rows.push_back({st::RowKind::info, std::wstring(t(Text::set_net_status)),
+        std::wstring(t(on ? Text::set_wifi_on : radio->hardware_on ? Text::set_wifi_off : Text::set_wifi_switch_off)), false, true, 0});
+    if (!on) {
+        return rows;
+    }
+    st::WifiList list = st::wifi_networks();
+    if (list.denied) {
+        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_wifi_denied)), L"", false, true, 0});
+    }
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_wifi_scan)), L"", false, true, kWifiScan});
+    rows.push_back({st::RowKind::header, tf<Text::set_wifi_count>(std::to_wstring(list.networks.size())), L"", false, true, 0});
+    g.wifi = std::move(list.networks);
+    if (g.wifi.size() > kWifiLast - kWifiFirst + 1) {
+        g.wifi.resize(kWifiLast - kWifiFirst + 1);
+    }
+    for (std::size_t i = 0; i < g.wifi.size(); ++i) {
+        const st::Network& n = g.wifi[i];
+        const Text state = n.connected ? Text::set_net_connected : n.profile ? Text::set_wifi_saved : !n.security ? Text::set_wifi_company
+            : st::needs_key(*n.security) ? Text::set_wifi_secured : Text::set_wifi_open;
+        rows.push_back({st::RowKind::choice, n.name, std::wstring(t(state)) + L" \xB7 " + std::to_wstring(n.quality) + L"%", false, true, kWifiFirst + static_cast<unsigned>(i)});
+    }
+    return rows;
+}
+
+/// Joins a network Windows has no profile for: asks for the password when it needs one.
+void wifi_join(const st::Network& network) {
+    if (!network.security) {
+        info(g.main, t(Text::set_wifi_company_hint));
+        return;
+    }
+    std::wstring key;
+    if (st::needs_key(*network.security)) {
+        auto typed = prompt(g.main, tf<Text::set_wifi_password>(network.name), L"");
+        if (!typed) {
+            return;
+        }
+        key = std::move(*typed);
+    }
+    const st::WifiAddResult result = st::wifi_add_and_connect(network, std::move(key));
+    switch (result.outcome) {
+    case st::WifiAdd::started: g.wifi_new = network.name; break;
+    case st::WifiAdd::bad_key: info(g.main, t(result.key == st::KeyCheck::bad_wep ? Text::set_wifi_bad_wep : Text::set_wifi_bad_password)); break;
+    case st::WifiAdd::no_adapter: info(g.main, t(Text::set_wifi_none)); break;
+    case st::WifiAdd::policy: info(g.main, t(Text::set_wifi_policy)); break;
+    case st::WifiAdd::exists: info(g.main, tf<Text::set_wifi_exists>(network.name)); break;
+    case st::WifiAdd::refused: info(g.main, tf<Text::set_wifi_refused>(result.detail)); break;
+    case st::WifiAdd::not_started: info(g.main, t(Text::set_wifi_not_started)); break;
+    }
+}
+
+void wifi_clicked(std::size_t index, POINT at) {
+    if (index >= g.wifi.size()) {
+        return;
+    }
+    const st::Network network = g.wifi[index]; // a copy: an event may rebuild the list while a menu is open
+    enum Deed { connect, disconnect, forget };
+    std::vector<Deed> deeds;
+    std::vector<std::wstring> names;
+    const auto offer = [&](Deed deed, Text name) {
+        deeds.push_back(deed);
+        names.emplace_back(t(name));
+    };
+    if (network.connected) {
+        offer(disconnect, Text::set_wifi_disconnect);
+    } else {
+        offer(connect, Text::set_wifi_connect);
+    }
+    if (network.profile) {
+        offer(forget, Text::set_wifi_forget);
+    }
+    const auto picked = pick(g.main, names, std::nullopt, at.x, at.y);
+    if (!picked) {
+        return;
+    }
+    switch (deeds[*picked]) {
+    case connect:
+        if (!network.profile) {
+            wifi_join(network);
+        } else if (!st::wifi_connect(*network.profile, network.adapter)) {
+            info(g.main, t(Text::set_wifi_not_started));
+        }
+        break;
+    case disconnect: st::wifi_disconnect(); break;
+    case forget:
+        if (confirm(g.main, tf<Text::set_wifi_forget_ask>(*network.profile))) {
+            st::wifi_forget(*network.profile);
+        }
+        break;
+    }
+}
+
+/// A watched Wi-Fi event: the list changed, or a connection attempt ended.
+void wifi_event(unsigned what, unsigned long reason) {
+    if (what == st::kWifiConnected) {
+        const std::wstring made = std::move(g.wifi_new);
+        g.wifi_new.clear();
+        if (reason != 0) { // 0: connected
+            if (!made.empty()) {
+                st::wifi_forget(made); // a wrong password is not kept
+            }
+            info(g.main, tf<Text::set_wifi_failed>(st::wifi_reason(reason)));
+        }
+    }
+    if (g.page == st::Page::wifi) {
+        show(true);
+    }
+}
+
 /// One of the offered times for the screen or for sleep, from a list at the pointer.
 void pick_timeout(st::Timeout which, Text what, POINT at) {
     std::vector<std::wstring> names;
@@ -446,6 +572,7 @@ void show(bool keep_place) {
     switch (g.page) {
     case st::Page::display: rows = display_rows(); break;
     case st::Page::network: rows = network_rows(); break;
+    case st::Page::wifi: rows = wifi_rows(); break;
     case st::Page::sound: rows = sound_rows(); break;
     case st::Page::power: rows = power_rows(); break;
     case st::Page::personalization: rows = personalization_rows(); break;
@@ -467,6 +594,9 @@ void open_page(st::Page page) {
     }
     if (page == st::Page::power) {
         start_temp(false);
+    }
+    if (page == st::Page::wifi) {
+        st::wifi_watch(g.main, kWifiEvent);
     }
     show(false);
 }
@@ -515,6 +645,15 @@ void row_clicked(unsigned id) {
         popup(g.styles, g.main, at.x, at.y);
     } else if (id == kLanguage) {
         popup(g.languages, g.main, at.x, at.y);
+    } else if (id == kWifiScan || (id >= kWifiFirst && id <= kWifiLast)) {
+        if (g.page == st::Page::wifi) {
+            if (id == kWifiScan) {
+                st::wifi_scan();
+            } else {
+                wifi_clicked(id - kWifiFirst, at);
+            }
+            show(true);
+        }
     } else if (id >= kMonitor && id <= kHdr) {
         if (g.page == st::Page::display) {
             display_clicked(id, at);
@@ -615,7 +754,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetFocus(g.rows);
         return 0;
     case WM_ACTIVATE:
-        if (LOWORD(wp) != WA_INACTIVE && g.rows != nullptr && g.page != st::Page::apps && !st::sliding()) {
+        if (LOWORD(wp) != WA_INACTIVE && g.rows != nullptr && g.page != st::Page::apps && g.page != st::Page::wifi && !st::sliding()) {
             show(true); // a value may have been changed elsewhere meanwhile
         }
         return DefWindowProcW(h, msg, wp, lp);
@@ -639,6 +778,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             show(true);
         }
         return DefWindowProcW(h, msg, wp, lp);
+    case kWifiEvent:
+        wifi_event(static_cast<unsigned>(wp), static_cast<unsigned long>(lp));
+        return 0;
     case kTempDone: {
         st::TempUse use;
         {

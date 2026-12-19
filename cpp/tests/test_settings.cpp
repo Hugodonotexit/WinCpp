@@ -1,12 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <climits>
+#include <cstring>
 #include <iterator>
 #include <optional>
 
 #include "setapps.h"
 #include "setdisplay.h"
 #include "setmodel.h"
+#include "setwifi.h"
 
 using namespace wincpp::settings;
 
@@ -254,4 +256,87 @@ TEST_CASE("settings: addresses, speeds and lists as text") {
     const std::wstring two[] = {L"1.1.1.1", L"8.8.8.8"};
     CHECK(joined(two) == L"1.1.1.1, 8.8.8.8");
     CHECK(joined({}) == L"\x2014");
+}
+
+TEST_CASE("settings: Wi-Fi addresses open the Wi-Fi page, not Network") {
+    CHECK(page_for(L"ms-settings:network-wifi") == Page::wifi);
+    CHECK(page_for(L"ms-settings:network-wifisettings") == Page::wifi);
+    CHECK(page_for(L"wifi") == Page::wifi);
+    CHECK(page_for(L"ms-settings:network-ethernet") == Page::network);
+}
+
+TEST_CASE("settings: Wi-Fi security is read from authentication and cipher") {
+    using namespace dot11;
+    CHECK(security_of(false, kAuthOpen, kCipherNone) == std::optional(Security{SecurityKind::open}));
+    CHECK(security_of(true, kAuthOpen, kCipherWep) == std::optional(Security{SecurityKind::wep}));
+    CHECK(security_of(true, kAuthSharedKey, kCipherWep40) == std::optional(Security{SecurityKind::wep, true}));
+    CHECK(security_of(true, kAuthRsnaPsk, kCipherCcmp) == std::optional(Security{SecurityKind::wpa2}));
+    CHECK(security_of(true, kAuthWpaPsk, kCipherTkip) == std::optional(Security{SecurityKind::wpa, false, true}));
+    CHECK(security_of(true, kAuthWpa3Sae, kCipherCcmp) == std::optional(Security{SecurityKind::wpa3}));
+    CHECK(security_of(true, kAuthOwe, kCipherCcmp) == std::optional(Security{SecurityKind::owe}));
+    CHECK_FALSE(security_of(true, kAuthRsna, kCipherCcmp).has_value()); // a company network
+    CHECK_FALSE(security_of(true, kAuthOpen, kCipherCcmp).has_value()); // secured, but not in a way known here: not joined as open
+    CHECK_FALSE(security_of(true, 12345, 0).has_value());
+    CHECK_FALSE(needs_key(Security{SecurityKind::open}));
+    CHECK_FALSE(needs_key(Security{SecurityKind::owe}));
+    CHECK(needs_key(Security{SecurityKind::wpa3}));
+}
+
+TEST_CASE("settings: a Wi-Fi key is checked before Windows sees it") {
+    const Security wpa2{SecurityKind::wpa2}, wep{SecurityKind::wep};
+    CHECK(check_key(wpa2, L"1234567") == KeyCheck::bad_password);
+    CHECK(check_key(wpa2, L"12345678") == KeyCheck::pass_phrase);
+    CHECK(check_key(wpa2, std::wstring(63, L'a')) == KeyCheck::pass_phrase);
+    CHECK(check_key(wpa2, std::wstring(64, L'a')) == KeyCheck::network_key);
+    CHECK(check_key(wpa2, std::wstring(64, L'z')) == KeyCheck::bad_password);
+    CHECK(check_key(wpa2, L"\x043F\x0430\x0440\x043E\x043B\x044C" L"12") == KeyCheck::bad_password); // not Latin
+    CHECK(check_key(Security{SecurityKind::wpa3}, std::wstring(64, L'a')) == KeyCheck::bad_password);
+    CHECK(check_key(wep, L"abcde") == KeyCheck::network_key);
+    CHECK(check_key(wep, L"0123456789") == KeyCheck::network_key);
+    CHECK(check_key(wep, L"abcdef") == KeyCheck::bad_wep);
+    CHECK(check_key(Security{SecurityKind::open}, L"anything") == KeyCheck::none);
+}
+
+TEST_CASE("settings: a Wi-Fi profile escapes every text and carries the name as hex") {
+    const std::vector<std::uint8_t> ssid = {'a', '<', 'b'};
+    const std::wstring x = profile_xml(L"a<b", ssid, Security{SecurityKind::wpa2}, L"p&ss</keyMaterial><x>", KeyCheck::pass_phrase);
+    CHECK(x.find(L"<hex>613C62</hex><name>a&lt;b</name>") != std::wstring::npos);
+    CHECK(x.find(L"<keyMaterial>p&amp;ss&lt;/keyMaterial&gt;&lt;x&gt;</keyMaterial>") != std::wstring::npos);
+    CHECK(x.find(L"<authentication>WPA2PSK</authentication><encryption>AES</encryption>") != std::wstring::npos);
+    CHECK(x.find(L"<keyType>passPhrase</keyType>") != std::wstring::npos);
+    CHECK(x.find(L"<x>") == std::wstring::npos);
+    const std::wstring open = profile_xml(L"open", {'o'}, Security{SecurityKind::open}, L"", KeyCheck::none);
+    CHECK(open.find(L"sharedKey") == std::wstring::npos);
+    CHECK(open.find(L"<encryption>none</encryption>") != std::wstring::npos);
+    const std::wstring wep = profile_xml(L"old", {'o'}, Security{SecurityKind::wep, true}, L"abcde", KeyCheck::network_key);
+    CHECK(wep.find(L"<authentication>shared</authentication><encryption>WEP</encryption>") != std::wstring::npos);
+    CHECK(wep.find(L"<keyType>networkKey</keyType>") != std::wstring::npos);
+    CHECK(wep.find(L"<keyIndex>0</keyIndex>") != std::wstring::npos);
+    CHECK(xml_escape(L"a\"b'c\x01\td") == L"a&quot;b&apos;c\td");
+}
+
+TEST_CASE("settings: the Wi-Fi list has one entry per network, the connected one first") {
+    const auto net = [](const char* name, unsigned quality, bool connected, bool saved, std::uint8_t adapter) {
+        Network n;
+        n.ssid.assign(name, name + strlen(name));
+        n.name.assign(name, name + strlen(name));
+        n.quality = quality;
+        n.connected = connected;
+        if (saved) {
+            n.profile = n.name;
+        }
+        n.adapter[0] = adapter;
+        return n;
+    };
+    const auto out = tidy({net("a", 40, false, true, 1), net("a", 90, false, false, 2), net("", 99, false, false, 1), net("b", 20, true, true, 1), net("b", 20, false, false, 2), net("c", 60, false, false, 1)});
+    REQUIRE(out.size() == 3);
+    CHECK(out[0].name == L"b");
+    CHECK(out[0].connected);
+    CHECK(out[0].adapter[0] == 1); // the adapter that is connected
+    CHECK(out[1].name == L"a");
+    CHECK(out[1].quality == 90);
+    CHECK(out[1].profile.has_value()); // keeps its saved profile although the stronger entry had none
+    CHECK(out[1].adapter[0] == 2);     // the adapter with the better signal
+    CHECK(out[2].name == L"c");
+    CHECK(tidy({}).empty());
 }

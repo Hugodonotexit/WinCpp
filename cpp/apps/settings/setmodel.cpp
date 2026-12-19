@@ -36,7 +36,7 @@ Page page_for(std::wstring_view argument) {
         a.erase(0, kScheme.size());
     }
     // the start of the name decides: Windows has dozens of addresses per area ("personalization-colors", "appsfeatures-app")
-    static constexpr std::pair<std::wstring_view, Page> kNames[] = {{L"display", Page::display}, {L"screenrotation", Page::display}, {L"network", Page::network}, {L"sound", Page::sound}, {L"apps-volume", Page::sound}, {L"audio", Page::sound},
+    static constexpr std::pair<std::wstring_view, Page> kNames[] = {{L"display", Page::display}, {L"screenrotation", Page::display}, {L"network-wifi", Page::wifi}, {L"wifi", Page::wifi}, {L"wi-fi", Page::wifi}, {L"network", Page::network}, {L"sound", Page::sound}, {L"apps-volume", Page::sound}, {L"audio", Page::sound},
         {L"power", Page::power}, {L"battery", Page::power}, {L"storage", Page::power}, {L"disksandvolumes", Page::power}, {L"personalization", Page::personalization}, {L"colors", Page::personalization},
         {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::apps},
         {L"about", Page::about}, {L"system", Page::about}};
