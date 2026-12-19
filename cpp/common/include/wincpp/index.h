@@ -60,6 +60,11 @@ public:
     /// name that starts with the first word; Windows' component stores last; shorter paths first.
     Hits query(std::span<const std::string> words, char drive) const;
 
+    /// Every file under `folder` (lower case, with its trailing backslash, on this drive) whose extension is one of
+    /// `extensions` (lower case), for a search inside files. Stops when the paths together pass `max_bytes`; the
+    /// total then still counts all of them.
+    Hits files_under(std::string_view folder, std::span<const std::string> extensions, char drive, std::size_t max_bytes) const;
+
     /// Drops the room growth left over; once after the first scan.
     void shrink();
 

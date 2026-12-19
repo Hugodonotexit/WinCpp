@@ -279,6 +279,17 @@ std::wstring user_key(std::wstring_view key, std::wstring_view sid) {
     return L"HKU\\" + std::wstring(sid) + (slash == std::wstring_view::npos ? std::wstring() : std::wstring(key.substr(slash)));
 }
 
+std::wstring current_user_sid() {
+    wil::unique_handle mine;
+    std::vector<std::uint8_t> storage;
+    wil::unique_hlocal_string text;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mine)) {
+        return {};
+    }
+    const PSID sid = user_of(mine.get(), storage);
+    return sid != nullptr && ConvertSidToStringSidW(sid, &text) ? std::wstring(text.get()) : std::wstring();
+}
+
 std::wstring desktop_user_sid() {
     DWORD shell_process = 0;
     const HWND shell = GetShellWindow(); // the desktop: it belongs to the user who signed in

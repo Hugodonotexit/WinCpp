@@ -8,8 +8,13 @@
 #include <string_view>
 #include <vector>
 
+#include <wincpp/content.h>
+#include <wincpp/doctext.h>
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
+
+#include "modcore.h"
+#include "runcore.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     using namespace wincpp;
@@ -34,6 +39,26 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             std::abort();
         }
     }
-    (void)index::from_reply(std::string_view(reinterpret_cast<const char*>(data), size));
+    const std::string_view text(reinterpret_cast<const char*>(data), size);
+    (void)index::from_reply(text);
+    (void)content::parse(text);
+    (void)content::holds(text, "a");
+    (void)doctext::inflate(text, 1 << 16);
+    (void)doctext::ooxml_text(text);
+    (void)doctext::plain_text(text);
+    (void)launcher::mods::parse_head(text);
+    (void)launcher::mods::parse_hotkey(text);
+    (void)launcher::mods::open_kind(text);
+    (void)launcher::mods::parse_settings(text);
+    (void)launcher::mods::mod_name(text);
+    if (const auto store = launcher::mods::parse_store(text)) {
+        if (launcher::mods::parse_store(launcher::mods::format_store(*store)) != store) {
+            std::abort(); // what was read must write and read back the same
+        }
+    }
+    (void)launcher::recent::parse(text);
+    if (const auto list = content::parse_list_request(text)) {
+        (void)built.files_under(list->folder, list->extensions, 'C', 4096);
+    }
     return 0;
 }

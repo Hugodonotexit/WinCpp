@@ -20,6 +20,7 @@ inline constexpr std::size_t kMaxRequest = 4096, kMaxReply = 4U << 20; // payloa
 
 enum class Kind : std::uint16_t {
     search = 1,  // payload: the typed text
+    list = 2,    // payload: content::list_request(); the answer names the files, it does not read them
     reply = 100, // payload: what was asked for
     error = 101, // payload: why not, for a person
 };

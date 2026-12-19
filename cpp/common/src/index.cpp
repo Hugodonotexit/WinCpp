@@ -215,6 +215,38 @@ Hits Index::query(std::span<const std::string> words, char drive) const {
     return out;
 }
 
+Hits Index::files_under(std::string_view folder, std::span<const std::string> extensions, char drive, std::size_t max_bytes) const {
+    Hits out;
+    std::size_t bytes = 0;
+    for (std::size_t i = 0; i < slots_.size(); ++i) {
+        if (slots_[i].length == 0) {
+            continue;
+        }
+        const std::string_view name = name_of(slots_[i]);
+        const std::size_t dot = name.rfind('.');
+        if (dot == std::string_view::npos) {
+            continue;
+        }
+        const std::string_view extension = name.substr(dot + 1);
+        const bool wanted = std::any_of(extensions.begin(), extensions.end(), [extension](const std::string& e) {
+            return e.size() == extension.size() && std::equal(e.begin(), e.end(), extension.begin(), [](char a, char b) { return a == ascii_lower(b); });
+        });
+        if (!wanted) {
+            continue; // most names end here, before any path is built
+        }
+        std::string full = path(static_cast<std::uint32_t>(i), drive);
+        if (!lower(full).starts_with(folder)) {
+            continue;
+        }
+        ++out.total;
+        if (bytes + full.size() + 1 <= max_bytes) {
+            bytes += full.size() + 1;
+            out.paths.push_back(std::move(full));
+        }
+    }
+    return out;
+}
+
 void Index::compact() {
     std::string names;
     names.reserve(names_.size() - std::min(garbage_, names_.size()));

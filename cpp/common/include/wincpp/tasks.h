@@ -28,4 +28,17 @@ struct Weekly {
 /// Registers a weekly task that runs as the current user with the highest rights that user has.
 Result<void> create_weekly(const Weekly& task);
 
+struct AtLogon {
+    std::wstring path; // \Folder\Name; the folder is created
+    std::wstring exe;
+    std::wstring arguments;
+};
+/// Registers a task that runs as SYSTEM whenever a user signs in, with no time limit, one instance at a time,
+/// started again up to three times when it fails. Needs administrator rights.
+Result<void> create_system_logon(const AtLogon& task);
+/// Starts the task now.
+Result<void> run(std::wstring_view path);
+/// Ends the task's running instances. A task that is not there has nothing to stop.
+Result<void> stop(std::wstring_view path);
+
 } // namespace wincpp::tasks

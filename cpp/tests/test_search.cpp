@@ -1,10 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <wincpp/content.h>
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
 #include <wincpp/processes.h>
@@ -347,4 +349,94 @@ TEST_CASE("only a real SID gets into a pipe's access list", "[search][pipe][syst
     CHECK(!pipe::Server::create(name, L"S-1-1-0)(A;;GA;;;WD")); // an attempt to add "everyone, everything"
     CHECK(!pipe::Server::create(name, L"everyone"));
     CHECK(pipe::Server::create(name, L"S-1-5-32-545"));
+}
+
+TEST_CASE("a search inside files is told from a search by name", "[search][content]") {
+    using content::parse, content::Query;
+    CHECK(!parse("report"));
+    CHECK(!parse("text:"));
+    CHECK(!parse("text:   *.md"));
+    CHECK(!parse("context: x"));
+    const auto plain = parse("  TEXT: Hello World ");
+    REQUIRE(plain);
+    CHECK(plain->phrase == "hello world");
+    CHECK(plain->extensions == content::default_extensions());
+    CHECK(!plain->folder);
+
+    CHECK(parse("text:todo *.CPP *.h") == Query{"todo", {"cpp", "h"}, std::nullopt});
+    CHECK(parse(R"(text:fix me *.rs D:\My Code\proj\)") == Query{"fix me", {"rs"}, std::string(R"(D:\My Code\proj)")});
+    CHECK(parse(R"(text:x C:\)")->folder == std::string(R"(C:\)"));
+    // "c:\" inside a word is part of the phrase, and a bad extension is too
+    CHECK(parse(R"(text:abc:\x)")->phrase == R"(abc:\x)");
+    CHECK(parse("text:find *.a/b")->phrase == "find *.a/b");
+    CHECK(!parse("text:*.md")); // extensions alone are no phrase
+}
+
+TEST_CASE("a request for a list of files is checked before the server uses it", "[search][content]") {
+    using content::parse_list_request, content::ListRequest;
+    const std::vector<std::string> extensions = {"md", "txt"};
+    CHECK(content::list_request(R"(C:\Users\Me)", extensions) == "C:\\Users\\Me\nmd,txt");
+    CHECK(parse_list_request("C:\\Users\\Me\\\nMD, txt,,") == ListRequest{"c:\\users\\me\\", {"md", "txt"}});
+    CHECK(parse_list_request("d:\ncpp") == ListRequest{"d:\\", {"cpp"}});
+    CHECK(!parse_list_request("C:\\Users"));                   // no extensions line
+    CHECK(!parse_list_request("C:\\Users\n"));
+    CHECK(!parse_list_request("C:\\Users\n*,a b,../x"));
+    CHECK(!parse_list_request("Users\\Me\ntxt"));              // not on a drive
+    CHECK(!parse_list_request("C:Users\ntxt"));
+    CHECK(!parse_list_request("C:\\Users\\..\\Windows\ntxt")); // steps out again
+    CHECK(!parse_list_request("\ntxt"));
+    CHECK(!parse_list_request(""));
+}
+
+TEST_CASE("the index lists the files of a folder by extension", "[search][content]") {
+    index::Index index = small_drive();
+    index.insert(50, 31, "todo.MD");
+    index.insert(51, 31, "sub");
+    index.insert(52, 51, "deep.txt");
+    index.insert(53, 40, "win.txt");
+    index.insert(54, 31, "no-extension");
+    const std::vector<std::string> extensions = {"txt", "md"};
+    auto listed = index.files_under("c:\\users\\me\\", extensions, 'C', 1 << 20);
+    std::sort(listed.paths.begin(), listed.paths.end());
+    CHECK(listed.total == 4);
+    CHECK(listed.paths == std::vector<std::string>{"C:\\Users\\me\\Report.TXT", "C:\\Users\\me\\notes.txt", "C:\\Users\\me\\sub\\deep.txt", "C:\\Users\\me\\todo.MD"});
+    CHECK(index.files_under("c:\\users\\m\\", extensions, 'C', 1 << 20).total == 0); // "m" is not "me"
+    CHECK(index.files_under("c:\\", extensions, 'C', 1 << 20).total == 5);
+    const auto cut = index.files_under("c:\\", extensions, 'C', 30);
+    CHECK(cut.total == 5);
+    CHECK(cut.paths.size() == 1); // only what fits is sent, and the total says there is more
+}
+
+TEST_CASE("a phrase is found in texts of several encodings and never in binaries", "[search][content]") {
+    using content::holds;
+    CHECK(holds("First line\r\nTODO: Fix this\r\n", "todo: fix"));
+    CHECK(!holds("First line", "second"));
+    CHECK(holds("\xEF\xBB\xBFHello", "hello"));
+    const std::string russian = to_utf8(L"\x041F\x0440\x0438\x0432\x0435\x0442, \x041C\x0438\x0440"); // "Привет, Мир"
+    CHECK(holds(russian, index::lower(to_utf8(L"\x043C\x0438\x0440"))));
+    const std::wstring wide = L"UTF-16 Text \x041C\x0438\x0440";
+    std::string utf16 = "\xFF\xFE";
+    utf16.append(reinterpret_cast<const char*>(wide.data()), wide.size() * 2);
+    CHECK(holds(utf16, "utf-16 text"));
+    CHECK(holds(utf16, index::lower(to_utf8(L"\x043C\x0438\x0440"))));
+    CHECK(holds(utf16 + "x", "text")); // an odd byte at the end is ignored
+    CHECK(!holds(std::string("MZ\0\0binary with hello inside", 28), "hello"));
+    CHECK(holds("caf\xE9 menu", "menu")); // a single-byte text: its plain letters still match
+    CHECK(!holds("", "x"));
+    CHECK(!holds("text", ""));
+}
+
+TEST_CASE("folders nobody means are left out of a search inside files", "[search][content]") {
+    using content::skipped;
+    CHECK(skipped("C:\\src\\proj\\.git\\config", false));
+    CHECK(skipped("C:\\src\\proj\\Node_Modules\\x\\readme.md", false));
+    CHECK(!skipped("C:\\Users\\me\\AppData\\Roaming\\notes.txt", false)); // named on purpose: searched as asked
+    CHECK(skipped("C:\\Users\\me\\AppData\\Roaming\\notes.txt", true));
+    CHECK(!skipped("C:\\Users\\me\\gitignore.txt", true));
+}
+
+TEST_CASE("a phrase is found in a text of another single-byte code page", "[search][content]") {
+    // Windows-1251 "Привет, мир"
+    CHECK(content::holds("\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0", index::lower(to_utf8(L"\x043F\x0440\x0438\x0432\x0435\x0442"))));
+    CHECK(!content::holds("\xCF\xF0\xE8\xE2\xE5\xF2", "privet"));
 }

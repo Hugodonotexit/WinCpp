@@ -31,6 +31,16 @@ constexpr Component kComponents[] = {
     {L"launcher", L"wincpp-launcher.exe", Text::comp_launcher},
 };
 
+/// The index names every file on the drives, so the server answers one user only: the one at the desktop, also
+/// when the installer was elevated with another account's password.
+std::wstring search_arguments() {
+    std::wstring sid = desktop_user_sid();
+    if (sid.empty()) {
+        sid = current_user_sid();
+    }
+    return sid.empty() ? std::wstring(L"--serve-all") : L"--serve-all --allow " + sid;
+}
+
 Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {
     const std::filesystem::path target = layout.target(c);
     if (const auto r = journal.make_dir(target.parent_path()); !r) {
@@ -49,14 +59,47 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         // on uninstall. Last, after the file: with the value set and no exe, Ctrl+Shift+Esc would start nothing.
         return journal.set_reg(layout.task_manager_key(), L"Debugger", reg_sz(L"\"" + target.native() + L"\""));
     }
+    if (c.id == L"launcher") {
+        // Alt+Space is there from the next sign-in on, for every user
+        return journal.set_reg(layout.run_key, Layout::kLauncherRun, reg_sz(L"\"" + target.native() + L"\""));
+    }
+    if (c.id == L"search" && layout.live) {
+        return journal.add_system_task(tasks::AtLogon{Layout::kSearchTask, target.native(), search_arguments()});
+    }
     return {};
 }
 
-/// On the real system a running copy holds its file: end it first. The task manager stays in the tray.
+/// On the real system a running copy holds its file: end it first. The task manager stays in the tray, the search
+/// card waits for its hotkey, and the index server runs as a task.
 void stop_running(const Component& c, const Layout& layout) {
-    if (layout.live && c.id == L"taskmgr") {
-        kill_processes(c.exe);
+    if (!layout.live) {
+        return;
     }
+    if (c.id == L"search") {
+        (void)tasks::stop(Layout::kSearchTask);
+    }
+    if (c.id == L"taskmgr" || c.id == L"launcher" || c.id == L"search") {
+        kill_processes(c.exe);
+        for (int i = 0; i < 30 && process_running(c.exe); ++i) {
+            Sleep(100); // the file is free only when the process is gone
+        }
+    }
+}
+
+/// The index server keeps its saved indexes in SYSTEM's own data folder, where no user can plant one. They are
+/// not in the journal, so they go here.
+void remove_saved_indexes() {
+    wchar_t windows[MAX_PATH] = {};
+    const UINT n = GetSystemDirectoryW(windows, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        return;
+    }
+    const std::filesystem::path folder = std::filesystem::path(windows) / L"config" / L"systemprofile" / L"AppData" / L"Local" / L"WinCpp";
+    std::error_code ec;
+    for (wchar_t drive = L'A'; drive <= L'Z'; ++drive) {
+        std::filesystem::remove(folder / (std::wstring(L"search-index-") + drive + L".bin"), ec);
+    }
+    RemoveDirectoryW(folder.c_str()); // only when empty
 }
 
 
@@ -116,7 +159,7 @@ std::wstring Layout::task_manager_key() const {
 Layout system_layout() {
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
-        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", true};
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", true};
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
@@ -129,6 +172,13 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
     if (c.id == L"taskmgr") {
         steps.push_back(tf<Text::inst_step_reg>(layout.task_manager_key() + L"\\Debugger"));
         steps.emplace_back(t(Text::inst_step_taskmgr));
+    }
+    if (c.id == L"launcher") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kLauncherRun));
+        steps.emplace_back(t(Text::inst_step_launcher));
+    }
+    if (c.id == L"search") {
+        steps.push_back(tf<Text::inst_step_task>(Layout::kSearchTask));
     }
     return steps;
 }
@@ -153,6 +203,9 @@ Result<void> install(const Component& c, const Layout& layout) {
     const auto done = apply(journal.value(), c, layout);
     if (!done && first) {
         (void)uninstall(c, layout); // put back what was changed before the failure; the first error is the one to report
+    }
+    if (done && layout.live && c.id == L"search") {
+        (void)tasks::run(Layout::kSearchTask); // search works at once, not only after the next sign-in
     }
     return done;
 }
@@ -197,6 +250,9 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
     stop_running(c, layout);
     if (const auto r = journal.value().undo(); !r) {
         return r;
+    }
+    if (layout.live && c.id == L"search") {
+        remove_saved_indexes();
     }
     RemoveDirectoryW(layout.root.c_str()); // only when nothing else of WinCpp is left
     return {};

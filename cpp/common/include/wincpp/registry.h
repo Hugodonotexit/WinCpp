@@ -40,6 +40,8 @@ std::wstring user_key(std::wstring_view key, std::wstring_view sid);
 /// elevation with another account's password, where HKCU would be the administrator's. Empty otherwise, and when it
 /// cannot be told (no desktop shell runs).
 std::wstring desktop_user_sid();
+/// The SID of the user this process runs as; empty when Windows does not tell.
+std::wstring current_user_sid();
 
 Result<bool> reg_key_exists(std::wstring_view key);
 /// Deletes a key that has no values and no subkeys; leaves any other alone.

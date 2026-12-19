@@ -16,7 +16,7 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
@@ -183,6 +183,46 @@ TEST_CASE("uninstalling settings gives back the menu entries it switched off, an
     REQUIRE(reg_delete_tree(layout.blocked_menu));
 }
 
+TEST_CASE("the search card starts at sign-in while it is installed, and only then", "[install][system]") {
+    Sandbox box;
+    const Component& launcher = *find_component(L"launcher");
+    const std::wstring run = box.layout.run_key;
+    REQUIRE(install(launcher, box.layout));
+    const auto value = reg_read(run, Layout::kLauncherRun);
+    REQUIRE(value);
+    REQUIRE(value.value());
+    CHECK(reg_as_string(*value.value()) == L"\"" + box.layout.target(launcher).native() + L"\"");
+    REQUIRE(install(launcher, box.layout)); // an update keeps it
+    REQUIRE(install(*find_component(L"calc"), box.layout));
+    CHECK(reg_value_names(run).value().size() == 1); // no other component starts by itself
+    REQUIRE(uninstall(launcher, box.layout));
+    CHECK(!reg_read(run, Layout::kLauncherRun).value());
+    REQUIRE(uninstall(*find_component(L"calc"), box.layout));
+}
+
+TEST_CASE("another program's start-up entry of the same name comes back on uninstall", "[install][system]") {
+    Sandbox box;
+    const Component& launcher = *find_component(L"launcher");
+    REQUIRE(reg_write(box.layout.run_key, Layout::kLauncherRun, reg_sz(L"C:\\other.exe")));
+    REQUIRE(install(launcher, box.layout));
+    REQUIRE(uninstall(launcher, box.layout));
+    CHECK(reg_as_string(*reg_read(box.layout.run_key, Layout::kLauncherRun).value()) == L"C:\\other.exe");
+    REQUIRE(reg_delete_value(box.layout.run_key, Layout::kLauncherRun));
+}
+
+TEST_CASE("the plan names the task of the index server and the start-up entry of the card", "[install]") {
+    Sandbox box;
+    const auto search = plan(*find_component(L"search"), box.layout);
+    CHECK(search.size() == 4);
+    CHECK(search.back().find(L"\\WinCpp\\Search index") != std::wstring::npos);
+    const auto launcher = plan(*find_component(L"launcher"), box.layout);
+    CHECK(launcher.size() == 5);
+    CHECK(launcher[3].find(L"WinCppLauncher") != std::wstring::npos);
+    // in a test layout the task is not made: installing search changes files and its own key only
+    REQUIRE(install(*find_component(L"search"), box.layout));
+    REQUIRE(uninstall(*find_component(L"search"), box.layout));
+}
+
 TEST_CASE("a per-user key is aimed at a named user's registry", "[registry]") {
     CHECK(user_key(LR"(HKCU\Software\X)", L"S-1-5-21-1-2-3-1001") == LR"(HKU\S-1-5-21-1-2-3-1001\Software\X)");
     CHECK(user_key(L"hkey_current_user", L"S-1-5-18") == LR"(HKU\S-1-5-18)");
@@ -190,6 +230,7 @@ TEST_CASE("a per-user key is aimed at a named user's registry", "[registry]") {
     CHECK(user_key(LR"(HKLM\Software\X)", L"S-1-5-18") == LR"(HKLM\Software\X)");
     CHECK(user_key(LR"(HKCUX\Software)", L"S-1-5-18") == LR"(HKCUX\Software)");
     CHECK(desktop_user_sid().empty()); // the tests run as the user at the desktop, or with no desktop at all
+    CHECK(current_user_sid().starts_with(L"S-1-5-"));
 }
 
 TEST_CASE("a key's values and subkeys are listed; a missing key has none", "[registry][system]") {

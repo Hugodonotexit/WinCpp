@@ -6,3 +6,4 @@ foreach(name mft journal index)
     target_compile_options(fuzz-${name} PRIVATE /fsanitize=fuzzer)
     target_link_libraries(fuzz-${name} PRIVATE wincpp-common)
 endforeach()
+target_link_libraries(fuzz-index PRIVATE wincpp-launcher-core) # the parsers of mods and histories ride along

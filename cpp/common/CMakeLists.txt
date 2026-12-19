@@ -14,6 +14,8 @@ add_custom_command(
 
 add_library(wincpp-common STATIC
     src/config.cpp
+    src/content.cpp
+    src/doctext.cpp
     src/defender.cpp
     src/files.cpp
     src/index.cpp

@@ -567,6 +567,13 @@ Result<void> Journal::add_weekly_task(const tasks::Weekly& task) {
     return tasks::create_weekly(task);
 }
 
+Result<void> Journal::add_system_task(const tasks::AtLogon& task) {
+    if (const auto r = record(NewTaskEntry{task.path}); !r) {
+        return r;
+    }
+    return tasks::create_system_logon(task);
+}
+
 Result<void> Journal::add_defender_exclusion(defender::Kind kind, std::wstring_view value) {
     if (const auto r = record(DefenderEntry{kind, std::wstring(value)}); !r) {
         return r;

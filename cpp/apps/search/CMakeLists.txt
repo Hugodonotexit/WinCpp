@@ -1,2 +1,8 @@
+# Reading files for a search inside them is a library of its own: the search card and the tests use it too.
+add_library(wincpp-search-files STATIC infiles.cpp docfilter.cpp)
+wincpp_target_defaults(wincpp-search-files)
+target_include_directories(wincpp-search-files PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(wincpp-search-files PUBLIC wincpp-common PRIVATE query shlwapi propsys shell32 ole32)
+
 wincpp_add_exe(wincpp-search main.cpp serve.cpp)
-target_link_libraries(wincpp-search PRIVATE shell32 ole32)
+target_link_libraries(wincpp-search PRIVATE wincpp-search-files shell32 ole32)

@@ -1,7 +1,8 @@
 // wincpp-search <words> [--top N]         asks the index server of every drive and prints the best matches
+// wincpp-search text:<phrase> [*.ext ...] [C:\folder]  looks inside files: the server names them, this program reads them
 // wincpp-search --serve X: [--allow SID]  is the index server of one NTFS drive (serve.cpp); needs administrator rights
-// shortcut: the server is started by hand; a SYSTEM task that starts it, the Alt+Space window, search inside files
-// and mods come later.
+// wincpp-search --serve-all [--allow SID] is the server of every fixed NTFS drive; the installed SYSTEM task runs this
+// shortcut: inside files nothing is remembered between searches, so every search reads the files again.
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -16,6 +17,8 @@
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
 
+#include "docfilter.h"
+#include "infiles.h"
 #include "serve.h"
 
 using namespace wincpp;
@@ -31,8 +34,33 @@ wchar_t drive_of(std::wstring_view text) {
     return letter >= L'A' && letter <= L'Z' ? letter : wchar_t{0};
 }
 
+int ask_in_files(const content::Query& query) {
+    const auto found = search::find_in_files(query, [] { return true; });
+    if (!found) {
+        write_err(found.error().message + L"\n");
+        return 1;
+    }
+    if (!found.value()) {
+        write_err(std::wstring(t(Text::search_no_server)) + L"\n");
+        return 1;
+    }
+    std::wstring out;
+    for (const std::wstring& path : found.value()->paths) {
+        out += path + L"\n";
+    }
+    write_out(out);
+    write_err(tf<Text::search_in_files_total>(found.value()->paths.size(), found.value()->read) + L"\n");
+    if (found.value()->cut) {
+        write_err(std::wstring(t(Text::search_in_files_cut)) + L"\n");
+    }
+    return found.value()->paths.empty() ? 1 : 0;
+}
+
 int ask_all(const std::wstring& typed, std::size_t top) {
     const std::string question = to_utf8(typed);
+    if (const auto query = content::parse(question)) {
+        return ask_in_files(*query);
+    }
     const std::vector<std::string> words = index::split_words(question);
     if (words.empty()) {
         write_err(std::wstring(t(Text::search_no_words)) + L"\n");
@@ -94,11 +122,22 @@ int ask_all(const std::wstring& typed, std::size_t top) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if (const auto done = search::serve_filter()) {
+        return *done; // this process only reads one document for another
+    }
     apply_configured_language();
     const std::vector<std::wstring_view> args(argv + (argc > 0 ? 1 : 0), argv + argc);
     if (args.empty() || args[0] == L"--help" || args[0] == L"-h" || args[0] == L"/?") {
         write_out(std::wstring(t(Text::search_usage)) + L"\n");
         return args.empty() ? 2 : 0;
+    }
+    if (args[0] == L"--serve-all") {
+        const bool allow = args.size() == 3 && args[1] == L"--allow";
+        if (args.size() != 1 && !allow) {
+            write_err(std::wstring(t(Text::search_usage)) + L"\n");
+            return 2;
+        }
+        return search::serve_all(allow ? args[2] : std::wstring_view());
     }
     if (args[0] == L"--serve") {
         const wchar_t drive = args.size() >= 2 ? drive_of(args[1]) : wchar_t{0};

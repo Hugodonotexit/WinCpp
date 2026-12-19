@@ -6,6 +6,7 @@
 #include <wincpp/index.h>
 
 #include "launchcore.h"
+#include "runcore.h"
 
 using namespace wincpp;
 using namespace wincpp::launcher;
@@ -99,4 +100,104 @@ TEST_CASE("launcher: the card grows with its rows and the arrow keys wrap", "[la
     CHECK(move_selection(0, -1, 3) == 2);
     CHECK(move_selection(9, 1, 3) == 0); // a selection past the end counts as the last row
     CHECK(move_selection(0, 1, 0) == 0);
+}
+
+TEST_CASE("a history keeps the newest first, once, and survives the trip to disk", "[launcher][history]") {
+    namespace recent = wincpp::launcher::recent;
+    std::vector<std::wstring> list;
+    recent::remember(list, L"C:\\a.txt", 3);
+    recent::remember(list, L"C:\\b.txt", 3);
+    recent::remember(list, L"  c:\\A.TXT ", 3); // the same file again, any case: moved up, as typed last
+    CHECK(list == std::vector<std::wstring>{L"c:\\A.TXT", L"C:\\b.txt"});
+    recent::remember(list, L"C:\\c.txt", 3);
+    recent::remember(list, L"C:\\d.txt", 3);
+    CHECK(list == std::vector<std::wstring>{L"C:\\d.txt", L"C:\\c.txt", L"c:\\A.TXT"});
+    recent::remember(list, L"", 3);
+    recent::remember(list, L"two\nlines", 3);
+    CHECK(list.size() == 3);
+    CHECK(recent::forget(list, L"c:\\C.TXT"));
+    CHECK(!recent::forget(list, L"not there"));
+    CHECK(list == std::vector<std::wstring>{L"C:\\d.txt", L"c:\\A.TXT"});
+
+    const std::string bytes = recent::format(list);
+    CHECK(bytes == "wincpp-history 1\nC:\\d.txt\nc:\\A.TXT\n");
+    CHECK(recent::parse(bytes) == list);
+    CHECK(recent::parse("wincpp-history 1\r\nline one\r\n\r\nbad\x01line\r\n") == std::vector<std::wstring>{L"line one"});
+    CHECK(recent::parse("wincpp-history 1") == std::vector<std::wstring>{});
+    CHECK(!recent::parse("wincpp-history 2\nC:\\a.txt\n")); // a newer version: not read, and so never written over
+    CHECK(!recent::parse(""));
+    CHECK(!recent::parse("C:\\a.txt\n"));
+}
+
+TEST_CASE("a line to run is split the way the Run box does", "[launcher][run]") {
+    namespace run = wincpp::launcher::run;
+    using run::Command;
+    CHECK(run::is_run(L"  > cmd"));
+    CHECK(!run::is_run(L"cmd >"));
+    CHECK(!run::is_run(L""));
+    CHECK(run::line_of(L" >  ping  -n 2 host ") == L"ping  -n 2 host");
+    CHECK(run::line_of(L">").empty());
+
+    const auto none = [](const std::wstring&) { return false; };
+    const auto there = [](const std::wstring& path) { return path == L"C:\\Program Files\\My App\\app.exe"; };
+    CHECK(run::split(L"notepad", none) == Command{L"notepad", L""});
+    CHECK(run::split(L"ping -n 2  host", none) == Command{L"ping", L"-n 2  host"});
+    CHECK(run::split(L"\"C:\\My Tools\\t.exe\" /fast  x", none) == Command{L"C:\\My Tools\\t.exe", L"/fast  x"});
+    CHECK(run::split(L"\"unclosed quote", none) == Command{L"unclosed quote", L""});
+    CHECK(run::split(L"C:\\Program Files\\My App\\app.exe", there) == Command{L"C:\\Program Files\\My App\\app.exe", L""}); // exists: taken whole
+    CHECK(run::split(L"C:\\Program Files\\My App\\app.exe", none) == Command{L"C:\\Program", L"Files\\My App\\app.exe"});
+    CHECK(run::split(L"https://example.com/a b", none) == Command{L"https://example.com/a b", L""});
+    CHECK(run::split(L"ms-settings:display", none) == Command{L"ms-settings:display", L""});
+    CHECK(run::split(L"MMSYS.cpl", none) == Command{L"control.exe", L"MMSYS.cpl"});
+    CHECK(run::split(L"desk.cpl ,2", none) == Command{L"control.exe", L"desk.cpl ,2"});
+    CHECK(run::split(L"C:\\x\\my.cpl", none) == Command{L"C:\\x\\my.cpl", L""}); // a path: left alone
+    CHECK(run::split(L"", none) == Command{});
+
+    CHECK(run::can_admin(L"regedit"));
+    CHECK(run::can_admin(L"C:\\tools\\prog.EXE"));
+    CHECK(run::can_admin(L"services.msc"));
+    CHECK(run::can_admin(L"C:\\some.dir\\prog"));
+    CHECK(!run::can_admin(L"https://example.com/x.exe"));
+    CHECK(!run::can_admin(L"C:\\docs\\a.txt"));
+    CHECK(!run::can_admin(L""));
+}
+
+TEST_CASE("Run suggests the typed line, then history and known commands", "[launcher][run]") {
+    namespace run = wincpp::launcher::run;
+    using run::Source, run::Suggestion;
+    const std::vector<std::wstring> history = {L"ping host", L"regedit", L"notepad C:\\a.txt"};
+    const auto lines = [](const std::vector<Suggestion>& list) {
+        std::vector<std::wstring> out;
+        for (const Suggestion& one : list) {
+            out.push_back(one.line);
+        }
+        return out;
+    };
+    // nothing typed: the history, then the common commands, none twice
+    const auto empty = run::suggest(L"", history, 6);
+    CHECK(lines(empty) == std::vector<std::wstring>{L"ping host", L"regedit", L"notepad C:\\a.txt", L"cmd", L"powershell", L"control"});
+    CHECK(empty[0].source == Source::history);
+    CHECK(empty[3].source == Source::known);
+
+    const auto re = run::suggest(L"re", history, 7);
+    REQUIRE(re.size() >= 2);
+    CHECK(re[0] == Suggestion{L"re", Source::typed, 0}); // Enter runs what is in the box
+    CHECK(re[1] == Suggestion{L"regedit", Source::history, 0});
+    CHECK(std::find(re.begin(), re.end(), Suggestion{L"regedit", Source::known, 3}) == re.end()); // not twice
+
+    const auto exact = run::suggest(L"CMD", {}, 7);
+    REQUIRE(!exact.empty());
+    CHECK(exact[0].line == L"CMD");
+    CHECK(exact[0].source == Source::known); // described, though typed
+    CHECK(lines(exact).size() == 1);
+
+    // by description ("Registry Editor"), and inside a history line
+    const auto described = run::suggest(L"registry", history, 7);
+    CHECK(lines(described) == std::vector<std::wstring>{L"registry", L"regedit"});
+    CHECK(lines(run::suggest(L"host", history, 7)) == std::vector<std::wstring>{L"host", L"ping host"});
+    CHECK(run::suggest(L"re", history, 1).size() == 1);
+    CHECK(run::suggest(L"x", history, 0).empty());
+    for (const run::Known& one : run::known()) {
+        CHECK(!wincpp::t(one.description).empty());
+    }
 }

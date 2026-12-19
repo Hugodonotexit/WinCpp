@@ -14,7 +14,7 @@ inline constexpr std::size_t kMaxRows = 7;
 /// The card in logical pixels.
 inline constexpr int kWidth = 680, kInputHeight = 64, kRowHeight = 52, kFootHeight = 34, kPad = 8;
 
-enum class Kind { program, calc, file };
+enum class Kind { program, calc, file, run, mod };
 struct Item {
     Kind kind = Kind::file;
     std::wstring title, detail; // the two lines of a row

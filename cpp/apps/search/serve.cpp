@@ -19,6 +19,7 @@
 
 #include <wil/resource.h>
 
+#include <wincpp/content.h>
 #include <wincpp/files.h>
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
@@ -253,6 +254,18 @@ void save_now_and_then(State& state, std::stop_token stop) {
 
 pipe::Frame answer(State& state, const pipe::Frame& request) {
     using pipe::Frame, pipe::Kind;
+    if (request.kind == Kind::list) {
+        // names only: the asking program reads the files itself, with its user's rights
+        const auto list = content::parse_list_request(request.payload);
+        if (!list || static_cast<wchar_t>(list->folder[0] & ~0x20) != state.drive) {
+            return Frame{Kind::error, to_utf8(t(Text::search_bad_list))};
+        }
+        std::shared_lock guard(state.lock);
+        if (!state.ready) {
+            return Frame{Kind::error, to_utf8(tf<Text::search_building>(state.drive, state.index.live()))};
+        }
+        return Frame{Kind::reply, index::to_reply(state.index.files_under(list->folder, list->extensions, static_cast<char>(state.drive), pipe::kMaxReply - 64))};
+    }
     if (request.kind != Kind::search) {
         return Frame{Kind::error, to_utf8(t(Text::search_unknown_kind))};
     }
@@ -289,6 +302,33 @@ int serve(wchar_t drive, std::wstring_view allow_sid) {
     while (server.value().serve_one([&state](const pipe::Frame& request) { return answer(state, request); })) {
     }
     return 1; // the pipe broke; the threads are stopped and joined on the way out
+}
+
+int serve_all(std::wstring_view allow_sid) {
+    std::vector<wchar_t> drives;
+    const DWORD present = GetLogicalDrives();
+    for (wchar_t drive = L'A'; drive <= L'Z'; ++drive) {
+        const std::wstring root = std::wstring(1, drive) + L":\\";
+        wchar_t file_system[16] = {};
+        if ((present & (1U << (drive - L'A'))) != 0 && GetDriveTypeW(root.c_str()) == DRIVE_FIXED &&
+            GetVolumeInformationW(root.c_str(), nullptr, 0, nullptr, nullptr, nullptr, file_system, static_cast<DWORD>(std::size(file_system))) &&
+            std::wstring_view(file_system) == L"NTFS") {
+            drives.push_back(drive);
+        }
+    }
+    if (drives.empty()) {
+        say(std::wstring(t(Text::search_no_drives)));
+        return 1;
+    }
+    const std::wstring allow(allow_sid);
+    std::atomic<int> worst{0};
+    {
+        std::vector<std::jthread> servers;
+        for (const wchar_t drive : drives) {
+            servers.emplace_back([drive, &allow, &worst] { worst = std::max(worst.load(), serve(drive, allow)); });
+        }
+    } // joined: every server has ended
+    return worst;
 }
 
 } // namespace wincpp::search

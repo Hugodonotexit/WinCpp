@@ -24,6 +24,8 @@
 #include <wil/resource.h>
 
 #include <wincpp/config.h>
+#include <wincpp/content.h>
+#include <wincpp/files.h>
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
 #include <wincpp/text.h>
@@ -31,7 +33,11 @@
 #include <wincpp/ui/style.h>
 #include <wincpp/ui/ui.h>
 
+#include "docfilter.h"
+#include "infiles.h"
 #include "launchcore.h"
+#include "modhost.h"
+#include "runcore.h"
 
 using namespace wincpp;
 using namespace wincpp::ui;
@@ -42,6 +48,9 @@ namespace {
 constexpr wchar_t kClass[] = L"WinCppLauncher";
 constexpr UINT kResults = WM_APP + 1; // from the worker: wParam is the question's number
 constexpr UINT kShow = WM_APP + 2;    // from a second start
+constexpr UINT kShowRun = WM_APP + 3; // from a second start with --run
+constexpr UINT kModsChanged = WM_APP + 4;
+constexpr int kModHotkeyBase = 100; // the mods' shortcuts count up from here
 constexpr UINT_PTR kTypingTimer = 1;
 constexpr int kHotkey = 1;
 constexpr UINT kEditId = 100;
@@ -51,6 +60,11 @@ struct Found {
     std::vector<HICON> icons; // one per item; null for a row without one
     std::size_t total = 0;    // files the servers know of
     bool served = false;      // an index server answered
+    bool in_files = false;    // a "text:" search: total is the files that hold the phrase, read the files opened
+    std::size_t read = 0;
+    bool run = false;         // Run mode: the rows are lines to run
+    std::vector<bool> remembered;                   // one per item: it comes from a history, and can be taken out of it
+    std::vector<std::optional<la::modhost::Hit>> mod; // one per item: the mod row behind it
 };
 
 struct State {
@@ -67,7 +81,11 @@ struct State {
     std::condition_variable_any wake;
     std::optional<std::pair<unsigned, std::wstring>> question;
     std::optional<std::pair<unsigned, Found>> answer;
+    std::vector<std::wstring> opened, ran; // the two histories, newest first
+    bool keep_opened = true, keep_ran = true; // false: the file on disk is of another version and is left alone
     std::jthread worker;
+    bool menu_open = false;
+    std::size_t mod_keys = 0; // how many shortcuts of mods are registered
 };
 State g;
 
@@ -99,40 +117,132 @@ std::vector<la::Program> start_menu_programs() {
     return la::programs_from(paths);
 }
 
-Found find(const std::wstring& typed, const std::vector<la::Program>& programs) {
-    Found out;
-    const std::string question = to_utf8(typed);
-    const std::vector<std::string> words = index::split_words(question);
-    std::vector<std::wstring> files;
-    if (!words.empty()) {
-        std::vector<std::string> paths;
-        const DWORD drives = GetLogicalDrives();
-        for (wchar_t drive = L'A'; drive <= L'Z'; ++drive) {
-            if ((drives & (1U << (drive - L'A'))) == 0) {
-                continue;
-            }
-            // only a server of the system or an administrator is believed, as in wincpp-search
-            const auto reply = pipe::ask(pipe::search_pipe(drive), pipe::Frame{pipe::Kind::search, question}, true);
-            if (!reply || !reply.value() || reply.value()->kind != pipe::Kind::reply) {
-                continue;
-            }
-            if (const auto hits = index::from_reply(reply.value()->payload)) {
-                out.served = true;
-                out.total += hits.value().total;
-                paths.insert(paths.end(), hits.value().paths.begin(), hits.value().paths.end());
-            }
-        }
-        index::sort_ranked(paths, words);
-        for (std::size_t i = 0; i < paths.size() && i < la::kMaxRows; ++i) {
-            files.push_back(to_wide(paths[i]));
-        }
-    }
-    out.items = la::merge(la::calc_item(typed), la::match_programs(programs, words, 4), files);
+void add_icons(Found& out) {
     for (const la::Item& item : out.items) {
         SHFILEINFOW info = {};
-        const bool has = item.kind != la::Kind::calc && SHGetFileInfoW(item.target.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON) != 0;
+        const bool has = (item.kind == la::Kind::program || item.kind == la::Kind::file) && SHGetFileInfoW(item.target.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON) != 0;
         out.icons.push_back(has ? info.hIcon : nullptr);
     }
+}
+
+/// "text:phrase": the files are read here, as the user; a newer question or the end of the program stops the reading.
+Found find_text(const content::Query& query, const std::stop_token& stop) {
+    Found out;
+    out.in_files = true;
+    const auto found = search::find_in_files(query, [&stop] {
+        if (stop.stop_requested()) {
+            return false;
+        }
+        const std::lock_guard guard(g.lock);
+        return !g.question.has_value();
+    });
+    if (!found || !found.value()) {
+        return out; // no server for that drive, or it refused: the foot line says so
+    }
+    out.served = true;
+    out.total = found.value()->paths.size();
+    out.read = found.value()->read;
+    std::vector<std::wstring> files = found.value()->paths;
+    if (files.size() > la::kMaxRows) {
+        files.resize(la::kMaxRows);
+    }
+    out.items = la::merge(std::nullopt, std::vector<la::Program>{}, files);
+    add_icons(out);
+    return out;
+}
+
+/// ">line": what the Run box would offer.
+Found find_run(const std::wstring& typed) {
+    Found out;
+    out.run = out.served = true;
+    std::vector<std::wstring> history;
+    {
+        const std::lock_guard guard(g.lock);
+        history = g.ran;
+    }
+    for (const la::run::Suggestion& one : la::run::suggest(la::run::line_of(typed), history, la::kMaxRows)) {
+        const std::wstring_view detail = one.source == la::run::Source::known ? t(la::run::known()[one.known].description) : one.source == la::run::Source::history ? t(Text::run_d_recent) : t(Text::run_d_run);
+        out.items.push_back({la::Kind::run, one.line, std::wstring(detail), one.line});
+        out.remembered.push_back(one.source == la::run::Source::history);
+    }
+    out.mod.resize(out.items.size());
+    out.icons.resize(out.items.size(), nullptr);
+    return out;
+}
+
+/// The empty box: what was opened from here lately, without what is gone since.
+Found find_recent() {
+    Found out;
+    out.served = true;
+    std::vector<std::wstring> history;
+    {
+        const std::lock_guard guard(g.lock);
+        history = g.opened;
+    }
+    std::erase_if(history, [](const std::wstring& path) { return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES; });
+    out.items = la::merge(std::nullopt, std::vector<la::Program>{}, history);
+    out.remembered.assign(out.items.size(), true);
+    out.mod.resize(out.items.size());
+    add_icons(out);
+    return out;
+}
+
+Found find(const std::wstring& typed, const std::vector<la::Program>& programs, const std::stop_token& stop) {
+    if (la::run::is_run(typed)) {
+        return find_run(typed);
+    }
+    Found out;
+    const std::string question = to_utf8(typed);
+    if (const auto query = content::parse(question)) {
+        out = find_text(*query, stop);
+        out.remembered.resize(out.items.size());
+        out.mod.resize(out.items.size());
+        return out;
+    }
+    const std::vector<std::string> words = index::split_words(question);
+    if (words.empty()) {
+        return find_recent();
+    }
+    std::vector<std::wstring> files;
+    std::vector<std::string> paths;
+    const DWORD drives = GetLogicalDrives();
+    for (wchar_t drive = L'A'; drive <= L'Z'; ++drive) {
+        if ((drives & (1U << (drive - L'A'))) == 0) {
+            continue;
+        }
+        // only a server of the system or an administrator is believed, as in wincpp-search
+        const auto reply = pipe::ask(pipe::search_pipe(drive), pipe::Frame{pipe::Kind::search, question}, true);
+        if (!reply || !reply.value() || reply.value()->kind != pipe::Kind::reply) {
+            continue;
+        }
+        if (const auto hits = index::from_reply(reply.value()->payload)) {
+            out.served = true;
+            out.total += hits.value().total;
+            paths.insert(paths.end(), hits.value().paths.begin(), hits.value().paths.end());
+        }
+    }
+    index::sort_ranked(paths, words);
+    for (std::size_t i = 0; i < paths.size() && i < la::kMaxRows; ++i) {
+        files.push_back(to_wide(paths[i]));
+    }
+    out.items = la::merge(la::calc_item(typed), la::match_programs(programs, words, 4), files);
+    out.mod.resize(out.items.size());
+    // what the mods offer goes under the sum and the programs, above the files
+    std::size_t at = 0;
+    while (at < out.items.size() && out.items[at].kind != la::Kind::file) {
+        ++at;
+    }
+    for (la::modhost::Hit& hit : la::modhost::rows(question, std::chrono::milliseconds(300))) {
+        out.items.insert(out.items.begin() + static_cast<std::ptrdiff_t>(at), la::Item{la::Kind::mod, to_wide(hit.row.title), to_wide(hit.row.subtitle), {}});
+        out.mod.insert(out.mod.begin() + static_cast<std::ptrdiff_t>(at), std::move(hit));
+        ++at;
+    }
+    if (out.items.size() > la::kMaxRows) {
+        out.items.resize(la::kMaxRows);
+        out.mod.resize(la::kMaxRows);
+    }
+    out.remembered.resize(out.items.size());
+    add_icons(out);
     return out;
 }
 
@@ -149,7 +259,7 @@ void work(std::stop_token stop) {
             job = std::move(*g.question);
             g.question.reset();
         }
-        Found found = find(job.second, programs);
+        Found found = find(job.second, programs, stop);
         {
             const std::lock_guard guard(g.lock);
             if (g.answer) {
@@ -213,37 +323,98 @@ void hide() {
     ShowWindow(g.main, SW_HIDE);
 }
 
-void show_card() {
-    SetWindowTextW(g.edit, L"");
+void show_card(bool run_mode = false) {
+    la::modhost::refresh(); // mod files changed since the last time are loaded again
+    SetWindowTextW(g.edit, run_mode ? L"> " : L"");
+    SendMessageW(g.edit, EM_SETSEL, 2, 2);
     free_icons(g.shown);
     g.shown = {};
     fit(true);
     ShowWindow(g.main, SW_SHOW);
     SetForegroundWindow(g.main);
     SetFocus(g.edit);
+    KillTimer(g.main, kTypingTimer);
+    ask_now(); // the empty box shows what was opened lately
 }
 
-void open_selected(bool in_folder) {
+std::filesystem::path history_file(bool ran) {
+    wil::unique_cotaskmem_string local;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+        return {};
+    }
+    return std::filesystem::path(local.get()) / L"WinCpp" / (ran ? L"run-history.txt" : L"search-history.txt");
+}
+
+void load_histories() {
+    for (const bool ran : {false, true}) {
+        const auto bytes = read_file(history_file(ran));
+        if (!bytes || !bytes.value()) {
+            continue; // none yet
+        }
+        auto list = la::recent::parse(*bytes.value());
+        (ran ? g.keep_ran : g.keep_opened) = list.has_value();
+        if (list) {
+            (ran ? g.ran : g.opened) = std::move(*list);
+        }
+    }
+}
+
+/// Changes one of the histories and writes it. `line` goes to the top, or out with `forget`.
+void note(bool ran, const std::wstring& line, bool forget) {
+    if (g.stay || !(ran ? g.keep_ran : g.keep_opened)) {
+        return; // a look from a test leaves no trace, and a newer version's file is not written over
+    }
+    std::vector<std::wstring> list;
+    {
+        const std::lock_guard guard(g.lock);
+        std::vector<std::wstring>& mine = ran ? g.ran : g.opened;
+        if (forget) {
+            la::recent::forget(mine, line);
+        } else {
+            la::recent::remember(mine, line, ran ? la::recent::kMaxRuns : la::recent::kMaxFiles);
+        }
+        list = mine;
+    }
+    const std::filesystem::path file = history_file(ran);
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    (void)write_file_atomic(file, la::recent::format(list));
+}
+
+la::run::Command command_of(const std::wstring& line) {
+    std::wstring expanded(4096, L'\0'); // %VARIABLES%; unknown ones stay as typed
+    const DWORD n = ExpandEnvironmentStringsW(line.c_str(), expanded.data(), static_cast<DWORD>(expanded.size()));
+    expanded = n != 0 && n <= expanded.size() ? std::wstring(expanded.c_str()) : line;
+    return la::run::split(expanded, [](const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; });
+}
+
+bool started(HINSTANCE result) {
+    return reinterpret_cast<INT_PTR>(result) > 32;
+}
+
+/// Enter on a row. `as_admin` asks Windows to start it elevated: Windows shows its own question for that.
+void open_selected(bool in_folder, bool as_admin = false) {
     if (g.selected >= g.shown.items.size()) {
         return;
     }
     const la::Item item = g.shown.items[g.selected];
+    const wchar_t* verb = as_admin ? L"runas" : nullptr;
     if (item.kind == la::Kind::calc) {
-        if (OpenClipboard(g.main)) { // Enter on a sum copies its value
-            EmptyClipboard();
-            const std::size_t bytes = (item.target.size() + 1) * sizeof(wchar_t);
-            if (const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-                if (void* to = GlobalLock(memory)) {
-                    std::memcpy(to, item.target.c_str(), bytes);
-                    GlobalUnlock(memory);
-                    if (SetClipboardData(CF_UNICODETEXT, memory) == nullptr) {
-                        GlobalFree(memory);
-                    }
-                } else {
-                    GlobalFree(memory);
-                }
+        la::modhost::copy_text(item.target); // Enter on a sum copies its value
+    } else if (item.kind == la::Kind::mod) {
+        if (const auto& hit = g.shown.mod[g.selected]) {
+            if (hit->row.action == la::mods::Row::Action::command) {
+                la::modhost::run(*hit);
+            } else if (hit->row.action == la::mods::Row::Action::copy) {
+                la::modhost::copy_text(to_wide(hit->row.value));
+            } else if (hit->row.action == la::mods::Row::Action::open) {
+                la::modhost::open_target(hit->row.value);
             }
-            CloseClipboard();
+        }
+    } else if (item.kind == la::Kind::run) {
+        const la::run::Command command = command_of(item.target);
+        if (!command.file.empty() && started(ShellExecuteW(g.main, verb, command.file.c_str(), command.arguments.empty() ? nullptr : command.arguments.c_str(), nullptr, SW_SHOWNORMAL))) {
+            note(true, item.target, false);
         }
     } else if (in_folder) {
         if (PIDLIST_ABSOLUTE file = ILCreateFromPath(item.target.c_str())) {
@@ -252,14 +423,106 @@ void open_selected(bool in_folder) {
         }
     } else {
         const auto [name, folder] = la::labels(item.target);
-        ShellExecuteW(g.main, nullptr, item.target.c_str(), nullptr, folder.empty() ? nullptr : folder.c_str(), SW_SHOWNORMAL);
+        if (started(ShellExecuteW(g.main, verb, item.target.c_str(), nullptr, folder.empty() ? nullptr : folder.c_str(), SW_SHOWNORMAL))) {
+            note(false, item.target, false);
+        }
     }
     hide();
 }
 
+/// The right-click menu of a row, at a screen position.
+void row_menu(std::size_t row, POINT at) {
+    if (row >= g.shown.items.size()) {
+        return;
+    }
+    enum class Do { open, folder, admin, copy_path, forget };
+    const la::Item item = g.shown.items[row];
+    const bool remembered = row < g.shown.remembered.size() && g.shown.remembered[row];
+    std::vector<std::wstring> labels;
+    std::vector<Do> actions;
+    const auto offer = [&](Text label, Do action) {
+        labels.emplace_back(t(label));
+        actions.push_back(action);
+    };
+    if (item.kind == la::Kind::run) {
+        offer(Text::la_m_run, Do::open);
+        if (la::run::can_admin(command_of(item.target).file)) {
+            offer(Text::la_m_admin, Do::admin);
+        }
+    } else if (item.kind == la::Kind::file || item.kind == la::Kind::program) {
+        offer(Text::la_m_open, Do::open);
+        offer(Text::la_m_folder, Do::folder);
+        if (la::run::can_admin(item.target) && item.target.find(L'.', item.target.find_last_of(L'\\') + 1) != std::wstring::npos) {
+            offer(Text::la_m_admin, Do::admin);
+        }
+        offer(Text::la_m_copy_path, Do::copy_path);
+    } else {
+        return; // a sum and a mod's row have nothing more to offer than Enter
+    }
+    if (remembered) {
+        offer(Text::la_m_forget, Do::forget);
+    }
+    g.selected = row;
+    InvalidateRect(g.main, nullptr, FALSE);
+    g.menu_open = true; // the card stays while its menu is up
+    const auto picked = pick(g.main, labels, std::nullopt, at.x, at.y);
+    g.menu_open = false;
+    if (!picked || *picked >= actions.size()) {
+        SetFocus(g.edit);
+        return;
+    }
+    switch (actions[*picked]) {
+    case Do::open:
+        open_selected(false);
+        break;
+    case Do::folder:
+        open_selected(true);
+        break;
+    case Do::admin:
+        open_selected(false, true);
+        break;
+    case Do::copy_path:
+        la::modhost::copy_text(item.target);
+        hide();
+        break;
+    case Do::forget:
+        note(item.kind == la::Kind::run, item.target, true);
+        ask_now();
+        break;
+    }
+}
+
+/// The same menu from the keyboard, under the picked row.
+void row_menu_at_selected() {
+    POINT at{px(la::kPad + 54), px(la::kInputHeight) + static_cast<int>(g.selected + 1) * px(la::kRowHeight)};
+    ClientToScreen(g.main, &at);
+    row_menu(g.selected, at);
+}
+
+void register_mod_keys() {
+    for (std::size_t i = 0; i < g.mod_keys; ++i) {
+        UnregisterHotKey(g.main, kModHotkeyBase + static_cast<int>(i));
+    }
+    g.mod_keys = 0;
+    if (g.stay) {
+        return; // a look from a test takes no keys
+    }
+    for (const la::mods::Hotkey& key : la::modhost::hotkeys()) {
+        // one that another program holds stays unregistered: its number is still counted, so the others keep theirs
+        RegisterHotKey(g.main, kModHotkeyBase + static_cast<int>(g.mod_keys), key.modifiers | MOD_NOREPEAT, key.key);
+        ++g.mod_keys;
+    }
+}
+
 std::wstring foot_text() {
+    if (g.shown.run) {
+        return std::wstring(t(Text::la_run_hint));
+    }
     if (text(g.edit).empty()) {
         return std::wstring(t(Text::la_hint));
+    }
+    if (g.shown.in_files) {
+        return g.shown.served ? tf<Text::search_in_files_total>(g.shown.total, g.shown.read) : std::wstring(t(Text::la_text_no_server));
     }
     if (!g.shown.served) {
         return std::wstring(t(Text::la_no_server));
@@ -285,8 +548,10 @@ void paint(HDC dc, const RECT& r) {
         }
         if (i < g.shown.icons.size() && g.shown.icons[i] != nullptr) {
             DrawIconEx(dc, row.left + px(10), top + px(9), g.shown.icons[i], px(32), px(32), 0, nullptr, DI_NORMAL);
-        } else if (item.kind == la::Kind::calc) {
-            glyph(dc, L"\xE8EF", RECT{row.left + px(10), top + px(9), row.left + px(42), top + px(41)}, p.accent, 16); // a calculator
+        } else if (item.kind == la::Kind::calc || item.kind == la::Kind::run || item.kind == la::Kind::mod) {
+            // a calculator, a command prompt, a puzzle piece
+            glyph(dc, item.kind == la::Kind::calc ? L"\xE8EF" : item.kind == la::Kind::run ? L"\xE756" : L"\xEA86", RECT{row.left + px(10), top + px(9), row.left + px(42), top + px(41)},
+                p.accent, 16);
         }
         SelectObject(dc, name_font.get());
         label(dc, item.title, RECT{row.left + px(54), top + px(6), row.right - px(12), top + px(28)}, p.text, DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -310,7 +575,12 @@ LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
             return 0;
         }
         if (wp == VK_RETURN) {
-            open_selected(GetKeyState(VK_CONTROL) < 0);
+            const bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+            open_selected(control && !shift, control && shift); // Ctrl: in its folder; Ctrl+Shift: as administrator
+            return 0;
+        }
+        if (wp == VK_APPS || (wp == VK_F10 && GetKeyState(VK_SHIFT) < 0)) {
+            row_menu_at_selected();
             return 0;
         }
         if (wp == VK_ESCAPE) {
@@ -372,6 +642,19 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case kShow:
         show_card();
         return 0;
+    case kShowRun:
+        show_card(true);
+        return 0;
+    case kModsChanged:
+        register_mod_keys();
+        return 0;
+    case WM_RBUTTONUP:
+        if (const auto row = la::row_at(MulDiv(GET_Y_LPARAM(lp), 1000, std::max(px(1000), 1)), g.shown.items.size())) {
+            POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ClientToScreen(h, &at);
+            row_menu(*row, at);
+        }
+        return 0;
     case WM_HOTKEY:
         if (wp == kHotkey) {
             if (IsWindowVisible(h)) {
@@ -379,11 +662,15 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             } else {
                 show_card();
             }
+        } else if (wp >= static_cast<WPARAM>(kModHotkeyBase)) {
+            la::modhost::hotkey(wp - static_cast<WPARAM>(kModHotkeyBase));
         }
         return 0;
     case WM_ACTIVATE:
         if (LOWORD(wp) == WA_INACTIVE) {
-            hide(); // a click anywhere else puts the card away
+            if (!g.menu_open) {
+                hide(); // a click anywhere else puts the card away
+            }
         } else {
             SetFocus(g.edit);
         }
@@ -404,6 +691,9 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         UnregisterHotKey(h, kHotkey);
+        for (std::size_t i = 0; i < g.mod_keys; ++i) {
+            UnregisterHotKey(h, kModHotkeyBase + static_cast<int>(i));
+        }
         PostQuitMessage(0);
         return 0;
     default:
@@ -414,8 +704,23 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
+    if (const auto done = search::serve_filter()) {
+        return *done; // this process only reads one document for another
+    }
     apply_configured_language();
     std::wstring_view rest = arguments != nullptr ? arguments : L"";
+    constexpr std::wstring_view kCheck = L"--check ", kRun = L"--run";
+    if (rest.starts_with(kCheck)) {
+        std::wstring_view file = rest.substr(kCheck.size());
+        while (!file.empty() && (file.front() == L' ' || file.front() == L'"')) {
+            file.remove_prefix(1);
+        }
+        while (!file.empty() && (file.back() == L' ' || file.back() == L'"')) {
+            file.remove_suffix(1);
+        }
+        return la::modhost::check(std::wstring(file));
+    }
+    const bool run_mode = rest == kRun;
     constexpr std::wstring_view kStay = L"--stay";
     g.stay = rest.starts_with(kStay);
     if (g.stay) {
@@ -424,7 +729,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
             rest.remove_prefix(1);
         }
     } else if (const HWND other = FindWindowW(kClass, nullptr)) {
-        PostMessageW(other, kShow, 0, 0); // one launcher per session: a second start shows the first one's card
+        PostMessageW(other, run_mode ? kShowRun : kShow, 0, 0); // one launcher per session: a second start shows the first one's card
         return 0;
     }
     const auto com = wil::CoInitializeEx_failfast(COINIT_APARTMENTTHREADED);
@@ -452,7 +757,12 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
     SendMessageW(g.edit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::la_placeholder).data()));
     SetWindowSubclass(g.edit, edit_proc, 1, 0);
 
+    load_histories();
+    la::modhost::start(g.main, kModsChanged);
     g.worker = std::jthread(work);
+    if (run_mode) {
+        PostMessageW(g.main, kShowRun, 0, 0);
+    }
     if (g.stay) {
         show_card();
         SetWindowTextW(g.edit, std::wstring(rest).c_str()); // EN_CHANGE starts the search
@@ -468,5 +778,9 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
     }
     g.worker.request_stop();
     g.wake.notify_all();
+    if (!la::modhost::stop()) {
+        g.worker.join();
+        ExitProcess(static_cast<UINT>(m.wParam)); // a mod is still busy: end without waiting for it
+    }
     return static_cast<int>(m.wParam);
 }

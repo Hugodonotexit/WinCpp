@@ -216,4 +216,78 @@ Result<void> create_weekly(const Weekly& spec) {
     return {};
 }
 
+Result<void> create_system_logon(const AtLogon& spec) {
+    const std::size_t slash = spec.path.rfind(L'\\');
+    if (slash == std::wstring::npos || slash + 1 >= spec.path.size()) {
+        return failed(spec.path, E_INVALIDARG);
+    }
+    const ComScope com;
+    wil::com_ptr_nothrow<ITaskService> service;
+    wil::com_ptr_nothrow<ITaskFolder> root, folder;
+    wil::com_ptr_nothrow<ITaskDefinition> definition;
+    wil::com_ptr_nothrow<IPrincipal> principal;
+    wil::com_ptr_nothrow<ITaskSettings> settings;
+    wil::com_ptr_nothrow<ITriggerCollection> triggers;
+    wil::com_ptr_nothrow<ITrigger> trigger;
+    wil::com_ptr_nothrow<IActionCollection> actions;
+    wil::com_ptr_nothrow<IAction> action;
+    wil::com_ptr_nothrow<IExecAction> exec;
+    wil::com_ptr_nothrow<IRegisteredTask> registered;
+    const wil::unique_bstr no_limit = bstr(L"PT0S"), again_after = bstr(L"PT1M"), system_sid = bstr(L"S-1-5-18"), exe = bstr(spec.exe), arguments = bstr(spec.arguments);
+    const wil::unique_bstr parent = bstr(slash == 0 ? std::wstring_view(L"\\") : std::wstring_view(spec.path).substr(0, slash));
+    const wil::unique_bstr name = bstr(std::wstring_view(spec.path).substr(slash + 1));
+    const wil::unique_variant none, system_v = variant(L"SYSTEM"), sddl = variant(L"");
+
+    HRESULT hr = connect(service, root);
+    if (SUCCEEDED(hr) && slash != 0) {
+        hr = root->CreateFolder(parent.get(), sddl, &folder);
+        if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
+            hr = service->GetFolder(parent.get(), &folder);
+        }
+    } else if (SUCCEEDED(hr)) {
+        folder = root;
+    }
+    const bool ok = SUCCEEDED(hr) && SUCCEEDED(hr = service->NewTask(0, &definition)) &&
+        SUCCEEDED(hr = definition->get_Principal(&principal)) && SUCCEEDED(hr = principal->put_UserId(system_sid.get())) &&
+        SUCCEEDED(hr = principal->put_LogonType(TASK_LOGON_SERVICE_ACCOUNT)) && SUCCEEDED(hr = principal->put_RunLevel(TASK_RUNLEVEL_HIGHEST)) &&
+        SUCCEEDED(hr = definition->get_Settings(&settings)) && SUCCEEDED(hr = settings->put_ExecutionTimeLimit(no_limit.get())) &&
+        SUCCEEDED(hr = settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE)) && SUCCEEDED(hr = settings->put_StopIfGoingOnBatteries(VARIANT_FALSE)) &&
+        SUCCEEDED(hr = settings->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)) && SUCCEEDED(hr = settings->put_RestartCount(3)) &&
+        SUCCEEDED(hr = settings->put_RestartInterval(again_after.get())) &&
+        SUCCEEDED(hr = definition->get_Triggers(&triggers)) && SUCCEEDED(hr = triggers->Create(TASK_TRIGGER_LOGON, &trigger)) &&
+        SUCCEEDED(hr = definition->get_Actions(&actions)) && SUCCEEDED(hr = actions->Create(TASK_ACTION_EXEC, &action)) &&
+        SUCCEEDED(hr = action->QueryInterface(IID_PPV_ARGS(&exec))) && SUCCEEDED(hr = exec->put_Path(exe.get())) &&
+        SUCCEEDED(hr = exec->put_Arguments(arguments.get())) &&
+        SUCCEEDED(hr = folder->RegisterTaskDefinition(name.get(), definition.get(), TASK_CREATE_OR_UPDATE, system_v, none, TASK_LOGON_SERVICE_ACCOUNT, sddl, &registered));
+    if (!ok) {
+        return failed(spec.path, hr);
+    }
+    return {};
+}
+
+Result<void> run(std::wstring_view path) {
+    const ComScope com;
+    wil::com_ptr_nothrow<IRegisteredTask> task;
+    wil::com_ptr_nothrow<IRunningTask> running;
+    const wil::unique_variant none;
+    HRESULT hr = find(path, task);
+    if (FAILED(hr) || FAILED(hr = task->Run(none, &running))) {
+        return failed(path, hr);
+    }
+    return {};
+}
+
+Result<void> stop(std::wstring_view path) {
+    const ComScope com;
+    wil::com_ptr_nothrow<IRegisteredTask> task;
+    HRESULT hr = find(path, task);
+    if (SUCCEEDED(hr)) {
+        hr = task->Stop(0);
+    }
+    if (FAILED(hr) && !not_found(hr)) {
+        return failed(path, hr);
+    }
+    return {};
+}
+
 } // namespace wincpp::tasks

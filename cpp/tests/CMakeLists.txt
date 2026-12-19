@@ -4,12 +4,14 @@ add_executable(wincpp-tests
     test_debloat.cpp
     test_install.cpp
     test_launcher.cpp
+    test_mods.cpp
     test_journal.cpp
     test_mft.cpp
     test_notepad.cpp
     test_photo.cpp
     test_purge.cpp
     test_disks.cpp
+    test_doctext.cpp
     test_notify.cpp
     test_player.cpp
     test_regedit.cpp
@@ -26,7 +28,7 @@ add_executable(wincpp-tests
     test_text.cpp
     test_ui.cpp)
 wincpp_target_defaults(wincpp-tests)
-target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-purge-rules wincpp-debloat-rules wincpp-photo-image wincpp-calc-core wincpp-notepad-core wincpp-regedit-core wincpp-events-core wincpp-devices-rules wincpp-notify-core wincpp-player-core wincpp-disks-rules wincpp-taskmgr-core wincpp-settings-core wincpp-launcher-core wincpp-ui Catch2::Catch2WithMain)
+target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-purge-rules wincpp-debloat-rules wincpp-photo-image wincpp-calc-core wincpp-notepad-core wincpp-regedit-core wincpp-events-core wincpp-devices-rules wincpp-notify-core wincpp-player-core wincpp-disks-rules wincpp-taskmgr-core wincpp-settings-core wincpp-launcher-core wincpp-launcher-mods wincpp-search-files wincpp-ui Catch2::Catch2WithMain)
 
 include(Catch)
 catch_discover_tests(wincpp-tests)
