@@ -52,7 +52,22 @@ struct Known {
 };
 std::span<const Known> known();
 
-enum class Source { typed, history, known };
+/// A line that is a path being typed ("C:\\Us", "\\\\server\\share\\do"): the folder to list, with its last backslash, and
+/// the start of the name looked for in it. Nothing for a line that is no path, or that has no folder yet ("C:").
+struct PathParts {
+    std::wstring folder, start;
+    bool operator==(const PathParts&) const = default;
+};
+std::optional<PathParts> path_parts(std::wstring_view line);
+/// The name a program on PATH is typed by: "Notepad.EXE" is "notepad". Empty for what is no program file.
+std::wstring program_name(std::wstring_view file);
+
+enum class Source { typed, history, known, program, entry };
+/// What only the machine knows, gathered by the card.
+struct Around {
+    std::span<const std::wstring> programs; // program_name of the exes on PATH and in App Paths
+    std::span<const std::wstring> entries;  // full paths in the folder of path_parts; a folder ends with a backslash
+};
 struct Suggestion {
     std::wstring line;
     Source source = Source::typed;
@@ -61,7 +76,8 @@ struct Suggestion {
 };
 /// Rows for the typed line, best first: the line itself; history lines and known commands that start with it; those
 /// that hold it elsewhere, known commands by their description too. An empty line gives the history, topped up with
-/// known commands. At most `max`, none twice.
-std::vector<Suggestion> suggest(std::wstring_view line, std::span<const std::wstring> history, std::size_t max);
+/// known commands. A path being typed gets the entries of its folder right after the line itself; a single word gets
+/// the programs that start with it, after history and known commands. At most `max`, none twice.
+std::vector<Suggestion> suggest(std::wstring_view line, std::span<const std::wstring> history, std::size_t max, const Around& around = {});
 
 } // namespace wincpp::launcher::run

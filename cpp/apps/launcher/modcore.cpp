@@ -311,6 +311,57 @@ std::map<std::string, std::string> parse_settings(std::string_view text) {
     return out;
 }
 
+std::optional<Listed> parse_listed(std::string_view text, std::string_view head) {
+    Listed out;
+    bool first = true;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.remove_suffix(1);
+        }
+        if (line.empty()) {
+            continue;
+        }
+        if (first) {
+            if (line != head) {
+                return std::nullopt;
+            }
+            first = false;
+            continue;
+        }
+        const auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+        if (line.size() < 66 || line[64] != ' ' || !std::all_of(line.begin(), line.begin() + 64, hex) || !mod_name(line.substr(65)) || out.size() >= 1000) {
+            return std::nullopt;
+        }
+        out.insert_or_assign(std::string(line.substr(65)), std::string(line.substr(0, 64)));
+    }
+    return first ? std::nullopt : std::optional<Listed>(std::move(out));
+}
+
+std::string format_listed(const Listed& list, std::string_view head) {
+    std::string out = std::string(head) + "\n";
+    for (const auto& [file, sha] : list) {
+        out += sha + " " + file + "\n";
+    }
+    return out;
+}
+
+Review review_of(const Listed& reviewed, std::string_view file_name, std::string_view sha) noexcept {
+    for (const auto& [file, listed] : reviewed) {
+        // Windows knows one file under any case of its name
+        if (file.size() == file_name.size() && std::equal(file.begin(), file.end(), file_name.begin(), [](char a, char b) { return (a | 32) == (b | 32) || a == b; })) {
+            return listed == sha ? Review::reviewed : Review::changed;
+        }
+    }
+    return Review::unreviewed;
+}
+
+bool may_run(const Head& head, Review review, bool allowed_by_user) noexcept {
+    return head.permissions.empty() || review == Review::reviewed || allowed_by_user;
+}
+
 std::optional<std::string> mod_name(std::string_view file_name) {
     constexpr std::string_view kEnd = ".lua";
     if (file_name.size() <= kEnd.size() || file_name.size() > 80 || ascii_lower(file_name.substr(file_name.size() - kEnd.size())) != kEnd) {

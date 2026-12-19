@@ -15,6 +15,8 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 | `apps/calc/` | `wincpp-calc`: calculator with scientific, programmer and unit converter modes |
 | `apps/notepad/` | `wincpp-notepad`: tabbed text editor that keeps a file's encoding and line ends |
 | `apps/regedit/` | `wincpp-regedit`: registry editor with search and permissions; every delete and rename is backed up to a `.reg` file first |
+| `apps/taskbar/` | `wincpp-taskbar`: the taskbar. Without options it is a harmless preview strip; `--replace` hides the Windows taskbar and starts a watchdog that brings it back if the bar dies; `--restore` brings it back by hand |
+| `apps/files/` | `wincpp-files`: the file manager; file operations go through the shell, so deletes land in the Recycle Bin and can be undone |
 | `apps/events/` | `wincpp-events`: event viewer; a log is cleared only after its copy is saved |
 | `apps/devices/` | `wincpp-devices`: device manager; devices Windows needs can't be disabled or removed |
 | `apps/notify/` | `wincpp-notify`: a notification card in the screen corner, and the notification centre with its history |
@@ -27,6 +29,17 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 | `apps/purge/` | `wincpp-purge`: removes bundled Store apps and telemetry tasks for good (no undo, by design) |
 | `tests/` | Catch2 tests; `tests/fuzz/` has libFuzzer targets for the MFT and journal parsers |
 | `scripts/` | `build.ps1` (configure, build, test), `gen-texts.ps1` (language files to a header) |
+
+## Updates and signing
+
+- A release is a folder with the exes, `manifest.txt` (version and SHA-256 of each exe) and `manifest.sig`, the
+  owner's ed25519 signature of the manifest. `wincpp-installer update [--check]` fetches both over https, checks the
+  signature, refuses an older release, replaces only installed files whose hash differs, and writes `version.txt` last.
+- The `updates` component runs `wincpp-installer autoupdate` as SYSTEM at sign-in.
+- The owner's side is `wincpp-sign` (`keygen`, `manifest`, `sign`, `verify`). It is never installed.
+- A build updates itself only when it was configured with `-DWINCPP_UPDATE_URL=https://...` and
+  `-DWINCPP_UPDATE_KEY=<public key hex>`. Without them `update` says so and changes nothing.
+- The same key signs the list of reviewed mods (`mods/README.md`).
 
 ## Build and test
 

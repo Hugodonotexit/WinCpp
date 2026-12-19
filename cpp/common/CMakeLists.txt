@@ -18,6 +18,7 @@ add_library(wincpp-common STATIC
     src/doctext.cpp
     src/defender.cpp
     src/files.cpp
+    src/fingerprint.cpp
     src/index.cpp
     src/journal.cpp
     src/mft.cpp

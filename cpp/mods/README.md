@@ -74,3 +74,10 @@ A row is a table: `{ title = "...", subtitle = "...", copy = "text" }` copies on
 - A block has 2 seconds to finish, a `search` block a quarter of a second. One that takes longer is stopped.
 - A mod has 32 MB of memory, 50 commands, 20 shortcuts and 20 timers.
 - A mod that asks for a permission this version does not know is not loaded.
+- A mod that asks for a permission runs only when it is **reviewed** or **allowed by you**:
+  - Reviewed: the file's SHA-256 is in `reviewed.txt`, the list the owner signs after reading each mod
+    (`wincpp-sign sign <secret key> reviewed.txt`). The list counts only with a good signature, checked at every load.
+  - Allowed: you chose "Allow this file" in the mods window (`wincpp-launcher --mods`). It holds for exactly that
+    file: after any edit the mod stops until you allow it again.
+- The mods window also fetches the reviewed list and installs reviewed mods, when the build was given a catalogue
+  address (`WINCPP_MODS_URL`) and the owner's public key (`WINCPP_UPDATE_KEY`).

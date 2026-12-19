@@ -143,6 +143,23 @@ bool holds(std::string_view bytes, std::string_view phrase) {
     return index::lower(doctext::plain_text(bytes)).find(phrase) != std::string::npos;
 }
 
+std::string searchable(std::string_view bytes) {
+    const bool utf16 = bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF && static_cast<unsigned char>(bytes[1]) == 0xFE;
+    if (bytes.empty() || (!utf16 && bytes.substr(0, 4096).find('\0') != std::string_view::npos)) {
+        return {};
+    }
+    std::string out;
+    if (!utf16) {
+        out = index::lower(bytes); // what contains_word compares with
+        if (std::all_of(bytes.begin(), bytes.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) {
+            return out;
+        }
+        out += '\n';
+    }
+    out += index::lower(doctext::plain_text(bytes));
+    return out;
+}
+
 bool skipped(std::string_view path, bool whole_profile) {
     const std::string low = index::lower(path);
     for (const std::string_view folder : {"\\.git\\", "\\node_modules\\", "\\$recycle.bin\\"}) {

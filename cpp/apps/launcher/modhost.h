@@ -38,6 +38,9 @@ bool open_target(const std::string& target);
 /// Puts text on the clipboard.
 void copy_text(const std::wstring& text);
 
+/// "--mods": the window that lists the mods with their state, allows one, and installs reviewed ones.
+int show_mods_window();
+
 /// "--check <file>": loads the mod without letting it reach anything, and says what it registers or why it fails.
 int check(const std::wstring& file);
 

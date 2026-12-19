@@ -33,7 +33,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 17);
+    CHECK(components().size() == 20);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -245,4 +245,18 @@ TEST_CASE("a key's values and subkeys are listed; a missing key has none", "[reg
     CHECK(reg_subkeys(key).value() == std::vector<std::wstring>{L"Child"});
     CHECK_FALSE(reg_value_names(L"HKXX\\nowhere"));
     REQUIRE(reg_delete_tree(key));
+}
+
+TEST_CASE("the taskbar is started at sign-in, and uninstall takes that back", "[install]") {
+    Sandbox box;
+    const Component& bar = *find_component(L"taskbar");
+    REQUIRE(install(bar, box.layout));
+    const auto value = reg_read(box.layout.run_key, Layout::kTaskbarRun);
+    REQUIRE(value);
+    REQUIRE(value.value());
+    CHECK(reg_as_string(*value.value()) == L"\"" + box.layout.target(bar).native() + L"\" --replace");
+    REQUIRE(uninstall(bar, box.layout));
+    const auto gone = reg_read(box.layout.run_key, Layout::kTaskbarRun);
+    REQUIRE(gone);
+    CHECK(!gone.value());
 }

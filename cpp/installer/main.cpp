@@ -10,8 +10,10 @@
 #include <wincpp/files.h>
 #include <wincpp/processes.h>
 #include <wincpp/text.h>
+#include <wincpp/utf16.h>
 
 #include "install.h"
+#include "update.h"
 
 using namespace wincpp;
 
@@ -46,6 +48,32 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring_view command = args[0];
     if (command == L"list") {
         return list(layout);
+    }
+    if (command == L"update" || command == L"autoupdate") {
+        // update [--check]: by hand. autoupdate: the scheduled task, as SYSTEM, at sign-in.
+        const bool check_only = args.size() == 2 && args[1] == L"--check";
+        if (args.size() > (check_only ? 2U : 1U)) {
+            error_line(t(Text::inst_usage));
+            return 2;
+        }
+        if (!check_only && !is_elevated()) {
+            error_line(t(Text::inst_need_admin));
+            return 3;
+        }
+        const auto done = update::run(update::built_in(), layout.root, check_only);
+        if (!done) {
+            error_line(done.error().message);
+            return 1;
+        }
+        if (done.value().up_to_date) {
+            line(tf<Text::upd_up_to_date>(to_wide(done.value().version)));
+        } else {
+            line(check_only ? tf<Text::upd_available>(to_wide(done.value().version), done.value().changed.size()) : tf<Text::upd_done>(to_wide(done.value().version), done.value().changed.size()));
+            for (const std::wstring& name : done.value().changed) {
+                line(L"  " + name);
+            }
+        }
+        return 0;
     }
     if (command != L"install" && command != L"uninstall") {
         error_line(t(Text::inst_usage));

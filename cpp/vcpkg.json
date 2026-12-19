@@ -5,6 +5,7 @@
   "dependencies": [
     "wil",
     "catch2",
-    "lua"
+    "lua",
+    "libsodium"
   ]
 }

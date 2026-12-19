@@ -164,7 +164,37 @@ std::span<const Known> known() {
     return kKnown;
 }
 
-std::vector<Suggestion> suggest(std::wstring_view line, std::span<const std::wstring> history, std::size_t max) {
+std::optional<PathParts> path_parts(std::wstring_view line) {
+    line = trim(line);
+    if (!line.empty() && line.front() == L'"') {
+        line.remove_prefix(1); // an open quote is how a path with spaces starts
+    }
+    const bool drive = line.size() >= 3 && ((line[0] | 32) >= L'a' && (line[0] | 32) <= L'z') && line[1] == L':' && line[2] == L'\\';
+    const bool share = line.size() >= 5 && line[0] == L'\\' && line[1] == L'\\' && line[2] != L'\\';
+    if ((!drive && !share) || line.find_first_of(L"\"*?<>|") != std::wstring_view::npos || line.size() > 1000) {
+        return std::nullopt;
+    }
+    const std::size_t cut = line.rfind(L'\\');
+    if (share) {
+        // "\\server\share\" is the first folder that can be listed
+        const std::size_t server = line.find(L'\\', 2);
+        if (server == std::wstring_view::npos || cut <= server || line.find(L'\\', server + 1) == std::wstring_view::npos) {
+            return std::nullopt;
+        }
+    }
+    return PathParts{std::wstring(line.substr(0, cut + 1)), std::wstring(line.substr(cut + 1))};
+}
+
+std::wstring program_name(std::wstring_view file) {
+    std::wstring low = lower(file);
+    if (low.size() <= 4 || !low.ends_with(L".exe") || low.find_first_of(L"\\/ ") != std::wstring::npos) {
+        return {};
+    }
+    low.resize(low.size() - 4);
+    return low;
+}
+
+std::vector<Suggestion> suggest(std::wstring_view line, std::span<const std::wstring> history, std::size_t max, const Around& around) {
     line = trim(line);
     std::vector<Suggestion> out;
     const auto add = [&out, max](Suggestion one) {
@@ -187,6 +217,18 @@ std::vector<Suggestion> suggest(std::wstring_view line, std::span<const std::wst
     // the line as typed first: Enter runs what is in the box. A known command by exactly that name describes it.
     const auto exact = std::find_if(all.begin(), all.end(), [&low](const Known& one) { return one.command == low; });
     add(exact != all.end() ? Suggestion{std::wstring(line), Source::known, static_cast<std::size_t>(exact - all.begin())} : Suggestion{std::wstring(line), Source::typed, 0});
+    if (const auto parts = path_parts(line)) {
+        // a path is being typed: what lies there comes before lines that merely look alike. Half of the rows at most.
+        const std::wstring want = lower(parts->folder + parts->start);
+        std::size_t taken = 0;
+        for (const std::wstring& entry : around.entries) {
+            if (taken < (max + 1) / 2 && lower(entry).starts_with(want) && !same(entry, line)) {
+                add({entry, Source::entry, 0});
+                ++taken;
+            }
+        }
+    }
+    const bool one_word = low.find_first_of(L" \\/:") == std::wstring::npos;
     for (const bool start : {true, false}) {
         for (const std::wstring& past : history) {
             const std::size_t at = lower(past).find(low);
@@ -199,6 +241,13 @@ std::vector<Suggestion> suggest(std::wstring_view line, std::span<const std::wst
             const bool described = !start && lower(t(all[i].description)).find(low) != std::wstring::npos;
             if (start ? at == 0 : (at != std::wstring_view::npos || described)) {
                 add({std::wstring(all[i].command), Source::known, i});
+            }
+        }
+        if (start && one_word) {
+            for (const std::wstring& program : around.programs) {
+                if (program.starts_with(low) && program != low) {
+                    add({program, Source::program, 0});
+                }
             }
         }
     }

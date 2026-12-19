@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 #include <mutex>
 #include <thread>
 
@@ -15,6 +16,7 @@
 
 #include <wincpp/doctext.h>
 #include <wincpp/files.h>
+#include <wincpp/fingerprint.h>
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
 #include <wincpp/text.h>
@@ -29,8 +31,18 @@ constexpr DWORD kInCloud = 0x1000 | 0x40000 | 0x400000;
 
 struct Candidate {
     std::wstring path;
-    std::uint64_t written = 0;
+    std::string name; // as the index names it: the key of its fingerprint
+    std::uint64_t written = 0, size = 0;
 };
+
+/// The memory of earlier searches lies with the user's own data: it is made of their files' contents.
+std::filesystem::path memory_file() {
+    wil::unique_cotaskmem_string local;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+        return {};
+    }
+    return std::filesystem::path(local.get()) / L"WinCpp" / L"search-fingerprints.bin";
+}
 
 void each_thread(const std::function<void()>& work) {
     // more threads than cores: they mostly wait for the disk
@@ -96,13 +108,28 @@ Result<std::optional<InFiles>> find_in_files(const content::Query& query, const 
             }
             const std::uint64_t written = (static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
             const std::lock_guard guard(lock);
-            files.push_back({std::move(path), written});
+            files.push_back({std::move(path), names[i], written, size});
         }
     });
     std::sort(files.begin(), files.end(), [](const Candidate& a, const Candidate& b) { return a.written != b.written ? a.written > b.written : a.path < b.path; });
 
+    // what earlier searches learned: a file that is as it was then, and surely lacks the phrase, is not read again
+    const std::filesystem::path memory_path = memory_file();
+    fingerprint::Store memory;
+    bool keep_memory = !memory_path.empty();
+    if (keep_memory) {
+        if (const auto bytes = read_file(memory_path); bytes && bytes.value()) {
+            auto parsed = fingerprint::parse(*bytes.value());
+            keep_memory = parsed.has_value(); // another version's file is left alone
+            if (parsed) {
+                memory = std::move(*parsed);
+            }
+        }
+    }
+    std::vector<std::pair<std::size_t, std::string>> learned; // which file, its set
+
     std::vector<std::size_t> hits;
-    std::atomic<std::size_t> opened{0};
+    std::atomic<std::size_t> opened{0}, known{0};
     next = 0;
     each_thread([&] {
         for (std::size_t i = next++; i < files.size() && alive(); i = next++) {
@@ -112,15 +139,24 @@ Result<std::optional<InFiles>> find_in_files(const content::Query& query, const 
                     return;
                 }
             }
+            // the memory is only read here, so it needs no lock
+            const auto remembered = memory.find(files[i].name);
+            const bool fresh = remembered != memory.end() && remembered->second.size == files[i].size && remembered->second.written == files[i].written;
+            if (fresh && !fingerprint::may_hold(remembered->second.set, query.phrase)) {
+                ++known;
+                continue;
+            }
             // with this user's rights: a file they may not read is skipped
             bool holds = false;
-            const doctext::Kind kind = doctext::kind_of(to_utf8(files[i].path));
+            std::string lowered; // the text the phrase is looked for in
+            const doctext::Kind kind = doctext::kind_of(files[i].name);
             if (kind == doctext::Kind::filter) {
                 const auto text = filtered_text(files[i].path); // Windows' filter, in a process apart
                 if (!text) {
                     continue;
                 }
-                holds = index::lower(*text).find(query.phrase) != std::string::npos;
+                lowered = index::lower(*text);
+                holds = lowered.find(query.phrase) != std::string::npos;
             } else {
                 const auto bytes = read_file(files[i].path);
                 if (!bytes || !bytes.value()) {
@@ -128,15 +164,23 @@ Result<std::optional<InFiles>> find_in_files(const content::Query& query, const 
                 }
                 if (kind == doctext::Kind::ooxml) {
                     const auto text = doctext::ooxml_text(*bytes.value());
-                    holds = text && index::lower(*text).find(query.phrase) != std::string::npos;
+                    lowered = text ? index::lower(*text) : std::string();
+                    holds = text && lowered.find(query.phrase) != std::string::npos;
                 } else {
                     holds = content::holds(*bytes.value(), query.phrase);
+                    if (!fresh) {
+                        lowered = content::searchable(*bytes.value());
+                    }
                 }
             }
             ++opened;
+            std::string set = fresh ? std::string() : fingerprint::make(lowered);
+            const std::lock_guard guard(lock);
             if (holds) {
-                const std::lock_guard guard(lock);
                 hits.push_back(i);
+            }
+            if (!fresh) {
+                learned.emplace_back(i, std::move(set));
             }
         }
     });
@@ -148,6 +192,18 @@ Result<std::optional<InFiles>> find_in_files(const content::Query& query, const 
         out.paths.push_back(std::move(files[i].path));
     }
     out.read = opened;
+    out.known = known;
+    if (keep_memory && !learned.empty()) {
+        if (memory.size() + learned.size() > fingerprint::kMaxEntries) {
+            memory.clear(); // full: start over with what is searched now
+        }
+        for (auto& [i, set] : learned) {
+            memory.insert_or_assign(files[i].name, fingerprint::Entry{files[i].size, files[i].written, std::move(set)});
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(memory_path.parent_path(), ec);
+        (void)write_file_atomic(memory_path, fingerprint::format(memory)); // a memory: a failed write costs time, nothing else
+    }
     return std::optional<InFiles>(std::move(out));
 }
 

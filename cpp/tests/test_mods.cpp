@@ -272,3 +272,35 @@ TEST_CASE("a mod that eats memory is stopped", "[mods][lua]") {
     CHECK(refused("local t = {} for i = 1, 1e9 do t[i] = string.rep('x', 1000000) end").find("memory") != std::string::npos);
     CHECK(refused("local s = string.rep('x', 1e9)").size() > 0);
 }
+
+TEST_CASE("a mod that asks for a permission needs a review of this very file, or the user's word", "[mods]") {
+    using namespace wincpp::launcher::mods;
+    const std::string a(64, 'a'), b(64, 'b');
+    const std::string text = "wincpp-mods 1\r\n" + a + " copy-date.lua\n\n" + b + " My Mod.lua\n";
+    const auto list = parse_listed(text, kReviewedHead);
+    REQUIRE(list);
+    CHECK(*list == Listed{{"copy-date.lua", a}, {"My Mod.lua", b}});
+    CHECK(parse_listed(format_listed(*list, kReviewedHead), kReviewedHead) == list);
+    CHECK(parse_listed("wincpp-mods 1\n", kReviewedHead) == Listed{});
+    // another list, another version, and anything malformed: no list at all
+    CHECK(!parse_listed(text, kAllowedHead));
+    for (const std::string& bad : {std::string(), std::string("wincpp-mods 2\n"), "wincpp-mods 1\n" + a + " ..\\evil.lua\n", "wincpp-mods 1\n" + a + " tool.exe\n",
+             "wincpp-mods 1\n" + std::string(64, 'A') + " upper.lua\n", std::string("wincpp-mods 1\nabc short.lua\n"), "wincpp-mods 1\n" + a + "  two.lua\n", a + " no-head.lua\n"}) {
+        INFO(bad);
+        CHECK(!parse_listed(bad, kReviewedHead));
+    }
+    CHECK(review_of(*list, "copy-date.lua", a) == Review::reviewed);
+    CHECK(review_of(*list, "Copy-Date.LUA", a) == Review::reviewed); // one file under any case
+    CHECK(review_of(*list, "copy-date.lua", b) == Review::changed);
+    CHECK(review_of(*list, "other.lua", a) == Review::unreviewed);
+    CHECK(review_of({}, "copy-date.lua", a) == Review::unreviewed);
+
+    const Head plain = parse_head("-- name: Plain\n"), asks = parse_head("-- name: Asks\n-- permissions: clipboard\n");
+    REQUIRE(asks.permissions.size() == 1);
+    CHECK(may_run(plain, Review::unreviewed, false));
+    CHECK(may_run(plain, Review::changed, false));
+    CHECK(!may_run(asks, Review::unreviewed, false));
+    CHECK(!may_run(asks, Review::changed, false)); // edited after its review: the review is void
+    CHECK(may_run(asks, Review::reviewed, false));
+    CHECK(may_run(asks, Review::unreviewed, true));
+}

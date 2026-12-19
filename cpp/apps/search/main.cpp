@@ -49,7 +49,7 @@ int ask_in_files(const content::Query& query) {
         out += path + L"\n";
     }
     write_out(out);
-    write_err(tf<Text::search_in_files_total>(found.value()->paths.size(), found.value()->read) + L"\n");
+    write_err(tf<Text::search_in_files_total>(found.value()->paths.size(), found.value()->read, found.value()->known) + L"\n");
     if (found.value()->cut) {
         write_err(std::wstring(t(Text::search_in_files_cut)) + L"\n");
     }

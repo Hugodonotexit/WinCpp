@@ -13,6 +13,10 @@
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
 
+#include "update.h"
+#include "barcore.h"
+
+#include <wincpp/fingerprint.h>
 #include "modcore.h"
 #include "runcore.h"
 
@@ -51,12 +55,41 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     (void)launcher::mods::open_kind(text);
     (void)launcher::mods::parse_settings(text);
     (void)launcher::mods::mod_name(text);
+    (void)launcher::mods::parse_listed(text, launcher::mods::kReviewedHead);
     if (const auto store = launcher::mods::parse_store(text)) {
         if (launcher::mods::parse_store(launcher::mods::format_store(*store)) != store) {
             std::abort(); // what was read must write and read back the same
         }
     }
     (void)launcher::recent::parse(text);
+    (void)update::parse_manifest(text);
+    if (const auto tray = taskbar::parse_tray(text)) {
+        std::vector<taskbar::TrayIcon> icons;
+        (void)taskbar::apply_tray(icons, *tray);
+        if (tray->icon.tip.size() > 127 || icons.size() > 1) {
+            std::abort();
+        }
+    }
+    (void)taskbar::parse_saved(text);
+    if (const auto pins = taskbar::parse_pins(text)) {
+        if (taskbar::parse_pins(taskbar::format_pins(*pins)) != pins) {
+            std::abort();
+        }
+    }
+    (void)fingerprint::may_hold(text, "phrase");
+    if (const auto store = fingerprint::parse(text)) {
+        if (fingerprint::parse(fingerprint::format(*store)) != store) {
+            std::abort();
+        }
+    }
+    if (content::holds(text, "ab\xD0\xB1") && !fingerprint::may_hold(fingerprint::make(content::searchable(text)), "ab\xD0\xB1")) {
+        std::abort(); // the memory must never hide a file that holds the phrase
+    }
+    if (content::holds(text, "the") && !fingerprint::may_hold(fingerprint::make(content::searchable(text)), "the")) {
+        std::abort();
+    }
+    (void)update::parse_version(text);
+    (void)update::unhex(text);
     if (const auto list = content::parse_list_request(text)) {
         (void)built.files_under(list->folder, list->extensions, 'C', 4096);
     }

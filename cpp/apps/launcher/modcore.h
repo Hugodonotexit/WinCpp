@@ -51,6 +51,22 @@ std::optional<Store> parse_store(std::string_view text);
 /// A mod's settings file, which the user edits: "key = value" lines, '#' starts a comment.
 std::map<std::string, std::string> parse_settings(std::string_view text);
 
+/// A list of mod files with the SHA-256 of each, as it lies on disk: the head line, then "<64 hex> <file name>" lines.
+/// Two lists have this shape: the one the owner signs after reading each mod, and the user's own "I allow this file".
+using Listed = std::map<std::string, std::string>; // file name → sha256 in lower case
+inline constexpr std::string_view kReviewedHead = "wincpp-mods 1", kAllowedHead = "wincpp-mods-allowed 1";
+/// Nothing for another head (another version, another list) or a malformed line: half a list is no list.
+std::optional<Listed> parse_listed(std::string_view text, std::string_view head);
+std::string format_listed(const Listed& list, std::string_view head);
+
+enum class Review { reviewed, changed, unreviewed };
+/// `reviewed`: the list names this file with this hash. `changed`: it names the file with another hash, so this is
+/// not the text that was read. `unreviewed`: the list does not know it.
+Review review_of(const Listed& reviewed, std::string_view file_name, std::string_view sha) noexcept;
+/// A mod that asks for nothing beyond the harmless functions always runs. One that asks for a permission runs when
+/// the owner reviewed exactly this file, or the user allowed exactly this file: a later edit asks again.
+bool may_run(const Head& head, Review review, bool allowed_by_user) noexcept;
+
 /// A file name is a mod's name when it ends in ".lua" and the rest is letters, digits, '-', '_', '.' or spaces.
 std::optional<std::string> mod_name(std::string_view file_name);
 

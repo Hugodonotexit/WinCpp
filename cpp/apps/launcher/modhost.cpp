@@ -1,5 +1,7 @@
 #include "modhost.h"
 
+#include "modreview.h"
+
 #include <algorithm>
 #include <condition_variable>
 #include <cstring>
@@ -148,8 +150,9 @@ void publish_keys() {
 
 void load_all() {
     std::vector<std::pair<std::string, std::filesystem::path>> files;
-    const std::string listing = list_folder(files);
-    if (listing == g.listing && !listing.empty()) {
+    const modreview::State review = modreview::load(mods_folder());
+    const std::string listing = list_folder(files) + review.stamp;
+    if (listing == g.listing && !files.empty()) {
         return;
     }
     g.listing = listing;
@@ -158,6 +161,11 @@ void load_all() {
     for (const auto& [name, path] : files) {
         const auto source = read_file(path);
         if (!source || !source.value()) {
+            continue;
+        }
+        const std::string file = name + ".lua", sha = modreview::sha_of(*source.value());
+        if (!mods::may_run(mods::parse_head(*source.value()), mods::review_of(review.reviewed, file, sha), modreview::is_allowed(review, file, sha))) {
+            log_line(name, "not loaded: it asks for a permission and is neither reviewed nor allowed by you (see the mods window)");
             continue;
         }
         const auto read_side = [&path = path](const wchar_t* extension) {

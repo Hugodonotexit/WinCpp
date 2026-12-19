@@ -1,0 +1,342 @@
+#include "barcore.h"
+
+#include <algorithm>
+#include <array>
+
+#include <wincpp/utf16.h>
+
+namespace wincpp::taskbar {
+
+bool has_button(const WindowFacts& w) {
+    if (!w.visible || w.cloaked || !w.has_title || w.no_activate) {
+        return false;
+    }
+    static constexpr std::array<std::wstring_view, 8> kShell = {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd", L"WinCppTaskbar", L"WinCppLauncher",
+        L"Windows.UI.Core.CoreWindow", L"XamlExplorerHostIslandWindow"};
+    if (std::find(kShell.begin(), kShell.end(), w.class_name) != kShell.end()) {
+        return false;
+    }
+    return w.app_window || (!w.owned && !w.tool_window);
+}
+
+Layout lay_out(int width, int count, int start, int clock, int gap, int min_button, int max_button) noexcept {
+    Layout out;
+    out.start = start;
+    out.clock = clock;
+    out.first = gap + start + gap;
+    const int room = width - out.first - clock - gap;
+    if (count <= 0 || room < min_button || min_button <= 0) {
+        return out;
+    }
+    const int each = (room + gap) / count - gap; // n buttons and n-1 gaps fill the room
+    out.button = std::clamp(each, min_button, std::max(min_button, max_button));
+    out.shown = std::min(count, (room + gap) / (out.button + gap));
+    return out;
+}
+
+Hit hit(const Layout& layout, int width, int gap, int x) noexcept {
+    if (x >= gap && x < gap + layout.start) {
+        return {Part::start, 0};
+    }
+    if (x >= width - gap - layout.clock && x < width - gap) {
+        return {Part::clock, 0};
+    }
+    if (layout.button > 0 && x >= layout.first) {
+        const int index = (x - layout.first) / (layout.button + gap);
+        const int inside = (x - layout.first) % (layout.button + gap);
+        if (index < layout.shown && inside < layout.button) {
+            return {Part::window, index};
+        }
+    }
+    return {};
+}
+
+std::string format_saved(const Saved& saved) {
+    return std::string(kSavedHead) + "\nautohide=" + (saved.autohide ? "1" : "0") + "\n";
+}
+
+std::optional<Saved> parse_saved(std::string_view text) {
+    const std::string off = std::string(kSavedHead) + "\nautohide=0\n", on = std::string(kSavedHead) + "\nautohide=1\n";
+    if (text == off) {
+        return Saved{false};
+    }
+    if (text == on) {
+        return Saved{true};
+    }
+    return std::nullopt;
+}
+
+bool fills(const Box& window, const Box& screen) noexcept {
+    return screen.right > screen.left && screen.bottom > screen.top && window.left <= screen.left && window.top <= screen.top && window.right >= screen.right &&
+           window.bottom >= screen.bottom;
+}
+
+KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings) noexcept {
+    constexpr unsigned kLeftWin = 0x5B, kRightWin = 0x5C;
+    if (vk == kLeftWin || vk == kRightWin) {
+        KeyResult out;
+        if (!down) {
+            out.mask_win = state.used;
+            state = {};
+        } else {
+            state.win = true;
+        }
+        return out;
+    }
+    if (!state.win) {
+        return {};
+    }
+    const KeyAction wanted = vk == 'R' && can_run ? KeyAction::run : vk == 'I' && can_settings ? KeyAction::settings : KeyAction::none;
+    if (!down) {
+        const bool ours = state.held == vk && state.held != 0;
+        if (ours) {
+            state.held = 0;
+        }
+        return {KeyAction::none, ours, false}; // the release of a key we took is taken too
+    }
+    if (wanted == KeyAction::none || other_modifiers) {
+        return {};
+    }
+    const bool first = state.held != vk;
+    state.held = vk;
+    state.used = true;
+    return {first ? wanted : KeyAction::none, true, false};
+}
+
+std::optional<std::vector<std::wstring>> parse_pins(std::string_view text) {
+    std::vector<std::wstring> out;
+    bool first = true;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.remove_suffix(1);
+        }
+        if (line.empty()) {
+            continue;
+        }
+        if (first) {
+            if (line != kPinsHead) {
+                return std::nullopt;
+            }
+            first = false;
+            continue;
+        }
+        pin(out, to_wide(line)); // a line that is no program is skipped: the user may have edited the file
+    }
+    return first ? std::nullopt : std::optional<std::vector<std::wstring>>(std::move(out));
+}
+
+std::string format_pins(const std::vector<std::wstring>& pins) {
+    std::string out = std::string(kPinsHead) + "\n";
+    for (const std::wstring& one : pins) {
+        out += to_utf8(one) + "\n";
+    }
+    return out;
+}
+
+bool same_program(std::wstring_view a, std::wstring_view b) noexcept {
+    const auto low = [](wchar_t c) { return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c + 32) : c; };
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [&low](wchar_t x, wchar_t y) { return low(x) == low(y); });
+}
+
+bool can_pin(std::wstring_view exe) {
+    if (exe.size() < 8 || exe.size() > 500 || exe[1] != L':' || exe[2] != L'\\' || !same_program(exe.substr(exe.size() - 4), L".exe")) {
+        return false;
+    }
+    if (std::any_of(exe.begin(), exe.end(), [](wchar_t c) { return c < 0x20 || c == L'"' || c == L'*' || c == L'?' || c == L'<' || c == L'>' || c == L'|'; })) {
+        return false;
+    }
+    constexpr std::wstring_view kHost = L"\\applicationframehost.exe";
+    return exe.size() < kHost.size() || !same_program(exe.substr(exe.size() - kHost.size()), kHost);
+}
+
+bool pin(std::vector<std::wstring>& pins, std::wstring_view exe) {
+    if (!can_pin(exe) || pins.size() >= kMaxPins || std::any_of(pins.begin(), pins.end(), [exe](const std::wstring& one) { return same_program(one, exe); })) {
+        return false;
+    }
+    pins.emplace_back(exe);
+    return true;
+}
+
+bool unpin(std::vector<std::wstring>& pins, std::wstring_view exe) {
+    return std::erase_if(pins, [exe](const std::wstring& one) { return same_program(one, exe); }) != 0;
+}
+
+std::vector<Item> arrange(const std::vector<std::wstring>& pins, const std::vector<std::wstring>& window_programs) {
+    std::vector<Item> out;
+    std::vector<bool> placed(window_programs.size(), false);
+    for (std::size_t p = 0; p < pins.size(); ++p) {
+        bool runs = false;
+        for (std::size_t w = 0; w < window_programs.size(); ++w) {
+            if (!placed[w] && same_program(pins[p], window_programs[w])) {
+                out.push_back({static_cast<int>(p), static_cast<int>(w)});
+                placed[w] = runs = true;
+            }
+        }
+        if (!runs) {
+            out.push_back({static_cast<int>(p), -1});
+        }
+    }
+    for (std::size_t w = 0; w < window_programs.size(); ++w) {
+        if (!placed[w]) {
+            out.push_back({-1, static_cast<int>(w)});
+        }
+    }
+    return out;
+}
+
+namespace {
+
+std::uint32_t u32(std::string_view bytes, std::size_t at) noexcept {
+    std::uint32_t out = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        out |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[at + i])) << (8 * i);
+    }
+    return out;
+}
+
+} // namespace
+
+std::optional<TrayMessage> parse_tray(std::string_view bytes) {
+    // DWORD signature, DWORD message, then NOTIFYICONDATA with 32-bit handles: cbSize, hWnd, uID, uFlags,
+    // uCallbackMessage, hIcon (24 bytes), szTip[128] (256 bytes), dwState, dwStateMask
+    constexpr std::size_t kData = 8, kTip = kData + 24, kState = kTip + 256;
+    if (bytes.size() < kTip || u32(bytes, 0) != 0x34753423U) {
+        return std::nullopt;
+    }
+    TrayMessage out;
+    switch (u32(bytes, 4)) {
+    case 0: out.op = TrayOp::add; break;
+    case 1: out.op = TrayOp::modify; break;
+    case 2: out.op = TrayOp::remove; break;
+    case 4: out.op = TrayOp::set_version; break;
+    default: return std::nullopt; // NIM_SETFOCUS and what later versions add
+    }
+    out.icon.window = u32(bytes, kData + 4);
+    out.icon.id = u32(bytes, kData + 8);
+    const std::uint32_t flags = u32(bytes, kData + 12);
+    out.has_callback = (flags & 1) != 0;
+    out.has_icon = (flags & 2) != 0;
+    out.has_tip = (flags & 4) != 0 && bytes.size() >= kState;
+    out.has_state = (flags & 8) != 0 && bytes.size() >= kState + 8;
+    out.icon.callback = u32(bytes, kData + 16);
+    out.icon.icon = u32(bytes, kData + 20);
+    if (out.has_tip) {
+        for (std::size_t i = 0; i < 127; ++i) { // the last of the 128 is the end mark, whatever the sender wrote
+            const auto c = static_cast<wchar_t>(static_cast<unsigned char>(bytes[kTip + 2 * i]) | (static_cast<unsigned char>(bytes[kTip + 2 * i + 1]) << 8));
+            if (c == 0) {
+                break;
+            }
+            out.icon.tip += c < 0x20 ? L' ' : c;
+        }
+    }
+    if (out.has_state) {
+        const std::uint32_t state = u32(bytes, kState), mask = u32(bytes, kState + 4);
+        out.has_state = (mask & 1) != 0; // NIS_HIDDEN
+        out.icon.hidden = (state & mask & 1) != 0;
+    }
+    if (out.op == TrayOp::set_version) {
+        // uVersion shares its place with uTimeout, after szInfo[256]
+        constexpr std::size_t kVersion = kState + 8 + 512;
+        out.icon.version = bytes.size() >= kVersion + 4 ? u32(bytes, kVersion) : 0;
+    }
+    return out.icon.window == 0 ? std::nullopt : std::optional<TrayMessage>(std::move(out));
+}
+
+bool apply_tray(std::vector<TrayIcon>& icons, const TrayMessage& message) {
+    const auto at = std::find_if(icons.begin(), icons.end(), [&message](const TrayIcon& one) { return one.window == message.icon.window && one.id == message.icon.id; });
+    if (message.op == TrayOp::remove) {
+        if (at == icons.end()) {
+            return false;
+        }
+        icons.erase(at);
+        return true;
+    }
+    if (message.op == TrayOp::set_version) {
+        if (at != icons.end()) {
+            at->version = message.icon.version;
+        }
+        return false;
+    }
+    if (at == icons.end()) {
+        if (message.op != TrayOp::add || icons.size() >= kMaxTrayIcons) {
+            return false;
+        }
+        TrayIcon fresh;
+        fresh.window = message.icon.window;
+        fresh.id = message.icon.id;
+        icons.push_back(std::move(fresh));
+        return apply_tray(icons, TrayMessage{TrayOp::modify, message.has_callback, message.has_icon, message.has_tip, message.has_state, message.icon}), true;
+    }
+    if (message.op == TrayOp::add) {
+        return false; // it is there already: Windows refuses a second add too
+    }
+    if (message.has_callback) {
+        at->callback = message.icon.callback;
+    }
+    if (message.has_icon) {
+        at->icon = message.icon.icon;
+    }
+    if (message.has_tip) {
+        at->tip = message.icon.tip;
+    }
+    if (message.has_state) {
+        at->hidden = message.icon.hidden;
+    }
+    return true;
+}
+
+TrayClick tray_click(const TrayIcon& icon, std::uint32_t mouse_message, int x, int y) noexcept {
+    if (icon.version >= 4) {
+        const std::uint64_t where = (static_cast<std::uint64_t>(static_cast<std::uint16_t>(y)) << 16) | static_cast<std::uint16_t>(x);
+        return {icon.callback, where, (static_cast<std::uint64_t>(icon.id & 0xFFFF) << 16) | (mouse_message & 0xFFFF)};
+    }
+    return {icon.callback, icon.id, mouse_message};
+}
+
+int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept {
+    return std::max(tray_icons, 0) * icon + 2 * status + (battery ? battery_width : 0) + clock;
+}
+
+SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept {
+    if (x < 0 || icon <= 0) {
+        return {};
+    }
+    if (x < tray_icons * icon) {
+        return {Side::tray, x / icon};
+    }
+    x -= std::max(tray_icons, 0) * icon;
+    if (x < status) {
+        return {Side::network, 0};
+    }
+    if (x < 2 * status) {
+        return {Side::volume, 0};
+    }
+    x -= 2 * status;
+    if (battery) {
+        if (x < battery_width) {
+            return {Side::battery, 0};
+        }
+        x -= battery_width;
+    }
+    return x < clock ? SideHit{Side::clock, 0} : SideHit{};
+}
+
+std::optional<unsigned long> watched_process(std::wstring_view arguments) {
+    constexpr std::wstring_view kWatch = L"--watch ";
+    if (!arguments.starts_with(kWatch) || arguments.size() == kWatch.size() || arguments.size() > kWatch.size() + 10) {
+        return std::nullopt;
+    }
+    unsigned long long id = 0;
+    for (const wchar_t c : arguments.substr(kWatch.size())) {
+        if (c < L'0' || c > L'9') {
+            return std::nullopt;
+        }
+        id = id * 10 + static_cast<unsigned>(c - L'0');
+    }
+    return id == 0 || id > 0xFFFFFFFFULL ? std::nullopt : std::optional<unsigned long>(static_cast<unsigned long>(id));
+}
+
+} // namespace wincpp::taskbar

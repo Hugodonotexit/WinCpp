@@ -41,6 +41,9 @@ std::optional<ListRequest> parse_list_request(std::string_view payload);
 /// mark and single-byte texts (the system's code page and Windows-1251) are read; a file with zero bytes in its start
 /// is taken for binary and never matches. Documents are unpacked first: see doctext.h.
 bool holds(std::string_view file_bytes, std::string_view phrase);
+/// Every reading of a file's bytes in which holds() looks for a phrase, lowered and joined by line breaks: holds() is
+/// true exactly when the phrase is in one of them. Empty for a binary. For the fingerprint of a file.
+std::string searchable(std::string_view file_bytes);
 /// Folders nobody means when searching their texts: version control and package folders, and, when the whole
 /// profile is searched, the programs' own data.
 bool skipped(std::string_view path, bool whole_profile);

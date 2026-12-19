@@ -28,6 +28,7 @@
 #include <wincpp/files.h>
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
+#include <wincpp/registry.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
 #include <wincpp/ui/style.h>
@@ -61,7 +62,7 @@ struct Found {
     std::size_t total = 0;    // files the servers know of
     bool served = false;      // an index server answered
     bool in_files = false;    // a "text:" search: total is the files that hold the phrase, read the files opened
-    std::size_t read = 0;
+    std::size_t read = 0, known = 0;
     bool run = false;         // Run mode: the rows are lines to run
     std::vector<bool> remembered;                   // one per item: it comes from a history, and can be taken out of it
     std::vector<std::optional<la::modhost::Hit>> mod; // one per item: the mod row behind it
@@ -142,6 +143,7 @@ Found find_text(const content::Query& query, const std::stop_token& stop) {
     out.served = true;
     out.total = found.value()->paths.size();
     out.read = found.value()->read;
+    out.known = found.value()->known;
     std::vector<std::wstring> files = found.value()->paths;
     if (files.size() > la::kMaxRows) {
         files.resize(la::kMaxRows);
@@ -152,6 +154,67 @@ Found find_text(const content::Query& query, const std::stop_token& stop) {
 }
 
 /// ">line": what the Run box would offer.
+/// The names by which a program can be started from Run: the exes on PATH and the App Paths entries. Read once, on
+/// the search thread, the first time Run mode is used.
+const std::vector<std::wstring>& run_programs() {
+    static const std::vector<std::wstring> all = [] {
+        std::vector<std::wstring> out;
+        std::wstring path(32767, L'\0');
+        path.resize(GetEnvironmentVariableW(L"PATH", path.data(), static_cast<DWORD>(path.size())));
+        for (std::size_t at = 0; at < path.size();) {
+            const std::size_t end = std::min(path.find(L';', at), path.size());
+            std::wstring folder = path.substr(at, end - at);
+            at = end + 1;
+            if (folder.size() < 3 || folder.find(L'"') != std::wstring::npos) {
+                continue;
+            }
+            WIN32_FIND_DATAW data = {};
+            const wil::unique_hfind find(FindFirstFileExW((folder + L"\\*.exe").c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH));
+            for (bool more = find.is_valid(); more && out.size() < 5000; more = FindNextFileW(find.get(), &data) != FALSE) {
+                if (std::wstring name = la::run::program_name(data.cFileName); !name.empty()) {
+                    out.push_back(std::move(name));
+                }
+            }
+        }
+        for (const wchar_t* root : {L"HKLM", L"HKCU"}) {
+            if (const auto keys = reg_subkeys(std::wstring(root) + L"\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths")) {
+                for (const std::wstring& key : keys.value()) {
+                    if (std::wstring name = la::run::program_name(key); !name.empty()) {
+                        out.push_back(std::move(name));
+                    }
+                }
+            }
+        }
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    }();
+    return all;
+}
+
+/// What lies in the folder of a path being typed, folders first and with a backslash at the end.
+std::vector<std::wstring> run_entries(std::wstring_view line) {
+    std::vector<std::wstring> folders, files;
+    const auto parts = la::run::path_parts(line);
+    if (!parts) {
+        return folders;
+    }
+    WIN32_FIND_DATAW data = {};
+    const wil::unique_hfind find(FindFirstFileExW((parts->folder + parts->start + L"*").c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, 0));
+    for (bool more = find.is_valid(); more && folders.size() + files.size() < 200; more = FindNextFileW(find.get(), &data) != FALSE) {
+        const std::wstring_view name = data.cFileName;
+        if (name == L"." || name == L".." || (data.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0) {
+            continue;
+        }
+        const bool folder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        (folder ? folders : files).push_back(parts->folder + std::wstring(name) + (folder ? L"\\" : L""));
+    }
+    std::sort(folders.begin(), folders.end());
+    std::sort(files.begin(), files.end());
+    folders.insert(folders.end(), files.begin(), files.end());
+    return folders;
+}
+
 Found find_run(const std::wstring& typed) {
     Found out;
     out.run = out.served = true;
@@ -160,8 +223,15 @@ Found find_run(const std::wstring& typed) {
         const std::lock_guard guard(g.lock);
         history = g.ran;
     }
-    for (const la::run::Suggestion& one : la::run::suggest(la::run::line_of(typed), history, la::kMaxRows)) {
-        const std::wstring_view detail = one.source == la::run::Source::known ? t(la::run::known()[one.known].description) : one.source == la::run::Source::history ? t(Text::run_d_recent) : t(Text::run_d_run);
+    const std::wstring_view line = la::run::line_of(typed);
+    const std::vector<std::wstring> entries = run_entries(line);
+    for (const la::run::Suggestion& one : la::run::suggest(line, history, la::kMaxRows, {run_programs(), entries})) {
+        using la::run::Source;
+        const std::wstring_view detail = one.source == Source::known ? t(la::run::known()[one.known].description)
+            : one.source == Source::history ? t(Text::run_d_recent)
+            : one.source == Source::program ? t(Text::run_d_program)
+            : one.source == Source::entry ? t(one.line.ends_with(L'\\') ? Text::run_d_folder : Text::run_d_file)
+            : t(Text::run_d_run);
         out.items.push_back({la::Kind::run, one.line, std::wstring(detail), one.line});
         out.remembered.push_back(one.source == la::run::Source::history);
     }
@@ -522,7 +592,7 @@ std::wstring foot_text() {
         return std::wstring(t(Text::la_hint));
     }
     if (g.shown.in_files) {
-        return g.shown.served ? tf<Text::search_in_files_total>(g.shown.total, g.shown.read) : std::wstring(t(Text::la_text_no_server));
+        return g.shown.served ? tf<Text::search_in_files_total>(g.shown.total, g.shown.read, g.shown.known) : std::wstring(t(Text::la_text_no_server));
     }
     if (!g.shown.served) {
         return std::wstring(t(Text::la_no_server));
@@ -572,6 +642,15 @@ LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
         if (wp == VK_DOWN || wp == VK_UP) {
             g.selected = la::move_selection(g.selected, wp == VK_DOWN ? 1 : -1, g.shown.items.size());
             InvalidateRect(g.main, nullptr, FALSE);
+            return 0;
+        }
+        if (wp == VK_TAB) {
+            // Run mode: the chosen row goes into the box, so a path is walked folder by folder
+            if (g.selected < g.shown.items.size() && g.shown.items[g.selected].kind == la::Kind::run) {
+                const std::wstring line = L"> " + g.shown.items[g.selected].target;
+                SetWindowTextW(h, line.c_str()); // EN_CHANGE searches again
+                SendMessageW(h, EM_SETSEL, line.size(), line.size());
+            }
             return 0;
         }
         if (wp == VK_RETURN) {
@@ -709,6 +788,12 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
     }
     apply_configured_language();
     std::wstring_view rest = arguments != nullptr ? arguments : L"";
+    while (!rest.empty() && (rest.front() == L' ' || rest.front() == L'\t')) {
+        rest.remove_prefix(1); // how a start passes the line differs: Start-Process leaves a space in front
+    }
+    while (!rest.empty() && (rest.back() == L' ' || rest.back() == L'\t')) {
+        rest.remove_suffix(1);
+    }
     constexpr std::wstring_view kCheck = L"--check ", kRun = L"--run";
     if (rest.starts_with(kCheck)) {
         std::wstring_view file = rest.substr(kCheck.size());
@@ -719,6 +804,9 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
             file.remove_suffix(1);
         }
         return la::modhost::check(std::wstring(file));
+    }
+    if (rest == L"--mods") {
+        return la::modhost::show_mods_window();
     }
     const bool run_mode = rest == kRun;
     constexpr std::wstring_view kStay = L"--stay";

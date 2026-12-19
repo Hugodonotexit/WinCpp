@@ -201,3 +201,53 @@ TEST_CASE("Run suggests the typed line, then history and known commands", "[laun
         CHECK(!wincpp::t(one.description).empty());
     }
 }
+
+TEST_CASE("Run mode knows a path that is being typed", "[launcher]") {
+    using run::PathParts, run::path_parts;
+    CHECK(path_parts(L"C:\\Us") == PathParts{L"C:\\", L"Us"});
+    CHECK(path_parts(L" c:\\Users\\") == PathParts{L"c:\\Users\\", L""});
+    CHECK(path_parts(L"\"C:\\Program Files\\Wi") == PathParts{L"C:\\Program Files\\", L"Wi"});
+    CHECK(path_parts(L"\\\\server\\share\\do") == PathParts{L"\\\\server\\share\\", L"do"});
+    for (const wchar_t* no : {L"", L"C:", L"C:Us", L"cmd", L"ping C:\\x", L"\\\\server", L"\\\\server\\", L"\\\\server\\share", L"\\\\\\x\\y\\", L"C:\\a*", L"C:\\a\"b", L"https://x/y", L"1:\\x"}) {
+        CHECK(!path_parts(no));
+    }
+    CHECK(run::program_name(L"Notepad.EXE") == L"notepad");
+    CHECK(run::program_name(L"my tool.exe").empty()); // could not be typed as one word
+    CHECK(run::program_name(L"a.dll").empty());
+    CHECK(run::program_name(L".exe").empty());
+    CHECK(run::program_name(L"C:\\x\\a.exe").empty());
+}
+
+TEST_CASE("Run mode suggests programs and the entries of a typed folder", "[launcher]") {
+    const std::vector<std::wstring> history = {L"notepad C:\\Users\\x.txt", L"C:\\Users\\me\\"};
+    const std::vector<std::wstring> programs = {L"node", L"notepad", L"nslookup", L"regedit", L"robocopy"};
+    const std::vector<std::wstring> entries = {L"C:\\Users\\", L"C:\\Usage\\", L"C:\\Windows\\", L"C:\\users.txt"};
+    const auto lines = [](const std::vector<run::Suggestion>& all) {
+        std::vector<std::wstring> out;
+        for (const auto& one : all) {
+            out.push_back(one.line);
+        }
+        return out;
+    };
+    // the line, history that starts with it, then programs by their start: never by what they hold
+    const auto no = run::suggest(L"NO", history, 7, {programs, entries});
+    CHECK(lines(no) == std::vector<std::wstring>{L"NO", L"notepad C:\\Users\\x.txt", L"node", L"notepad"});
+    CHECK(no[2].source == run::Source::program);
+    CHECK(lines(run::suggest(L"pad", {}, 7, {programs, {}})) == std::vector<std::wstring>{L"pad"});
+    // a known command is not listed a second time as a program, and the typed word is not its own suggestion
+    CHECK(lines(run::suggest(L"regedit", {}, 7, {programs, {}})) == std::vector<std::wstring>{L"regedit"});
+    CHECK(lines(run::suggest(L"reg", {}, 7, {programs, {}})) == std::vector<std::wstring>{L"reg", L"regedit"});
+    // arguments are being typed: no programs any more
+    CHECK(lines(run::suggest(L"no x", {}, 7, {programs, {}})) == std::vector<std::wstring>{L"no x"});
+    // a path: the folder's entries right after the line, before history; any case; not the line itself again
+    const auto us = run::suggest(L"c:\\us", history, 7, {programs, entries});
+    CHECK(lines(us) == std::vector<std::wstring>{L"c:\\us", L"C:\\Users\\", L"C:\\Usage\\", L"C:\\users.txt", L"C:\\Users\\me\\", L"notepad C:\\Users\\x.txt"});
+    CHECK(us[1].source == run::Source::entry);
+    CHECK(us[4].source == run::Source::history);
+    CHECK(lines(run::suggest(L"C:\\Users\\", {}, 7, {programs, entries})) == std::vector<std::wstring>{L"C:\\Users\\"});
+    // entries take half of the rows at most, so the rest stays visible
+    const std::vector<std::wstring> many = {L"C:\\a1", L"C:\\a2", L"C:\\a3", L"C:\\a4", L"C:\\a5"};
+    CHECK(run::suggest(L"C:\\a", {}, 4, {{}, many}).size() == 3);
+    // entries are not offered for a line that is no path
+    CHECK(lines(run::suggest(L"zz", {}, 7, {{}, entries})) == std::vector<std::wstring>{L"zz"});
+}

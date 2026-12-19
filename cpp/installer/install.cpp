@@ -21,6 +21,7 @@ constexpr Component kComponents[] = {
     {L"notepad", L"wincpp-notepad.exe", Text::comp_notepad},
     {L"regedit", L"wincpp-regedit.exe", Text::comp_regedit},
     {L"events", L"wincpp-events.exe", Text::comp_events},
+    {L"files", L"wincpp-files.exe", Text::comp_files},
     {L"devices", L"wincpp-devices.exe", Text::comp_devices},
     {L"notify", L"wincpp-notify.exe", Text::comp_notify},
     {L"player", L"wincpp-player.exe", Text::comp_player},
@@ -29,6 +30,8 @@ constexpr Component kComponents[] = {
     {L"settings", L"wincpp-settings.exe", Text::comp_settings},
     {L"search", L"wincpp-search.exe", Text::comp_search},
     {L"launcher", L"wincpp-launcher.exe", Text::comp_launcher},
+    {L"updates", L"wincpp-installer.exe", Text::comp_updates},
+    {L"taskbar", L"wincpp-taskbar.exe", Text::comp_taskbar},
 };
 
 /// The index names every file on the drives, so the server answers one user only: the one at the desktop, also
@@ -63,6 +66,13 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         // Alt+Space is there from the next sign-in on, for every user
         return journal.set_reg(layout.run_key, Layout::kLauncherRun, reg_sz(L"\"" + target.native() + L"\""));
     }
+    if (c.id == L"taskbar") {
+        // from the next sign-in on, for every user. Not started now: the person at the screen decides when.
+        return journal.set_reg(layout.run_key, Layout::kTaskbarRun, reg_sz(L"\"" + target.native() + L"\" --replace"));
+    }
+    if (c.id == L"updates" && layout.live) {
+        return journal.add_system_task(tasks::AtLogon{Layout::kUpdateTask, target.native(), L"autoupdate"});
+    }
     if (c.id == L"search" && layout.live) {
         return journal.add_system_task(tasks::AtLogon{Layout::kSearchTask, target.native(), search_arguments()});
     }
@@ -77,6 +87,19 @@ void stop_running(const Component& c, const Layout& layout) {
     }
     if (c.id == L"search") {
         (void)tasks::stop(Layout::kSearchTask);
+    }
+    if (c.id == L"taskbar") {
+        // the bar and its watchdog are one exe, so ending both would leave nobody to bring the Windows taskbar back:
+        // the exe is asked to do it, after its other copies are gone
+        const std::filesystem::path exe = layout.target(c);
+        kill_processes(c.exe);
+        for (int i = 0; i < 30 && process_running(c.exe); ++i) {
+            Sleep(100);
+        }
+        std::error_code ec;
+        if (std::filesystem::exists(exe, ec)) {
+            (void)run_and_wait(exe.native(), L"--restore");
+        }
     }
     if (c.id == L"taskmgr" || c.id == L"launcher" || c.id == L"search") {
         kill_processes(c.exe);
@@ -176,6 +199,13 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
     if (c.id == L"launcher") {
         steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kLauncherRun));
         steps.emplace_back(t(Text::inst_step_launcher));
+    }
+    if (c.id == L"taskbar") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kTaskbarRun));
+        steps.emplace_back(t(Text::inst_step_taskbar));
+    }
+    if (c.id == L"updates") {
+        steps.push_back(tf<Text::inst_step_update_task>(Layout::kUpdateTask));
     }
     if (c.id == L"search") {
         steps.push_back(tf<Text::inst_step_task>(Layout::kSearchTask));
