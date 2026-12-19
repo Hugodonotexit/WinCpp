@@ -357,6 +357,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     WNDCLASSW window_class = {};
     window_class.lpfnWndProc = window_proc;
     window_class.hInstance = instance;
+    window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     window_class.lpszClassName = L"WinCppDiskMap";
     if (RegisterClassW(&window_class) == 0) {

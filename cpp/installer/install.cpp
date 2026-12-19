@@ -32,6 +32,9 @@ constexpr Component kComponents[] = {
     {L"launcher", L"wincpp-launcher.exe", Text::comp_launcher},
     {L"updates", L"wincpp-installer.exe", Text::comp_updates},
     {L"taskbar", L"wincpp-taskbar.exe", Text::comp_taskbar},
+    {L"desktop", L"wincpp-desktop.exe", Text::comp_desktop},
+    {L"dock", L"wincpp-dock.exe", Text::comp_dock},
+    {L"shell", L"wincpp-shell.exe", Text::comp_shell},
 };
 
 /// The index names every file on the drives, so the server answers one user only: the one at the desktop, also
@@ -70,6 +73,11 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         // from the next sign-in on, for every user. Not started now: the person at the screen decides when.
         return journal.set_reg(layout.run_key, Layout::kTaskbarRun, reg_sz(L"\"" + target.native() + L"\" --replace"));
     }
+    if (c.id == L"shell") {
+        // Explorer is ended by wincpp-shell only once the WinCpp taskbar and desktop are up, so the value is
+        // harmless without them. Nothing of Windows' own is changed: a crashed shell is still started again.
+        return journal.set_reg(layout.run_key, Layout::kShellRun, reg_sz(L"\"" + target.native() + L"\""));
+    }
     if (c.id == L"updates" && layout.live) {
         return journal.add_system_task(tasks::AtLogon{Layout::kUpdateTask, target.native(), L"autoupdate"});
     }
@@ -91,6 +99,19 @@ void stop_running(const Component& c, const Layout& layout) {
     if (c.id == L"taskbar") {
         // the bar and its watchdog are one exe, so ending both would leave nobody to bring the Windows taskbar back:
         // the exe is asked to do it, after its other copies are gone
+        const std::filesystem::path exe = layout.target(c);
+        kill_processes(c.exe);
+        for (int i = 0; i < 30 && process_running(c.exe); ++i) {
+            Sleep(100);
+        }
+        std::error_code ec;
+        if (std::filesystem::exists(exe, ec)) {
+            (void)run_and_wait(exe.native(), L"--restore");
+        }
+    }
+    if (c.id == L"shell") {
+        // both copies go first, or one would be ended in the middle of bringing Explorer back; then the exe is
+        // asked to start Explorer if no shell runs
         const std::filesystem::path exe = layout.target(c);
         kill_processes(c.exe);
         for (int i = 0; i < 30 && process_running(c.exe); ++i) {
@@ -126,13 +147,14 @@ void remove_saved_indexes() {
 }
 
 
-/// Plays back every journal wincpp-debloat wrote (tweaks-<group>.journal, see apps/debloat/rules.h).
-Result<void> undo_tweaks(const Layout& layout) {
+/// Plays back every journal a program wrote by itself: wincpp-debloat's tweaks-<group>.journal (apps/debloat/rules.h)
+/// and the boost-<switch>.journal files of the task manager's Boost page (apps/taskmgr/boostsys.h).
+Result<void> undo_own_journals(const Layout& layout, std::wstring_view prefix) {
     std::error_code ec;
     std::vector<std::filesystem::path> found;
     for (const auto& entry : std::filesystem::directory_iterator(layout.root / L"journal", ec)) {
         const std::wstring name = entry.path().filename().native();
-        if (name.starts_with(L"tweaks-") && name.ends_with(L".journal")) {
+        if (name.starts_with(prefix) && name.ends_with(L".journal")) {
             found.push_back(entry.path());
         }
     }
@@ -204,6 +226,10 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
         steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kTaskbarRun));
         steps.emplace_back(t(Text::inst_step_taskbar));
     }
+    if (c.id == L"shell") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kShellRun));
+        steps.emplace_back(t(Text::inst_step_shell));
+    }
     if (c.id == L"updates") {
         steps.push_back(tf<Text::inst_step_update_task>(Layout::kUpdateTask));
     }
@@ -269,9 +295,18 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
     }
     if (c.id == L"debloat") {
         // what the program changed goes back before the program does: without it nobody could undo its tweaks
-        if (const auto r = undo_tweaks(layout); !r) {
+        if (const auto r = undo_own_journals(layout, L"tweaks-"); !r) {
             return r;
         }
+    }
+    if (c.id == L"taskmgr") {
+        // the Boost page's switches: the blocked shell processes and the memory watch's task. What a profile
+        // stopped comes back at the next start of Windows, so its note only goes away
+        if (const auto r = undo_own_journals(layout, L"boost-"); !r) {
+            return r;
+        }
+        std::error_code ec;
+        std::filesystem::remove(layout.root / L"journal" / L"boost-profile.txt", ec);
     }
     auto journal = journal::Journal::open(layout.journal(c));
     if (!journal) {

@@ -199,4 +199,20 @@ std::wstring format_gb(std::uint64_t bytes, wchar_t point) {
     return value >= kGb ? fixed(value / kGb, 1, point) + L" GB" : fixed(value / (1024.0 * 1024.0), 0, point) + L" MB";
 }
 
+std::optional<NetEvent> net_event(unsigned id, std::span<const std::uint8_t> data) noexcept {
+    bool received = false;
+    switch (id) {
+    case 10: case 26: case 42: case 58: break;                  // sent: TCP v4, TCP v6, UDP v4, UDP v6
+    case 11: case 27: case 43: case 59: received = true; break; // received
+    default: return std::nullopt;
+    }
+    if (data.size() < 8) {
+        return std::nullopt;
+    }
+    const auto number = [&data](std::size_t at) {
+        return static_cast<std::uint32_t>(data[at]) | static_cast<std::uint32_t>(data[at + 1]) << 8 | static_cast<std::uint32_t>(data[at + 2]) << 16 | static_cast<std::uint32_t>(data[at + 3]) << 24;
+    };
+    return NetEvent{number(0), number(4), received};
+}
+
 } // namespace wincpp::taskmgr

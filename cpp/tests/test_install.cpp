@@ -1,4 +1,5 @@
 // The installer's logic against a temporary folder and a registry key of the test's own: nothing of the real system changes.
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 
 #include <wincpp/journal.h>
@@ -33,7 +34,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 20);
+    CHECK(components().size() == 23);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -125,6 +126,26 @@ TEST_CASE("uninstalling debloat first puts back what debloat changed", "[install
 
     REQUIRE(uninstall(*debloat, f.layout));
     CHECK_FALSE(reg_key_exists(tweak).value());
+    CHECK_FALSE(std::filesystem::exists(f.layout.root));
+}
+
+TEST_CASE("uninstalling the task manager first puts back what its Boost page changed", "[install][system]") {
+    Sandbox f;
+    const Component* taskmgr = find_component(L"taskmgr");
+    REQUIRE(taskmgr);
+    REQUIRE(install(*taskmgr, f.layout));
+
+    const std::wstring blocked = f.key.path + LR"(\Image File Execution Options\Widgets.exe)";
+    {
+        auto journal = journal::Journal::open(f.layout.root / L"journal" / L"boost-shell.journal");
+        REQUIRE(journal);
+        REQUIRE(journal.value().set_reg(blocked, L"Debugger", reg_sz(LR"(C:\Windows\System32\systray.exe)")));
+    }
+    test::write_text(f.layout.root / L"journal" / L"boost-profile.txt", "wincpp-profile 1\ngame\n");
+    CHECK(reg_read(blocked, L"Debugger").value());
+
+    REQUIRE(uninstall(*taskmgr, f.layout));
+    CHECK_FALSE(reg_key_exists(blocked).value());
     CHECK_FALSE(std::filesystem::exists(f.layout.root));
 }
 
@@ -245,6 +266,24 @@ TEST_CASE("a key's values and subkeys are listed; a missing key has none", "[reg
     CHECK(reg_subkeys(key).value() == std::vector<std::wstring>{L"Child"});
     CHECK_FALSE(reg_value_names(L"HKXX\\nowhere"));
     REQUIRE(reg_delete_tree(key));
+}
+
+TEST_CASE("the shell component is started at sign-in and changes nothing else", "[install]") {
+    Sandbox box;
+    const Component& shell = *find_component(L"shell");
+    REQUIRE(install(shell, box.layout));
+    const auto run = reg_read(box.layout.run_key, Layout::kShellRun);
+    REQUIRE(run);
+    REQUIRE(run.value());
+    CHECK(reg_as_string(*run.value()) == L"\"" + box.layout.target(shell).native() + L"\"");
+    CHECK(reg_value_names(box.layout.run_key).value().size() == 1);
+    REQUIRE(uninstall(shell, box.layout));
+    const auto gone = reg_read(box.layout.run_key, Layout::kShellRun);
+    REQUIRE(gone);
+    CHECK(!gone.value());
+    // Windows' rule for a crashed shell is not among the steps
+    const auto steps = plan(shell, box.layout);
+    CHECK(std::none_of(steps.begin(), steps.end(), [](const std::wstring& step) { return step.find(L"Winlogon") != std::wstring::npos; }));
 }
 
 TEST_CASE("the taskbar is started at sign-in, and uninstall takes that back", "[install]") {

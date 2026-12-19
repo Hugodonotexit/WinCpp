@@ -83,6 +83,9 @@ bool temp_file_is_old(std::uint64_t written, std::uint64_t now) noexcept;
 int row_height(RowKind kind) noexcept;
 /// The height of all rows together.
 int content_height(std::span<const Row> rows) noexcept;
+/// The rows with the page's name as their first header, for the styles that write it large: put before the
+/// rows unless their own first header already says it.
+std::vector<Row> with_title(std::vector<Row> rows, std::wstring_view title);
 /// A scroll position that keeps the rows in view.
 int clamp_scroll(int scroll, int content, int view) noexcept;
 /// The top of row `index` from the top of the content.

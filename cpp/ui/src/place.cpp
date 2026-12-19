@@ -17,6 +17,24 @@ Place fit(Area work, int w, int h) noexcept {
     return {work.left + (work.w - w) / 2, work.top + (work.h - h) / 2, w, h};
 }
 
+std::size_t fitting(std::span<const int> widths, int available, int gap, int more) noexcept {
+    const auto count_within = [&](int room) {
+        std::size_t count = 0;
+        int used = 0;
+        for (const int width : widths) {
+            const int next = used + (count > 0 ? gap : 0) + width;
+            if (next > room) {
+                break;
+            }
+            used = next;
+            ++count;
+        }
+        return count;
+    };
+    const std::size_t all = count_within(available);
+    return all == widths.size() ? all : count_within(available - more - gap);
+}
+
 Place centered(int w, int h) noexcept {
     POINT pointer = {};
     MONITORINFO info = {};

@@ -69,7 +69,8 @@ void paint(HWND h, HDC dc, const RECT& r) {
     const HGDIOBJ before = SelectObject(dc, heading_font.get());
     label(dc, g.heading, RECT{px(kHomeMargin), px(20), r.right - px(kHomeMargin), px(60)}, p.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     const std::vector<TileBox> layout = boxes(h);
-    const int radius = is_square(current_style()) ? 0 : px(12);
+    const bool fluent = is_fluent(current_style());
+    const int radius = fluent ? px(card_radius(current_style()) * 2) : is_square(current_style()) ? 0 : px(12);
     for (std::size_t i = 0; i < layout.size() && i < g.tiles.size(); ++i) {
         const float shown = progress(i);
         if (shown <= 0.0F) {
@@ -79,7 +80,7 @@ void paint(HWND h, HDC dc, const RECT& r) {
         const TileBox& b = layout[i];
         const RECT box{px(b.x), px(b.y) + drop, px(b.x + b.w), px(b.y + b.h) + drop};
         const bool hot = g.hover == i, picked = g.focus == i && GetFocus() == h;
-        const Colour back = mix(p.bg, hot ? p.active : p.hover, shown * (hot ? 1.0F : 0.75F));
+        const Colour back = mix(p.bg, hot ? p.active : p.hover, shown * (hot || fluent ? 1.0F : 0.75F));
         round_rect(dc, box, radius, back, picked ? p.accent : mix(p.bg, p.line, shown));
         const Tile& tile = g.tiles[i];
         glyph(dc, tile.glyph, RECT{box.left + px(14), box.top + px(14), box.left + px(46), box.top + px(46)}, mix(p.bg, p.accent, shown), 18);

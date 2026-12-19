@@ -42,6 +42,7 @@ struct Layout {
     /// The scheduled task that runs the search index server as SYSTEM. Only made on the real system.
     static constexpr wchar_t kSearchTask[] = L"\\WinCpp\\Search index";
     static constexpr wchar_t kTaskbarRun[] = L"WinCppTaskbar";
+    static constexpr wchar_t kShellRun[] = L"WinCppShell";
     static constexpr wchar_t kUpdateTask[] = L"\\WinCpp\\Update";
     /// The value under run_key that starts the search card.
     static constexpr wchar_t kLauncherRun[] = L"WinCppLauncher";

@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 
+#include <wincpp/text.h>
 #include <wincpp/ui/ui.h>
 
 #include <windowsx.h>
@@ -26,6 +27,14 @@ struct View {
 View g;
 
 constexpr int kMargin = 16;
+constexpr int kWidest = 1000; // rows do not stretch over a wide window: the value would stand far from its name
+
+/// Where the rows run, left to right, in a view `width` physical pixels wide.
+std::pair<int, int> span_of(int width) {
+    const bool fluent = is_fluent(current_style());
+    const int left = px(fluent ? 24 : kMargin);
+    return {left, std::max(std::min(width - left, left + px(kWidest)), left)};
+}
 
 /// Physical pixels back to logical ones.
 int logical(int physical) {
@@ -44,7 +53,8 @@ void fix_scroll(HWND h) {
 /// A row's rectangle in physical pixels.
 RECT row_rect(HWND h, std::size_t index) {
     const int top = kMargin / 2 - g.scroll + row_top(g.rows, index);
-    return {px(kMargin), px(top), static_cast<int>(client(h).cx) - px(kMargin), px(top + row_height(g.rows[index].kind))};
+    const auto [left, right] = span_of(static_cast<int>(client(h).cx));
+    return {left, px(top), right, px(top + row_height(g.rows[index].kind))};
 }
 
 /// Where a slider row's track runs, left to right.
@@ -74,6 +84,15 @@ void draw_slider(HDC dc, const RECT& r, const Row& row) {
     const Palette& p = palette();
     const auto [left, right] = track_of(r);
     const int middle = (r.top + r.bottom) / 2, at = left + static_cast<int>(static_cast<float>(right - left) * row.level);
+    if (is_fluent(current_style())) { // Windows 11: a thin track and a ring with a dot of the accent colour in it
+        const Colour mark = row.enabled ? p.accent : p.dim;
+        round_rect(dc, {left, middle - px(2), right, middle + px(2)}, px(4), mix(p.hover, p.text, 0.45F));
+        round_rect(dc, {left, middle - px(2), at, middle + px(2)}, px(4), mark);
+        round_rect(dc, {at - px(10), middle - px(10), at + px(10), middle + px(10)}, px(20), is_light(current_style()) ? rgb(255, 255, 255) : rgb(69, 69, 69), mix(p.hover, p.text, 0.15F));
+        round_rect(dc, {at - px(6), middle - px(6), at + px(6), middle + px(6)}, px(12), mark);
+        label(dc, std::to_wstring(static_cast<int>(row.level * 100.0F + 0.5F)) + L"%", {right + px(8), r.top, r.right - px(16), r.bottom}, p.text, DT_RIGHT | DT_VCENTER);
+        return;
+    }
     round_rect(dc, {left, middle - px(2), right, middle + px(2)}, px(4), mix(p.bg, p.dim, 0.45F));
     round_rect(dc, {left, middle - px(2), at, middle + px(2)}, px(4), row.enabled ? p.accent : p.dim);
     round_rect(dc, {at - px(7), middle - px(7), at + px(7), middle + px(7)}, px(14), row.enabled ? p.accent : p.dim);
@@ -82,6 +101,15 @@ void draw_slider(HDC dc, const RECT& r, const Row& row) {
 
 void draw_switch(HDC dc, const RECT& r, bool on, bool enabled) {
     const Palette& p = palette();
+    if (is_fluent(current_style())) { // off is an outline with a small knob, on is filled with the accent colour
+        const Colour grey = mix(p.hover, p.text, enabled ? 0.6F : 0.3F);
+        const Colour mark = enabled ? p.accent : mix(p.hover, p.accent, 0.4F);
+        round_rect(dc, r, r.bottom - r.top, on ? mark : p.hover, on ? mark : grey);
+        const int d = px(12), middle = (r.top + r.bottom) / 2;
+        const int x = on ? r.right - px(4) - d : r.left + px(4);
+        round_rect(dc, {x, middle - d / 2, x + d, middle - d / 2 + d}, d, on ? ink_on(p.accent) : grey);
+        return;
+    }
     const Colour track = on ? p.accent : mix(p.bg, p.dim, 0.45F);
     round_rect(dc, r, r.bottom - r.top, enabled ? track : mix(p.bg, track, 0.4F));
     const int d = r.bottom - r.top - px(6);
@@ -92,9 +120,13 @@ void draw_switch(HDC dc, const RECT& r, bool on, bool enabled) {
 void paint(HWND h, HDC dc, const RECT& area) {
     const Palette& p = palette();
     fill(dc, area, p.bg);
-    const wil::unique_hfont plain = make_font(font_face(current_style()), 10), strong = make_font(font_face(current_style()), 11, FW_SEMIBOLD);
-    const int left = area.left + px(kMargin), right = area.right - px(kMargin);
-    const int radius = is_square(current_style()) ? 0 : px(8);
+    const bool fluent = is_fluent(current_style());
+    const wil::unique_hfont plain = make_font(font_face(current_style()), 10), strong = make_font(font_face(current_style()), fluent ? 10 : 11, FW_SEMIBOLD);
+    const wil::unique_hfont title = make_font(font_face(current_style()), 20, FW_SEMIBOLD);
+    const auto [span_left, span_right] = span_of(area.right - area.left);
+    const int left = area.left + span_left, right = area.left + span_right;
+    const int radius = px(card_radius(current_style()) * 2); // GDI counts the corner's whole width
+    const int side = fluent ? px(16) : px(14);
     int top = kMargin / 2 - g.scroll; // logical
     for (std::size_t i = 0; i < g.rows.size(); ++i) {
         const Row& row = g.rows[i];
@@ -105,31 +137,45 @@ void paint(HWND h, HDC dc, const RECT& area) {
             continue;
         }
         if (row.kind == RowKind::header) {
+            if (fluent && i == 0) { // the page's name, as large as Windows 11 writes it
+                const auto old = wil::SelectObject(dc, title.get());
+                label(dc, row.label, {r.left, r.top, r.right, r.bottom}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOCLIP);
+                continue;
+            }
             const auto old = wil::SelectObject(dc, strong.get());
-            label(dc, row.label, {r.left + px(4), r.top + px(10), r.right, r.bottom}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            label(dc, row.label, {r.left + (fluent ? 0 : px(4)), r.top + px(10), r.right, r.bottom}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
             continue;
         }
         const bool hot = clickable(row) && (g.hover == i || g.focus == i);
-        round_rect(dc, r, radius, hot ? p.hover : mix(p.bg, p.hover, 0.45F), g.focus == i && GetFocus() == h ? std::optional<Colour>(p.accent) : std::nullopt);
+        const bool picked = g.focus == i && GetFocus() == h;
+        if (fluent) {
+            round_rect(dc, r, radius, hot ? p.active : p.hover, picked ? p.accent : p.line);
+        } else {
+            round_rect(dc, r, radius, hot ? p.hover : mix(p.bg, p.hover, 0.45F), picked ? std::optional<Colour>(p.accent) : std::nullopt);
+        }
         const auto old = wil::SelectObject(dc, plain.get());
         const Colour ink = row.enabled ? p.text : p.dim;
-        int value_right = r.right - px(14);
+        int value_right = r.right - side;
         if (row.kind == RowKind::slider) {
             draw_slider(dc, r, row);
-            label(dc, row.label, {r.left + px(14), r.top, track_of(r).first - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            label(dc, row.label, {r.left + side, r.top, track_of(r).first - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
             continue;
         }
+        std::wstring_view value = row.value;
         if (row.kind == RowKind::toggle) {
-            const RECT knob = {r.right - px(14) - px(40), (r.top + r.bottom) / 2 - px(10), r.right - px(14), (r.top + r.bottom) / 2 + px(10)};
+            const RECT knob = {r.right - side - px(40), (r.top + r.bottom) / 2 - px(10), r.right - side, (r.top + r.bottom) / 2 + px(10)};
             draw_switch(dc, knob, row.on, row.enabled);
-            value_right = knob.left - px(10);
+            value_right = knob.left - px(12);
+            if (fluent && value.empty()) {
+                value = t(row.on ? Text::ui_on : Text::ui_off); // Windows 11 says it in words beside the switch
+            }
         } else if (row.kind == RowKind::choice) {
-            glyph(dc, L"\xE76C", {r.right - px(30), r.top, r.right - px(10), r.bottom}, p.dim, 8); // a small arrow: more behind the click
-            value_right = r.right - px(34);
+            glyph(dc, L"\xE76C", {r.right - side - px(16), r.top, r.right - side + px(4), r.bottom}, p.dim, 8); // a small arrow: more behind the click
+            value_right = r.right - side - px(20);
         }
-        const int value_width = std::min(text_width(dc, row.value) + px(4), static_cast<int>(r.right - r.left) * 6 / 10);
-        label(dc, row.value, {value_right - value_width, r.top, value_right, r.bottom}, p.dim, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
-        label(dc, row.label, {r.left + px(14), r.top, value_right - value_width - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        const int value_width = std::min(text_width(dc, value) + px(4), static_cast<int>(r.right - r.left) * 6 / 10);
+        label(dc, value, {value_right - value_width, r.top, value_right, r.bottom}, row.kind == RowKind::toggle && fluent ? ink : p.dim, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
+        label(dc, row.label, {r.left + side, r.top, value_right - value_width - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
     }
 }
 

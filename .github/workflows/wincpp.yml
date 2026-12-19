@@ -35,6 +35,9 @@ jobs:
             cpp/build/release/bin/wincpp-events.exe
             cpp/build/release/bin/wincpp-files.exe
             cpp/build/release/bin/wincpp-taskbar.exe
+            cpp/build/release/bin/wincpp-desktop.exe
+            cpp/build/release/bin/wincpp-dock.exe
+            cpp/build/release/bin/wincpp-shell.exe
             cpp/build/release/bin/wincpp-devices.exe
             cpp/build/release/bin/wincpp-notify.exe
             cpp/build/release/bin/wincpp-player.exe

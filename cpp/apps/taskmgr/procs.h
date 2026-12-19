@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -35,6 +36,7 @@ struct Proc {
     float average = 0; // the same over about the last half minute
     float gpu = 0;   // percent of the graphics card; the window fills it in
     double disk = 0; // bytes per second, read + written
+    double net = -1; // bytes per second, received + sent; the window fills it in. Below 0: not measured (no administrator)
     std::uint64_t memory = 0, commit = 0;
     std::uint32_t threads = 0, handles = 0;
     std::wstring path, description; // of the program's file; empty until the window has found them out
@@ -81,7 +83,7 @@ struct Row {
 };
 
 /// `performance` is no table: it has no columns and no rows.
-enum class Page { processes, performance, history, startup, users, details, services, rules, slow };
+enum class Page { processes, performance, history, startup, users, details, services, rules, slow, suspect, boost };
 struct ColumnInfo {
     const wchar_t* name; // English; the window translates the ones that need it
     int width;
@@ -102,6 +104,17 @@ std::wstring lower(std::wstring_view s);
 void filter_rows(std::vector<Row>& rows, std::wstring_view lowered_query);
 /// Sorts by the column; rows that compare equal keep a steady order (by key), so the table does not jump.
 void sort_rows(std::vector<Row>& rows, std::size_t column, bool descending);
+
+// ---- typing on the list ----
+// What Windows' Task Manager does when letters are typed while the list, not the search box, has the keys: they
+// go to the search. The search text is the state; these only say how one key changes it.
+
+/// The character a key on the list stands for: letters follow Shift, digits and the space bar are themselves,
+/// Backspace and Esc come back as the control characters `typed` knows. Nothing for Tab, Enter, arrows and the rest.
+std::optional<wchar_t> key_char(unsigned vk, bool shift) noexcept;
+/// The search text after `ch` was typed: a character is added, Backspace takes the last one away, Esc clears it.
+/// Nothing when the key changes nothing.
+std::optional<std::wstring> typed(std::wstring_view current, wchar_t ch);
 
 /// Ending one of these takes Windows down with it, so the task manager refuses.
 bool is_critical(std::wstring_view name, std::uint32_t pid) noexcept;

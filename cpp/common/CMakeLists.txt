@@ -13,6 +13,7 @@ add_custom_command(
     VERBATIM)
 
 add_library(wincpp-common STATIC
+    src/barwidgets.cpp
     src/config.cpp
     src/content.cpp
     src/doctext.cpp
@@ -30,6 +31,7 @@ add_library(wincpp-common STATIC
     src/tasks.cpp
     src/text.cpp
     src/textblock.cpp
+    src/livewall.cpp
     src/treemap.cpp
     src/utf16.cpp
     "${WINCPP_TEXTS_H}")

@@ -9,6 +9,7 @@
 #include "setmenu.h"
 #include "setdisplay.h"
 #include "setmodel.h"
+#include "setnet.h"
 #include "setradio.h"
 #include "setsecurity.h"
 #include "setwifi.h"
@@ -46,6 +47,14 @@ TEST_CASE("rows are found where they are drawn", "[settings]") {
     const std::vector<Row> rows = {{RowKind::header, L"A", L"", false, true, 0}, {RowKind::toggle, L"B", L"", false, true, 5}, {RowKind::info, L"C", L"x", false, true, 0},
         {RowKind::action, L"D", L"", false, false, 6}, {RowKind::choice, L"E", L"", false, true, 7}};
     CHECK(content_height(rows) == 40 + 4 * 48 + 5 * 4);
+    // the page's name goes before rows that do not start with it, once
+    const std::size_t before = rows.size();
+    const std::vector<Row> named = with_title(std::vector<Row>(rows.begin(), rows.end()), L"A page of its own");
+    REQUIRE(named.size() == before + 1);
+    CHECK(named.front().kind == RowKind::header);
+    CHECK(named.front().label == L"A page of its own");
+    CHECK(with_title(named, L"A page of its own").size() == before + 1);
+    CHECK(with_title({}, L"Empty").size() == 1);
     CHECK(row_top(rows, 0) == 0);
     CHECK(row_top(rows, 1) == 44);
     CHECK(row_top(rows, 2) == 96);
@@ -513,4 +522,61 @@ TEST_CASE("settings: a menu handler's class id is the value or the key's name") 
     sort_entries(entries);
     CHECK(entries[0].name == L"Antivirus");
     CHECK(entries[2].name == L"zip");
+}
+
+TEST_CASE("settings: proxy and hotspot texts are checked before Windows gets them") {
+    using namespace wincpp::settings;
+    CHECK(valid_proxy(L"proxy.example:8080"));
+    CHECK(valid_proxy(L"http=a:80;https=b:443"));
+    CHECK(valid_proxy(L"")); // clears it
+    CHECK(!valid_proxy(L"proxy example:8080"));
+    CHECK(!valid_proxy(L"a\"b:1"));
+    CHECK(!valid_proxy(L"a\tb"));
+    CHECK(!valid_proxy(std::wstring(201, L'a')));
+    CHECK(valid_proxy_script(L""));
+    CHECK(valid_proxy_script(L"HTTPS://example.org/proxy.pac"));
+    CHECK(valid_proxy_script(L"file://C:/proxy.pac"));
+    CHECK(!valid_proxy_script(L"example.org/proxy.pac"));
+    CHECK(!valid_proxy_script(L"http://a b"));
+    CHECK(!valid_proxy_script(L"ftp://example.org/proxy.pac"));
+
+    CHECK(valid_hotspot_name(L"\x41C\x43E\x439 \x41F\x41A"));
+    CHECK(!valid_hotspot_name(L"  "));
+    CHECK(!valid_hotspot_name(L""));
+    CHECK(valid_hotspot_name(std::wstring(32, L'x')));
+    CHECK(!valid_hotspot_name(std::wstring(33, L'x')));
+    CHECK(!valid_hotspot_name(std::wstring(17, L'\x444'))); // 34 bytes
+    CHECK(valid_hotspot_password(L"12345678"));
+    CHECK(!valid_hotspot_password(L"1234567"));
+    CHECK(!valid_hotspot_password(std::wstring(64, L'x')));
+    CHECK(!valid_hotspot_password(L"\x43F\x430\x440\x43E\x43B\x44C" L"12"));
+}
+
+TEST_CASE("settings: the night light takes blue away, never adds") {
+    using namespace wincpp::settings;
+    CHECK(night_step("4800") == 4800);
+    CHECK(night_step("0") == 0);
+    CHECK(night_step("4801") == 0); // not one of the steps on offer
+    CHECK(night_step("") == 0);
+    CHECK(night_step("4800K") == 0);
+    const Ramp plain = night_ramp(0);
+    CHECK(plain[0][0] == 0);
+    CHECK(plain[0][255] == 65535);
+    CHECK(plain[2][128] == 128 * 257);
+    std::uint16_t blue_before = 65535;
+    for (const std::uint32_t kelvin : {5500U, 4800U, 4200U, 3600U}) {
+        const auto gains = night_gains(kelvin);
+        CHECK(gains[0] == 1.0F); // red stays
+        CHECK(gains[1] < 1.0F);
+        CHECK(gains[2] < gains[1]);
+        const Ramp ramp = night_ramp(kelvin);
+        CHECK(ramp[0][255] == 65535);
+        CHECK(ramp[2][255] < blue_before); // a warmer step has less blue
+        blue_before = ramp[2][255];
+        for (std::size_t i = 1; i < 256; ++i) {
+            CHECK(ramp[2][i] >= ramp[2][i - 1]); // a ramp never falls
+        }
+    }
+    CHECK(night_gains(100) == night_gains(1000)); // out of range: the nearest end
+    CHECK(night_gains(9000) == night_gains(6500));
 }

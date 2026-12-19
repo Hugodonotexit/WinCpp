@@ -55,6 +55,59 @@ std::wstring free_name(std::wstring_view wanted, const std::function<bool(const 
 std::wstring size_text(const Entry& entry);
 
 /// Where a window has been.
+/// What a tab is called: the folder's own name, a drive as "C:\\", and `this_pc` for the list of drives.
+std::wstring tab_label(std::wstring_view path, std::wstring_view this_pc);
+/// The tab that is active after tab `closed` of `count` is closed, counted among those that are left: the same
+/// place on the strip, or the new last one.
+std::size_t after_close(std::size_t active, std::size_t closed, std::size_t count) noexcept;
+
+/// The tab under x on the strip, where each tab is `width` wide: the last one for anything further right.
+std::size_t tab_at(int x, int width, std::size_t count) noexcept;
+/// The active tab's new place after tab `from` was moved to place `to`: the same tab stays active.
+std::size_t after_move(std::size_t active, std::size_t from, std::size_t to) noexcept;
+
+/// The same folder under any case, with or without a backslash at its end.
+bool same_folder(std::wstring_view a, std::wstring_view b) noexcept;
+/// The way down to a folder for the tree: This PC, the drive or share, then each folder: "", "C:\\", "C:\\Users".
+std::vector<std::wstring> chain(std::wstring_view path);
+/// Files whose icon is their own and not their type's: programs, shortcuts, icons. `extension` as extension_of gives it.
+bool own_icon(std::wstring_view extension) noexcept;
+
+// ---- undo ----
+
+/// One thing the file manager did to a file. `from` is where it was (empty for a new folder), `to` where it is now
+/// (empty for a deleted one).
+struct Done {
+    enum class Kind { renamed, made, copied, moved, removed } kind = Kind::made;
+    std::wstring from, to;
+    bool operator==(const Done&) const = default;
+};
+/// One thing to do to take a step back. rename: `path` gets the name `target`; move: `path` goes into the folder
+/// `target`; remove: `path` goes to the Recycle Bin (so a copy the user has changed since is not lost).
+struct Back {
+    enum class Kind { rename, move, remove } kind = Kind::remove;
+    std::wstring path, target;
+    bool operator==(const Back&) const = default;
+};
+/// Whether the step can be taken back from here: a delete cannot, its files wait in the Recycle Bin.
+bool can_undo(std::span<const Done> step) noexcept;
+/// The way back, last thing first. Nothing for a step that cannot be undone or that names no usable path.
+std::vector<Back> undo_of(std::span<const Done> step);
+
+// ---- zip, through Windows' own tar.exe ----
+
+/// "report" of "report.txt"; a name without an extension, and ".gitignore", stay whole.
+std::wstring stem_of(std::wstring_view name);
+/// What the archive of these names is called, without ".zip": one name gives its stem, several the folder's name.
+std::wstring zip_stem(std::span<const std::wstring> names, std::wstring_view folder);
+/// One argument of a command line, quoted the way Windows programs read it.
+std::wstring quoted(std::wstring_view argument);
+/// The command that packs `names` of `folder` into `zip`. Empty when a name is none that can be packed (empty, or
+/// with a path in it).
+std::wstring zip_command(std::wstring_view tar, std::wstring_view zip, std::wstring_view folder, std::span<const std::wstring> names);
+/// The command that unpacks `zip` into the folder `into`, which must exist.
+std::wstring unzip_command(std::wstring_view tar, std::wstring_view zip, std::wstring_view into);
+
 class History {
   public:
     explicit History(std::wstring start) : now_(std::move(start)) {}

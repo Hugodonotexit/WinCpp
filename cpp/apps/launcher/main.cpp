@@ -32,6 +32,7 @@
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
 #include <wincpp/ui/style.h>
+#include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
 
 #include "docfilter.h"
@@ -569,6 +570,85 @@ void row_menu_at_selected() {
     row_menu(g.selected, at);
 }
 
+// ---- abbreviations ----
+// The keyboard is watched only while a mod has an abbreviation, and only to see whether the last characters typed
+// end in one. They are kept in memory for that, a few dozen at most, and never stored, shown or handed to a mod.
+
+la::mods::Typed g_typed;
+std::vector<std::wstring> g_abbreviations;
+wil::unique_hhook g_typing, g_clicks; // both only while a mod has an abbreviation
+
+void note_key(const KBDLLHOOKSTRUCT& key) {
+    const DWORD vk = key.vkCode;
+    if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_CAPITAL || vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_MENU || vk == VK_LMENU ||
+        vk == VK_RMENU) {
+        return; // part of typing a character, not one itself
+    }
+    if (vk == VK_BACK) {
+        g_typed.erase();
+        return;
+    }
+    const bool control = GetAsyncKeyState(VK_CONTROL) < 0, alt = GetAsyncKeyState(VK_MENU) < 0;
+    if (control != alt || GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0) {
+        g_typed.clear(); // a shortcut. Both together are AltGr, which types characters
+        return;
+    }
+    BYTE state[256] = {};
+    state[VK_SHIFT] = GetAsyncKeyState(VK_SHIFT) < 0 ? 0x80 : 0;
+    state[VK_CAPITAL] = (GetKeyState(VK_CAPITAL) & 1) != 0 ? 1 : 0;
+    state[VK_CONTROL] = control ? 0x80 : 0;
+    state[VK_MENU] = alt ? 0x80 : 0;
+    wchar_t typed[8] = {};
+    const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+    // flag 4: the keyboard's own state stays as it is, or accents typed with a dead key would break for the user
+    const int count = ToUnicodeEx(vk, key.scanCode, state, typed, 8, 4, layout);
+    if (count <= 0) {
+        g_typed.clear(); // an arrow, Enter, a function key, a dead key: the caret moved or nothing was typed
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (typed[i] < 0x20) {
+            g_typed.clear();
+            return;
+        }
+        g_typed.type(typed[i]);
+    }
+    if (const auto match = g_typed.match(g_abbreviations)) {
+        g_typed.clear();
+        la::modhost::expand(*match);
+    }
+}
+
+LRESULT CALLBACK typing_hook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
+        const auto& key = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
+        if ((key.flags & LLKHF_INJECTED) == 0) { // not what we type ourselves
+            note_key(key);
+        }
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+/// A click may have put the caret elsewhere: what was typed is no longer what stands before it.
+LRESULT CALLBACK click_hook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN || wp == WM_XBUTTONDOWN)) {
+        g_typed.clear();
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+void watch_typing() {
+    g_typed.clear();
+    g_abbreviations = g.stay ? std::vector<std::wstring>() : la::modhost::abbreviations(); // a look from a test watches nothing
+    if (g_abbreviations.empty()) {
+        g_typing.reset();
+        g_clicks.reset();
+    } else if (!g_typing) {
+        g_typing.reset(SetWindowsHookExW(WH_KEYBOARD_LL, typing_hook, GetModuleHandleW(nullptr), 0));
+        g_clicks.reset(SetWindowsHookExW(WH_MOUSE_LL, click_hook, GetModuleHandleW(nullptr), 0));
+    }
+}
+
 void register_mod_keys() {
     for (std::size_t i = 0; i < g.mod_keys; ++i) {
         UnregisterHotKey(g.main, kModHotkeyBase + static_cast<int>(i));
@@ -677,9 +757,43 @@ LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
     return DefSubclassProc(h, msg, wp, lp);
 }
 
+/// Another window came to the front: told to the mods that listen. Without one, nothing is read.
+void CALLBACK on_front(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG, DWORD, DWORD) {
+    g_typed.clear(); // what was typed into the window before is not before the caret of this one
+    if (object != OBJID_WINDOW || window == nullptr || !la::modhost::listens(la::mods::Event::window)) {
+        return;
+    }
+    wchar_t title[512] = {};
+    GetWindowTextW(window, title, 512);
+    std::wstring program;
+    DWORD process_id = 0;
+    GetWindowThreadProcessId(window, &process_id);
+    if (const wil::unique_process_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id)); process) {
+        wchar_t path[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        if (QueryFullProcessImageNameW(process.get(), 0, path, &size)) {
+            program = std::filesystem::path(path).filename().native();
+        }
+    }
+    la::modhost::window_changed(title, program);
+}
+
+/// Glass as the taskbar has it, by the same setting: the screen behind the card shows through, blurred.
+bool g_glass = false;
+void apply_glass() {
+    const Look look = current_look();
+    const bool wanted = glass_on(look, current_style());
+    g_glass = wanted && blur_behind(g.main, true, palette().bg, look.tint);
+    if (!g_glass) {
+        blur_behind(g.main, false, palette().bg, look.tint);
+    }
+    see_through(g.edit, g_glass, look.tint);
+}
+
 LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == settings_message()) {
         g.edit_back.reset();
+        apply_glass();
         InvalidateRect(h, nullptr, TRUE);
         return 0;
     }
@@ -687,7 +801,11 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT:
-        paint_buffered(h, [](HDC dc, const RECT& r) { paint(dc, r); });
+        if (g_glass) {
+            paint_glass(h, palette().bg, [](HDC dc, const RECT& r) { paint(dc, r); });
+        } else {
+            paint_buffered(h, [](HDC dc, const RECT& r) { paint(dc, r); });
+        }
         return 0;
     case WM_PRINTCLIENT: {
         RECT r{};
@@ -726,6 +844,7 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kModsChanged:
         register_mod_keys();
+        watch_typing();
         return 0;
     case WM_RBUTTONUP:
         if (const auto row = la::row_at(MulDiv(GET_Y_LPARAM(lp), 1000, std::max(px(1000), 1)), g.shown.items.size())) {
@@ -768,7 +887,19 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             open_selected(GetKeyState(VK_CONTROL) < 0);
         }
         return 0;
+    case WM_CLIPBOARDUPDATE:
+        la::modhost::clipboard_changed();
+        return 0;
+    case WM_POWERBROADCAST:
+        if (wp == PBT_APMPOWERSTATUSCHANGE) {
+            SYSTEM_POWER_STATUS power = {};
+            if (GetSystemPowerStatus(&power) && power.BatteryLifePercent <= 100) { // 255: no battery, nothing to tell
+                la::modhost::battery_changed(power.BatteryLifePercent, power.ACLineStatus == 1);
+            }
+        }
+        return TRUE;
     case WM_DESTROY:
+        RemoveClipboardFormatListener(h);
         UnregisterHotKey(h, kHotkey);
         for (std::size_t i = 0; i < g.mod_keys; ++i) {
             UnregisterHotKey(h, kModHotkeyBase + static_cast<int>(i));
@@ -844,9 +975,13 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
     SendMessageW(g.edit, EM_SETLIMITTEXT, 512, 0);
     SendMessageW(g.edit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::la_placeholder).data()));
     SetWindowSubclass(g.edit, edit_proc, 1, 0);
+    apply_glass();
 
     load_histories();
     la::modhost::start(g.main, kModsChanged);
+    // what the mods' on() blocks hear of; each costs nothing while no mod listens
+    AddClipboardFormatListener(g.main);
+    const wil::unique_hwineventhook front(SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, on_front, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
     g.worker = std::jthread(work);
     if (run_mode) {
         PostMessageW(g.main, kShowRun, 0, 0);
@@ -866,6 +1001,8 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
     }
     g.worker.request_stop();
     g.wake.notify_all();
+    g_typing.reset();
+    g_clicks.reset();
     if (!la::modhost::stop()) {
         g.worker.join();
         ExitProcess(static_cast<UINT>(m.wParam)); // a mod is still busy: end without waiting for it

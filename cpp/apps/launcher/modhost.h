@@ -32,6 +32,20 @@ void run(const Hit& hit);
 std::vector<mods::Hotkey> hotkeys();
 void hotkey(std::size_t number);
 
+/// News for the on() blocks of the mods. Each returns at once; while the mods are busy only the latest news of a
+/// kind is kept, and news that repeats the last one is dropped. Mods that do not listen cost nothing.
+void clipboard_changed();
+void window_changed(const std::wstring& title, const std::wstring& program);
+void battery_changed(int percent, bool charging);
+/// Whether any loaded mod listens for the event: the card does not watch what nobody wants to hear of.
+bool listens(mods::Event event);
+
+/// The abbreviations of all mods' expand(), in the order expand() counts them. The card watches the keyboard for
+/// them, and only while there are any.
+std::vector<std::wstring> abbreviations();
+/// Abbreviation `number` was typed: its mod gives the text, and the abbreviation is replaced by it. Returns at once.
+void expand(std::size_t number);
+
 /// Opens what a mod's open() or a mod's row names, after the same check: a page, a folder or a document.
 bool open_target(const std::string& target);
 

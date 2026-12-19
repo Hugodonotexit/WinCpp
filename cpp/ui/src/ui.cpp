@@ -2,9 +2,54 @@
 
 #include <wincpp/ui/place.h>
 
+#include <algorithm>
+
+#include <objidl.h>
+
+namespace Gdiplus { // its header wants the min and max macros the build turns off
+using std::max;
+using std::min;
+} // namespace Gdiplus
+#include <gdiplus.h>
+
 namespace wincpp::ui {
 
 namespace {
+
+/// GDI+ is started at the first rounded shape and stays for the program's life.
+bool smooth_ready() {
+    static const bool ready = [] {
+        ULONG_PTR token = 0;
+        const Gdiplus::GdiplusStartupInput input;
+        return Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok;
+    }();
+    return ready;
+}
+
+Gdiplus::Color smooth_colour(Colour c) {
+    return Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c));
+}
+
+/// A rounded rectangle with smooth edges; `corner` is the corner's whole width, as GDI counts it.
+bool smooth_round_rect(HDC dc, const RECT& r, int corner, Colour back, std::optional<Colour> border) {
+    const auto w = static_cast<float>(r.right - r.left - 1), h = static_cast<float>(r.bottom - r.top - 1);
+    if (w < 1.0F || h < 1.0F || !smooth_ready()) {
+        return false;
+    }
+    const float d = std::min({static_cast<float>(corner), w, h});
+    const auto x = static_cast<float>(r.left), y = static_cast<float>(r.top);
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    Gdiplus::GraphicsPath path;
+    path.AddArc(x, y, d, d, 180.0F, 90.0F);
+    path.AddArc(x + w - d, y, d, d, 270.0F, 90.0F);
+    path.AddArc(x + w - d, y + h - d, d, d, 0.0F, 90.0F);
+    path.AddArc(x, y + h - d, d, d, 90.0F, 90.0F);
+    path.CloseFigure();
+    const Gdiplus::SolidBrush brush(smooth_colour(back));
+    const Gdiplus::Pen pen(smooth_colour(border.value_or(back)), 1.0F);
+    return g.FillPath(&brush, &path) == Gdiplus::Ok && g.DrawPath(&pen, &path) == Gdiplus::Ok;
+}
 
 constexpr wchar_t kKindProp[] = L"wincpp-kind", kActiveProp[] = L"wincpp-active";
 
@@ -43,6 +88,11 @@ wil::unique_hfont make_font(std::wstring_view face, int pt, int weight) {
     return wil::unique_hfont(CreateFontW(-px(pt * 96 / 72), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, std::wstring(face).c_str()));
 }
 
+HICON app_icon() {
+    const HICON own = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+    return own != nullptr ? own : LoadIconW(nullptr, IDI_APPLICATION);
+}
+
 HWND window(const wchar_t* class_name, std::wstring_view title, int width, int height, WNDPROC proc, DWORD style, DWORD ex) {
     INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
@@ -50,7 +100,7 @@ HWND window(const wchar_t* class_name, std::wstring_view title, int width, int h
     wc.lpfnWndProc = proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = class_name;
-    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIcon = app_icon();
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_BTNFACE + 1));
     if (RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
@@ -110,6 +160,51 @@ void set_kind(HWND button, Kind kind) {
     SetPropW(button, kKindProp, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(kind)));
 }
 
+void set_glyph(HWND button, wchar_t glyph) {
+    SetPropW(button, L"wincpp-glyph", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(glyph)));
+}
+
+int command_width(HWND button) {
+    const std::wstring caption = text(button);
+    const bool picture = GetPropW(button, L"wincpp-glyph") != nullptr;
+    if (caption.empty()) {
+        return px(36);
+    }
+    int words = 0;
+    if (const HDC dc = GetDC(button); dc != nullptr) {
+        const HGDIOBJ before = SelectObject(dc, ui_font());
+        words = text_width(dc, caption);
+        SelectObject(dc, before);
+        ReleaseDC(button, dc);
+    }
+    return words + (picture ? px(46) : px(24));
+}
+
+void set_tip(HWND control, std::wstring_view tip) {
+    static constexpr wchar_t kTipsProp[] = L"wincpp-tips";
+    const HWND top = GetAncestor(control, GA_ROOT);
+    if (top == nullptr) {
+        return;
+    }
+    auto tips = reinterpret_cast<HWND>(GetPropW(top, kTipsProp));
+    if (tips == nullptr) { // one tip window for all the controls of a window; it goes with its owner
+        tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, top, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (tips == nullptr) {
+            return;
+        }
+        SetPropW(top, kTipsProp, tips);
+    }
+    std::wstring words(tip);
+    TTTOOLINFOW tool = {};
+    tool.cbSize = sizeof(tool);
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.hwnd = top;
+    tool.uId = reinterpret_cast<UINT_PTR>(control);
+    tool.lpszText = words.data();
+    SendMessageW(tips, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&tool)); // a second call replaces the text
+    SendMessageW(tips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+}
+
 void set_active(HWND button, bool active) {
     SetPropW(button, kActiveProp, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(active ? 1 : 0)));
     InvalidateRect(button, nullptr, FALSE);
@@ -121,6 +216,9 @@ void fill(HDC dc, const RECT& r, Colour colour) {
 }
 
 void round_rect(HDC dc, const RECT& r, int radius, Colour back, std::optional<Colour> border) {
+    if (radius >= 2 && smooth_round_rect(dc, r, radius, back, border)) {
+        return;
+    }
     const wil::unique_hpen pen(CreatePen(PS_SOLID, 1, border.value_or(back)));
     const wil::unique_hbrush brush(CreateSolidBrush(back));
     const auto old_pen = wil::SelectObject(dc, pen.get());
@@ -135,7 +233,21 @@ void label(HDC dc, std::wstring_view s, RECT r, Colour colour, UINT format) {
 }
 
 void glyph(HDC dc, std::wstring_view g, RECT r, Colour colour, int pt) {
-    const wil::unique_hfont font = make_font(L"Segoe MDL2 Assets", pt);
+    // Windows 11 brought a newer icon font with the same pictures at the same places
+    static const bool fluent = [] {
+        LOGFONTW wanted = {};
+        wanted.lfCharSet = DEFAULT_CHARSET;
+        wcsncpy_s(wanted.lfFaceName, L"Segoe Fluent Icons", _TRUNCATE);
+        bool found = false;
+        const HDC screen = GetDC(nullptr);
+        EnumFontFamiliesExW(screen, &wanted, [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM data) -> int {
+            *reinterpret_cast<bool*>(data) = true;
+            return 0;
+        }, reinterpret_cast<LPARAM>(&found), 0);
+        ReleaseDC(nullptr, screen);
+        return found;
+    }();
+    const wil::unique_hfont font = make_font(fluent ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets", pt);
     const auto old = wil::SelectObject(dc, font.get());
     label(dc, g, r, colour, DT_CENTER | DT_NOPREFIX);
 }

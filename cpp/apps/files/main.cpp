@@ -5,7 +5,9 @@
 // and no drag and drop yet.
 #include <algorithm>
 #include <condition_variable>
+#include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -20,12 +22,14 @@
 #include <shlobj.h>
 #include <windowsx.h>
 
+#include <wil/com.h>
 #include <wil/resource.h>
 
 #include <wincpp/config.h>
 #include <wincpp/mft.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
+#include <wincpp/ui/place.h>
 #include <wincpp/ui/ui.h>
 
 #include "filecore.h"
@@ -38,13 +42,24 @@ namespace fm = wincpp::files;
 namespace {
 
 constexpr UINT kLoaded = WM_APP + 1;  // from the reader: wParam is the request's number
+constexpr UINT kPacked = WM_APP + 4; // tar ended: lParam is a Packed, ours to delete
+constexpr UINT kSide = WM_APP + 3;    // from the side worker: answers wait in g.side_done
 constexpr UINT kChanged = WM_APP + 2; // from the watcher: wParam is the number of the folder it watches
 constexpr UINT_PTR kChangeTimer = 1;
-constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId = 5, kListId = 6, kStatusId = 7;
+constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId = 5, kListId = 6, kStatusId = 7, kTreeId = 8, kMoreId = 9, kPlusId = 2999, kFirstTabId = 3000;
 enum Command : UINT {
     kNewFolder = 1001, kNewWindow, kClose, kCut, kCopy, kPaste, kSelectAll, kRename, kDelete, kDeleteForGood, kHidden, kRefresh, kBack, kForward, kUp, kThisPc, kHome,
-    kOpen, kCopyPath, kProperties,
+    kOpen, kCopyPath, kProperties, kNewTab, kCloseTab, kNextTab, kOpenWith, kUndo, kZip, kUnzip,
 };
+
+/// The commands of the bar under the address, in the Windows 11 look. The other looks have the menu bar instead.
+struct Tool {
+    UINT id;
+    wchar_t glyph;
+    Text name;
+};
+constexpr Tool kTools[] = {{kNewFolder, L'\xE8F4', Text::fm_m_new_folder}, {kCut, L'\xE8C6', Text::fm_m_cut}, {kCopy, L'\xE8C8', Text::fm_m_copy},
+    {kPaste, L'\xE77F', Text::fm_m_paste}, {kRename, L'\xE8AC', Text::fm_m_rename}, {kDelete, L'\xE74D', Text::fm_m_delete}};
 
 struct Folder {
     unsigned number = 0;
@@ -53,9 +68,42 @@ struct Folder {
     DWORD error = 0;
 };
 
+/// A folder of the tree.
+struct Node {
+    std::wstring path;
+    HTREEITEM item = nullptr;
+    enum class Read { no, asked, done } read = Read::no;
+};
+
+/// Small things read beside the list, off the window's thread: a tree node's folders, a file's own icon.
+struct SideJob {
+    bool icon = false;
+    std::size_t node = 0;
+    std::wstring path;
+    bool hidden = false; // list hidden folders too
+};
+struct SideDone {
+    bool icon = false;
+    std::size_t node = 0;
+    std::wstring path;
+    std::vector<std::wstring> folders;
+    int image = 0;
+};
+
 struct State {
     HWND main = nullptr, back = nullptr, forward = nullptr, up = nullptr, address = nullptr, filter = nullptr, list = nullptr, status = nullptr;
-    fm::History history{std::wstring(fm::kThisPc)};
+    std::vector<fm::History> tabs{fm::History(std::wstring(fm::kThisPc))}; // each tab is a folder with its own way back
+    std::size_t tab = 0;
+    std::vector<HWND> tab_buttons;
+    HWND plus = nullptr, tree = nullptr, refresh = nullptr, more = nullptr;
+    HWND tools[std::size(kTools)] = {};
+    HMENU menu = nullptr, more_menu = nullptr; // the menu bar, and what the bar of commands has no button for
+    bool bar = false;                          // the bar of commands is shown, not the menu
+    std::vector<Node> nodes; // of the tree, by the node's number
+    bool follow = false;     // the tree is still on its way down to the folder shown: a node is being read
+    std::optional<std::size_t> drag_tab; // the tab under the pressed button
+    bool dragged = false;                // it was moved: the release is no click
+    std::map<std::wstring, int> own_icons; // by path, for files whose icon is their own; -1 while it is looked up
     std::vector<fm::Entry> entries; // of the folder shown
     std::vector<std::size_t> rows;  // list row -> entry
     std::wstring shown;             // the folder the entries belong to
@@ -69,7 +117,10 @@ struct State {
     std::condition_variable_any wake;
     std::optional<std::pair<unsigned, std::wstring>> request;
     std::optional<Folder> answer;
-    std::jthread reader, watcher;
+    std::condition_variable_any side_wake;
+    std::deque<SideJob> side_jobs;
+    std::vector<SideDone> side_done;
+    std::jthread reader, watcher, side;
 };
 State g;
 
@@ -171,7 +222,9 @@ void watch(std::stop_token stop, std::wstring path, unsigned number) {
 
 // ---- what a row shows ----
 
-/// The icon and the type's name come from the extension alone: no file is opened for them.
+void side_ask(SideJob job);
+
+/// The icon and the type's name come from the extension; a program or a shortcut gets its own a moment later.
 void describe(const fm::Entry& entry, int& icon, std::wstring* type) {
     const bool drive = g.shown.empty();
     const std::wstring key = drive ? entry.name : entry.folder ? std::wstring(L"\\") : fm::extension_of(entry.name);
@@ -189,6 +242,17 @@ void describe(const fm::Entry& entry, int& icon, std::wstring* type) {
         g.types.emplace(key, info.szTypeName);
     }
     icon = found->second;
+    if (!drive && !entry.folder && fm::own_icon(key)) {
+        // a program, a shortcut: its own icon, looked up beside the list; its type's icon until then
+        const std::wstring path = fm::join(g.shown, entry.name);
+        const auto own = g.own_icons.find(path);
+        if (own == g.own_icons.end()) {
+            g.own_icons.emplace(path, -1);
+            side_ask({true, 0, path, false});
+        } else if (own->second >= 0) {
+            icon = own->second;
+        }
+    }
     if (type != nullptr) {
         *type = g.types[key];
     }
@@ -255,8 +319,21 @@ std::vector<std::wstring> selected_paths() {
     return out;
 }
 
+/// A command that cannot act on what is selected is greyed in the bar.
+void show_tools(std::size_t picked) {
+    const bool in_folder = !g.shown.empty(); // "This PC" lists drives: nothing there is cut, renamed or deleted
+    for (std::size_t i = 0; i < std::size(kTools); ++i) {
+        const UINT id = kTools[i].id;
+        const bool can = in_folder && (id == kNewFolder || id == kPaste || (id == kRename ? picked == 1 : picked > 0));
+        if (g.tools[i] != nullptr && (IsWindowEnabled(g.tools[i]) != FALSE) != can) {
+            EnableWindow(g.tools[i], can);
+        }
+    }
+}
+
 void show_status() {
     const std::vector<std::size_t> picked = selected_rows();
+    show_tools(picked.size());
     if (picked.empty()) {
         set_text(g.status, tf<Text::fm_items>(g.rows.size()));
         return;
@@ -301,24 +378,268 @@ void ask(const std::wstring& path) {
     g.wake.notify_one();
 }
 
+void show_tabs();
+void reload();
+
 void show_place() {
-    const std::wstring& path = g.history.current();
+    const std::wstring& path = g.tabs[g.tab].current();
     set_text(g.address, path.empty() ? std::wstring(t(Text::fm_this_pc)) : path);
     set_text(g.main, std::wstring(path.empty() ? t(Text::fm_this_pc) : fm::leaf_of(path)) + L" - " + std::wstring(t(Text::fm_title)));
-    EnableWindow(g.back, g.history.can_back());
-    EnableWindow(g.forward, g.history.can_forward());
+    EnableWindow(g.back, g.tabs[g.tab].can_back());
+    EnableWindow(g.forward, g.tabs[g.tab].can_forward());
     EnableWindow(g.up, fm::parent_of(path).has_value());
+    show_tabs();
+}
+
+// ---- the folder tree ----
+
+/// The folders in `path`, in the list's order.
+std::vector<std::wstring> subfolders(const std::wstring& path, bool hidden_too) {
+    std::vector<std::wstring> out;
+    WIN32_FIND_DATAW data = {};
+    const wil::unique_hfind find(FindFirstFileExW(fm::join(path, L"*").c_str(), FindExInfoBasic, &data, FindExSearchLimitToDirectories, nullptr, FIND_FIRST_EX_LARGE_FETCH));
+    for (bool more = find.is_valid(); more && out.size() < 2000; more = FindNextFileW(find.get(), &data) != FALSE) {
+        const std::wstring_view name = data.cFileName;
+        const bool hidden = (data.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0;
+        if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 && name != L"." && name != L".." && (hidden_too || !hidden)) {
+            out.emplace_back(name);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const std::wstring& a, const std::wstring& b) { return fm::compare_names(a, b) < 0; });
+    return out;
+}
+
+/// The side worker: a sleeping network share or a slow disk delays a tree node or an icon, never the window.
+void side_work(std::stop_token stop) {
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS, nullptr);
+    const auto com = wil::CoInitializeEx_failfast(COINIT_APARTMENTTHREADED); // the shell's icon lookup wants it
+    for (;;) {
+        SideJob job;
+        {
+            std::unique_lock guard(g.lock);
+            if (!g.side_wake.wait(guard, stop, [] { return !g.side_jobs.empty(); })) {
+                return;
+            }
+            job = std::move(g.side_jobs.front());
+            g.side_jobs.pop_front();
+        }
+        SideDone done{job.icon, job.node, job.path, {}, 0};
+        if (job.icon) {
+            SHFILEINFOW info = {};
+            SHGetFileInfoW(job.path.c_str(), 0, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
+            done.image = info.iIcon;
+        } else {
+            done.folders = subfolders(job.path, job.hidden);
+        }
+        {
+            const std::lock_guard guard(g.lock);
+            g.side_done.push_back(std::move(done));
+        }
+        PostMessageW(g.main, kSide, 0, 0);
+    }
+}
+
+void side_ask(SideJob job) {
+    {
+        const std::lock_guard guard(g.lock);
+        if (g.side_jobs.size() >= 4000) {
+            return; // a folder of thousands of programs scrolled through: the rest keep their type's icon
+        }
+        g.side_jobs.push_back(std::move(job));
+    }
+    g.side_wake.notify_one();
+}
+
+HTREEITEM tree_node(HTREEITEM parent, std::wstring_view label, std::wstring path) {
+    g.nodes.push_back({std::move(path), nullptr, Node::Read::no});
+    const HTREEITEM item = add_node(g.tree, parent, label, static_cast<LPARAM>(g.nodes.size() - 1), true);
+    g.nodes.back().item = item;
+    return item;
+}
+
+void fill_tree() {
+    const HTREEITEM pc = tree_node(nullptr, t(Text::fm_this_pc), std::wstring(fm::kThisPc));
+    g.nodes.back().read = Node::Read::done;
+    for (const fm::Entry& drive : read_drives()) {
+        tree_node(pc, drive.name, drive.name);
+    }
+    expand_node(g.tree, pc);
+}
+
+Node* node_of(HTREEITEM item) {
+    const auto number = node_param(g.tree, item);
+    return number && static_cast<std::size_t>(*number) < g.nodes.size() ? &g.nodes[static_cast<std::size_t>(*number)] : nullptr;
+}
+
+/// A node opens for the first time: its folders are asked for.
+void open_node(HTREEITEM item) {
+    Node* node = node_of(item);
+    if (node == nullptr || node->read != Node::Read::no) {
+        return;
+    }
+    node->read = Node::Read::asked;
+    side_ask({false, static_cast<std::size_t>(node - g.nodes.data()), node->path, g.show_hidden});
+}
+
+/// Moves the tree's selection to the folder shown, opening the way down. Where a node on the way is not read yet,
+/// it is asked for and the walk goes on when its answer comes.
+void follow_tree() {
+    g.follow = false;
+    const std::vector<std::wstring> way = fm::chain(g.shown);
+    HTREEITEM item = tree_next(g.tree, TVGN_ROOT, nullptr);
+    for (std::size_t i = 1; i < way.size() && item != nullptr; ++i) {
+        Node* node = node_of(item);
+        if (node == nullptr) {
+            break;
+        }
+        if (node->read != Node::Read::done) {
+            open_node(item);
+            g.follow = true;
+            break;
+        }
+        HTREEITEM child = tree_next(g.tree, TVGN_CHILD, item);
+        while (child != nullptr) {
+            const Node* below = node_of(child);
+            if (below != nullptr && fm::same_folder(below->path, way[i])) {
+                break;
+            }
+            child = tree_next(g.tree, TVGN_NEXT, child);
+        }
+        if (child == nullptr) {
+            break; // a hidden folder, or one made a moment ago: the nearest folder above it stands for it
+        }
+        item = child;
+    }
+    if (item != nullptr && tree_next(g.tree, TVGN_CARET, nullptr) != item) {
+        SendMessageW(g.tree, TVM_SELECTITEM, TVGN_CARET, reinterpret_cast<LPARAM>(item)); // by the program: the list is not sent anywhere
+        SendMessageW(g.tree, TVM_ENSUREVISIBLE, 0, reinterpret_cast<LPARAM>(item));
+    }
+}
+
+/// What the side worker finished.
+void take_side() {
+    std::vector<SideDone> done;
+    {
+        const std::lock_guard guard(g.lock);
+        done.swap(g.side_done);
+    }
+    bool icons = false, nodes = false;
+    for (SideDone& one : done) {
+        if (one.icon) {
+            if (const auto found = g.own_icons.find(one.path); found != g.own_icons.end()) { // not of a folder left since
+                found->second = one.image;
+                icons = true;
+            }
+            continue;
+        }
+        if (one.node >= g.nodes.size() || g.nodes[one.node].read != Node::Read::asked) {
+            continue;
+        }
+        const HTREEITEM item = g.nodes[one.node].item;
+        const std::wstring path = g.nodes[one.node].path;
+        g.nodes[one.node].read = Node::Read::done;
+        for (const std::wstring& name : one.folders) {
+            tree_node(item, name, fm::join(path, name)); // may move g.nodes: nothing of it is held here
+        }
+        if (one.folders.empty()) {
+            TVITEMW none = {};
+            none.mask = TVIF_CHILDREN;
+            none.hItem = item;
+            SendMessageW(g.tree, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&none)); // no plus sign on an empty folder
+        } else {
+            expand_node(g.tree, item);
+        }
+        nodes = true;
+    }
+    if (icons) {
+        InvalidateRect(g.list, nullptr, FALSE);
+    }
+    if (nodes && g.follow) {
+        follow_tree();
+    }
+}
+
+void layout() {
+    SendMessageW(g.main, WM_SIZE, 0, 0);
+}
+
+int tab_width() {
+    const int count = static_cast<int>(g.tab_buttons.size());
+    return count > 0 ? std::clamp((static_cast<int>(client(g.main).cx) - px(30) - px(12)) / count, px(60), px(200)) : 0;
+}
+
+void show_tabs();
+
+/// A tab button that is dragged along the strip takes its tab with it.
+LRESULT CALLBACK tab_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_LBUTTONDOWN) {
+        const auto at = std::find(g.tab_buttons.begin(), g.tab_buttons.end(), h);
+        g.drag_tab = at != g.tab_buttons.end() ? std::optional<std::size_t>(static_cast<std::size_t>(at - g.tab_buttons.begin())) : std::nullopt;
+        g.dragged = false;
+    } else if (msg == WM_MOUSEMOVE && (wp & MK_LBUTTON) != 0 && g.drag_tab && *g.drag_tab < g.tabs.size()) {
+        POINT at{};
+        GetCursorPos(&at);
+        ScreenToClient(g.main, &at);
+        const std::size_t from = *g.drag_tab, to = fm::tab_at(at.x - px(4), tab_width(), g.tabs.size());
+        if (to != from) {
+            fm::History moved = std::move(g.tabs[from]);
+            g.tabs.erase(g.tabs.begin() + static_cast<std::ptrdiff_t>(from));
+            g.tabs.insert(g.tabs.begin() + static_cast<std::ptrdiff_t>(to), std::move(moved));
+            g.tab = fm::after_move(g.tab, from, to);
+            g.drag_tab = to;
+            g.dragged = true;
+            show_tabs(); // the buttons stay where they are; their labels move
+        }
+    } else if (msg == WM_LBUTTONUP && g.dragged) {
+        g.drag_tab.reset();
+        g.dragged = false;
+        ReleaseCapture();
+        SendMessageW(h, BM_SETSTATE, FALSE, 0);
+        return 0; // the end of a drag is not a click on whatever tab lies under this button now
+    } else if (msg == WM_LBUTTONUP || msg == WM_CAPTURECHANGED) {
+        g.drag_tab.reset();
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
+/// The tab buttons as the tabs are now.
+void show_tabs() {
+    while (g.tab_buttons.size() > g.tabs.size()) {
+        DestroyWindow(g.tab_buttons.back());
+        g.tab_buttons.pop_back();
+    }
+    while (g.tab_buttons.size() < g.tabs.size()) {
+        const HWND button = ctl(g.main, L"BUTTON", L"", BS_PUSHBUTTON, 0, kFirstTabId + static_cast<UINT>(g.tab_buttons.size()));
+        set_kind(button, Kind::page);
+        SetWindowSubclass(button, tab_proc, 1, 0);
+        g.tab_buttons.push_back(button);
+    }
+    for (std::size_t i = 0; i < g.tabs.size(); ++i) {
+        set_text(g.tab_buttons[i], fm::tab_label(g.tabs[i].current(), t(Text::fm_this_pc)));
+        set_active(g.tab_buttons[i], i == g.tab);
+    }
+    layout();
+}
+
+void switch_tab(std::size_t to) {
+    if (to >= g.tabs.size()) {
+        return;
+    }
+    g.tab = to;
+    set_text(g.filter, L"");
+    show_place();
+    reload();
 }
 
 void go(const std::wstring& path) {
-    g.history.go(path);
+    g.tabs[g.tab].go(path);
     set_text(g.filter, L"");
     show_place();
     ask(path);
 }
 
 void reload() {
-    ask(g.history.current());
+    ask(g.tabs[g.tab].current());
 }
 
 void take_folder(unsigned number) {
@@ -336,7 +657,7 @@ void take_folder(unsigned number) {
     if (folder->error != 0) {
         os_error(g.main, tf<Text::fm_cannot_open>(folder->path), folder->error);
         if (folder->path != g.shown) { // a place that could not be entered: stay where the window was
-            if (g.history.back()) {
+            if (g.tabs[g.tab].back()) {
                 show_place();
             }
         }
@@ -353,6 +674,7 @@ void take_folder(unsigned number) {
     } else {
         g.icons.clear(); // drives are keyed by name, and "This PC" has other keys than a folder
         g.types.clear();
+        g.own_icons.clear();
         g.watcher = {};
         if (!folder->path.empty()) {
             g.watcher = std::jthread(watch, folder->path, number);
@@ -363,6 +685,7 @@ void take_folder(unsigned number) {
     show_rows(keep);
     if (!same) {
         ListView_EnsureVisible(g.list, 0, FALSE);
+        follow_tree();
     }
 }
 
@@ -399,6 +722,130 @@ void go_typed() {
 
 // ---- commands ----
 
+/// What was done last, newest at the end, for Ctrl+Z. Kept per window, and gone with it.
+std::vector<std::vector<fm::Done>> g_steps;
+
+void remember(std::vector<fm::Done> step) {
+    if (step.empty()) {
+        return;
+    }
+    if (g_steps.size() >= 30) {
+        g_steps.erase(g_steps.begin());
+    }
+    g_steps.push_back(std::move(step));
+}
+
+void undo() {
+    if (g_steps.empty()) {
+        info(g.main, t(Text::fm_undo_nothing));
+        return;
+    }
+    const std::vector<fm::Done> step = std::move(g_steps.back());
+    g_steps.pop_back();
+    if (!fm::can_undo(step)) {
+        info(g.main, t(Text::fm_undo_deleted));
+        return;
+    }
+    std::vector<std::wstring> to_bin;
+    for (const fm::Back& back : fm::undo_of(step)) {
+        if (GetFileAttributesW(back.path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            continue; // gone or renamed since: nothing of ours is left to take back
+        }
+        if (back.kind == fm::Back::Kind::rename) {
+            fm::ops::rename(g.main, back.path, back.target);
+        } else if (back.kind == fm::Back::Kind::move) {
+            fm::ops::move_into(g.main, back.path, back.target);
+        } else {
+            to_bin.push_back(back.path);
+        }
+    }
+    if (!to_bin.empty()) {
+        fm::ops::remove(g.main, to_bin, false); // the Recycle Bin: a copy changed since is not lost
+    }
+    reload();
+}
+
+/// One run of tar.exe, as the worker hands it back.
+struct Packed {
+    DWORD code = 0;
+    std::vector<fm::Done> step;
+};
+bool g_packing = false;
+
+/// Runs tar on a thread of its own: a big archive takes minutes, and the window stays usable meanwhile.
+void pack(std::wstring line, std::wstring made, fm::Done::Kind kind) {
+    if (line.empty()) {
+        return;
+    }
+    if (g_packing) {
+        info(g.main, t(Text::fm_zip_busy));
+        return;
+    }
+    g_packing = true;
+    std::thread([main = g.main, line = std::move(line), made = std::move(made), kind]() mutable {
+        auto result = std::make_unique<Packed>();
+        result->code = ERROR_FILE_NOT_FOUND;
+        STARTUPINFOW start = {sizeof(start)};
+        PROCESS_INFORMATION process = {};
+        if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process)) {
+            const wil::unique_handle thread(process.hThread), ended(process.hProcess);
+            WaitForSingleObject(ended.get(), INFINITE);
+            GetExitCodeProcess(ended.get(), &result->code);
+        } else {
+            result->code = GetLastError();
+        }
+        result->step.push_back({kind, {}, std::move(made)});
+        if (PostMessageW(main, kPacked, 0, reinterpret_cast<LPARAM>(result.get()))) {
+            (void)result.release(); // the window deletes it
+        }
+    }).detach();
+}
+
+std::wstring tar_exe() {
+    wchar_t system[MAX_PATH] = {};
+    const UINT n = GetSystemDirectoryW(system, MAX_PATH);
+    return n > 0 && n < MAX_PATH ? fm::join(system, L"tar.exe") : std::wstring();
+}
+
+bool exists(const std::wstring& path) {
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+std::vector<std::wstring> selected_names() {
+    std::vector<std::wstring> names;
+    for (const std::size_t row : selected_rows()) {
+        if (const fm::Entry* entry = entry_at(row)) {
+            names.push_back(entry->name);
+        }
+    }
+    return names;
+}
+
+void zip_selected() {
+    const std::vector<std::wstring> names = selected_names();
+    if (names.empty() || g.shown.empty()) {
+        return;
+    }
+    const std::wstring name = fm::free_name(fm::zip_stem(names, g.shown) + L".zip", [](const std::wstring& candidate) { return exists(fm::join(g.shown, candidate)); });
+    const std::wstring zip = fm::join(g.shown, name);
+    pack(fm::zip_command(tar_exe(), zip, g.shown, names), zip, fm::Done::Kind::copied);
+}
+
+void unzip_selected() {
+    const std::vector<std::wstring> names = selected_names();
+    if (names.size() != 1 || g.shown.empty()) {
+        return;
+    }
+    // into a folder of its own, named after the archive: its files never land among those already here
+    const std::wstring name = fm::free_name(fm::stem_of(names.front()), [](const std::wstring& candidate) { return exists(fm::join(g.shown, candidate)); });
+    const std::wstring into = fm::join(g.shown, name);
+    if (!CreateDirectoryW(into.c_str(), nullptr)) {
+        os_error(g.main, into, GetLastError());
+        return;
+    }
+    pack(fm::unzip_command(tar_exe(), fm::join(g.shown, names.front()), into), into, fm::Done::Kind::made);
+}
+
 void rename_selected() {
     const std::vector<std::size_t> picked = selected_rows();
     const fm::Entry* entry = picked.size() == 1 ? entry_at(picked[0]) : nullptr;
@@ -415,6 +862,7 @@ void rename_selected() {
         return;
     }
     if (fm::ops::rename(g.main, fm::join(g.shown, old_name), *name)) {
+        remember({{fm::Done::Kind::renamed, fm::join(g.shown, old_name), fm::join(g.shown, *name)}});
         reload();
     }
 }
@@ -435,6 +883,7 @@ void new_folder() {
         return;
     }
     if (fm::ops::new_folder(g.main, g.shown, *name)) {
+        remember({{fm::Done::Kind::made, {}, fm::join(g.shown, *name)}});
         reload();
     }
 }
@@ -463,10 +912,36 @@ void copy_paths() {
 void command(UINT id) {
     const std::vector<std::wstring> paths = selected_paths();
     const bool in_folder = !g.shown.empty(); // "This PC" lists drives: nothing there is cut, renamed or deleted
+    if (id >= kFirstTabId && id < kFirstTabId + g.tabs.size()) {
+        switch_tab(id - kFirstTabId);
+        return;
+    }
     switch (id) {
+    case kOpenWith:
+        if (paths.size() == 1 && in_folder) {
+            fm::ops::open_with(g.main, paths.front());
+        }
+        break;
+    case kPlusId:
+    case kNewTab:
+        // a new tab starts where this one is, as a second look at the same folder
+        g.tabs.insert(g.tabs.begin() + static_cast<std::ptrdiff_t>(g.tab) + 1, fm::History(g.tabs[g.tab].current()));
+        switch_tab(g.tab + 1);
+        break;
+    case kCloseTab:
+        if (g.tabs.size() == 1) {
+            DestroyWindow(g.main); // the last tab takes the window with it
+            break;
+        }
+        g.tabs.erase(g.tabs.begin() + static_cast<std::ptrdiff_t>(g.tab));
+        switch_tab(fm::after_close(g.tab, g.tab, g.tabs.size() + 1));
+        break;
+    case kNextTab:
+        switch_tab((g.tab + 1) % g.tabs.size());
+        break;
     case kBackId:
     case kBack:
-        if (g.history.back()) {
+        if (g.tabs[g.tab].back()) {
             set_text(g.filter, L"");
             show_place();
             reload();
@@ -474,7 +949,7 @@ void command(UINT id) {
         break;
     case kForwardId:
     case kForward:
-        if (g.history.forward()) {
+        if (g.tabs[g.tab].forward()) {
             set_text(g.filter, L"");
             show_place();
             reload();
@@ -482,7 +957,7 @@ void command(UINT id) {
         break;
     case kUpId:
     case kUp:
-        if (const auto parent = fm::parent_of(g.history.current())) {
+        if (const auto parent = fm::parent_of(g.tabs[g.tab].current())) {
             go(*parent);
         }
         break;
@@ -499,9 +974,17 @@ void command(UINT id) {
     case kRefresh:
         reload();
         break;
+    case kMoreId: {
+        RECT at = {};
+        GetWindowRect(g.more, &at);
+        popup(g.more_menu, g.main, at.left, at.bottom + px(2));
+        break;
+    }
     case kHidden:
         g.show_hidden = !g.show_hidden;
-        CheckMenuItem(GetMenu(g.main), kHidden, MF_BYCOMMAND | (g.show_hidden ? MF_CHECKED : MF_UNCHECKED));
+        for (const HMENU menu : {g.menu, g.more_menu}) {
+            CheckMenuItem(menu, kHidden, MF_BYCOMMAND | (g.show_hidden ? MF_CHECKED : MF_UNCHECKED));
+        }
         show_rows({});
         break;
     case kOpen:
@@ -515,8 +998,8 @@ void command(UINT id) {
     case kNewWindow: {
         wchar_t exe[MAX_PATH * 2] = {};
         if (GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe))) != 0) {
-            const std::wstring argument = L"\"" + g.history.current() + (g.history.current().ends_with(L'\\') ? L"\\\"" : L"\"");
-            ShellExecuteW(g.main, nullptr, exe, g.history.current().empty() ? nullptr : argument.c_str(), nullptr, SW_SHOWNORMAL);
+            const std::wstring argument = L"\"" + g.tabs[g.tab].current() + (g.tabs[g.tab].current().ends_with(L'\\') ? L"\\\"" : L"\"");
+            ShellExecuteW(g.main, nullptr, exe, g.tabs[g.tab].current().empty() ? nullptr : argument.c_str(), nullptr, SW_SHOWNORMAL);
         }
         break;
     }
@@ -530,9 +1013,30 @@ void command(UINT id) {
         }
         break;
     case kPaste:
-        if (in_folder && fm::ops::paste(g.main, g.shown)) {
-            reload();
+        if (in_folder) {
+            std::vector<fm::ops::Pasted> arrived;
+            const bool pasted = fm::ops::paste(g.main, g.shown, &arrived);
+            std::vector<fm::Done> step;
+            for (fm::ops::Pasted& one : arrived) {
+                // what lies inside a pasted folder comes and goes with it
+                if (const auto home = fm::parent_of(one.to); home && fm::same_folder(*home, g.shown)) {
+                    step.push_back({one.moved ? fm::Done::Kind::moved : fm::Done::Kind::copied, std::move(one.from), std::move(one.to)});
+                }
+            }
+            remember(std::move(step));
+            if (pasted || !arrived.empty()) {
+                reload();
+            }
         }
+        break;
+    case kUndo:
+        undo();
+        break;
+    case kZip:
+        zip_selected();
+        break;
+    case kUnzip:
+        unzip_selected();
         break;
     case kSelectAll:
         ListView_SetItemState(g.list, -1, LVIS_SELECTED, LVIS_SELECTED);
@@ -543,6 +1047,7 @@ void command(UINT id) {
     case kDelete:
     case kDeleteForGood:
         if (in_folder && !paths.empty() && fm::ops::remove(g.main, paths, id == kDeleteForGood)) {
+            remember({{fm::Done::Kind::removed, paths.front(), {}}}); // Ctrl+Z now must not undo what came before it
             reload();
         }
         break;
@@ -573,6 +1078,10 @@ void context_menu(POINT at) {
     };
     if (picked == 1) {
         offer(Text::fm_m_open, kOpen);
+        const fm::Entry* entry = entry_at(selected_rows().front());
+        if (in_folder && entry != nullptr && !entry->folder) {
+            offer(Text::fm_m_open_with, kOpenWith);
+        }
     }
     if (picked > 0 && in_folder) {
         offer(Text::fm_m_cut, kCut);
@@ -589,6 +1098,16 @@ void context_menu(POINT at) {
     }
     if (picked > 0 && in_folder) {
         offer(Text::fm_m_delete, kDelete);
+        offer(Text::fm_m_zip, kZip);
+    }
+    if (picked == 1 && in_folder) {
+        const fm::Entry* entry = entry_at(selected_rows().front());
+        if (entry != nullptr && !entry->folder && fm::extension_of(entry->name) == L"zip") {
+            offer(Text::fm_m_unzip, kUnzip);
+        }
+    }
+    if (picked == 0 && in_folder && !g_steps.empty()) {
+        offer(Text::fm_m_undo, kUndo);
     }
     if (picked == 0 && in_folder) {
         offer(Text::fm_m_new_folder, kNewFolder);
@@ -636,6 +1155,8 @@ LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
             id = kPaste;
         } else if (control && wp == L'A') {
             id = kSelectAll;
+        } else if (control && wp == L'Z') {
+            id = kUndo;
         } else if (control && shift && wp == L'N') {
             id = kNewFolder;
         } else if (control && wp == L'N') {
@@ -681,11 +1202,29 @@ LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
     return DefSubclassProc(h, msg, wp, lp);
 }
 
+/// The Windows 11 look has a bar of commands with pictures where the other looks have the menu bar.
+void show_chrome() {
+    const bool bar = is_fluent(current_style());
+    g.bar = bar;
+    for (const HWND button : g.tools) {
+        ShowWindow(button, bar ? SW_SHOW : SW_HIDE);
+    }
+    ShowWindow(g.more, bar ? SW_SHOW : SW_HIDE);
+    ShowWindow(g.refresh, bar ? SW_SHOW : SW_HIDE);
+    if (bar && GetMenu(g.main) != nullptr) {
+        SetMenu(g.main, nullptr);
+    } else if (!bar && GetMenu(g.main) == nullptr) {
+        show_menu(g.main, g.menu);
+    }
+    layout();
+}
+
 void create(HWND h) {
     g.main = h;
     hook_theme(h);
     const Menu menus[] = {
-        {std::wstring(t(Text::fm_m_file)), {{kNewFolder, std::wstring(t(Text::fm_m_new_folder)) + L"\tCtrl+Shift+N"}, {kNewWindow, std::wstring(t(Text::fm_m_new_window)) + L"\tCtrl+N"},
+        {std::wstring(t(Text::fm_m_file)), {{kNewFolder, std::wstring(t(Text::fm_m_new_folder)) + L"\tCtrl+Shift+N"}, {kNewTab, std::wstring(t(Text::fm_m_new_tab)) + L"\tCtrl+T"}, {kCloseTab, std::wstring(t(Text::fm_m_close_tab)) + L"\tCtrl+W"},
+            {kNewWindow, std::wstring(t(Text::fm_m_new_window)) + L"\tCtrl+N"},
             {0, {}}, {kProperties, std::wstring(t(Text::fm_m_properties)) + L"\tAlt+Enter"}, {0, {}}, {kClose, std::wstring(t(Text::fm_m_close)) + L"\tAlt+F4"}}},
         {std::wstring(t(Text::fm_m_edit)), {{kCut, std::wstring(t(Text::fm_m_cut)) + L"\tCtrl+X"}, {kCopy, std::wstring(t(Text::fm_m_copy)) + L"\tCtrl+C"},
             {kPaste, std::wstring(t(Text::fm_m_paste)) + L"\tCtrl+V"}, {kCopyPath, std::wstring(t(Text::fm_m_copy_path)) + L"\tCtrl+Shift+C"}, {0, {}},
@@ -695,17 +1234,23 @@ void create(HWND h) {
         {std::wstring(t(Text::fm_m_go)), {{kBack, std::wstring(t(Text::fm_m_back)) + L"\tAlt+Left"}, {kForward, std::wstring(t(Text::fm_m_forward)) + L"\tAlt+Right"},
             {kUp, std::wstring(t(Text::fm_m_up)) + L"\tBackspace"}, {0, {}}, {kThisPc, std::wstring(t(Text::fm_this_pc))}, {kHome, std::wstring(t(Text::fm_m_home))}}},
     };
-    set_menu(h, menus);
+    g.menu = make_menu(menus);
+    const Menu rest[] = {{L"", {{kNewTab, std::wstring(t(Text::fm_m_new_tab)) + L"\tCtrl+T"}, {kCloseTab, std::wstring(t(Text::fm_m_close_tab)) + L"\tCtrl+W"},
+        {kNewWindow, std::wstring(t(Text::fm_m_new_window)) + L"\tCtrl+N"}, {0, {}}, {kSelectAll, std::wstring(t(Text::fm_m_select_all)) + L"\tCtrl+A"},
+        {kCopyPath, std::wstring(t(Text::fm_m_copy_path)) + L"\tCtrl+Shift+C"}, {kProperties, std::wstring(t(Text::fm_m_properties)) + L"\tAlt+Enter"}, {0, {}},
+        {kHidden, std::wstring(t(Text::fm_m_hidden))}, {0, {}}, {kThisPc, std::wstring(t(Text::fm_this_pc))}, {kHome, std::wstring(t(Text::fm_m_home))}}}};
+    g.more_menu = GetSubMenu(make_menu(rest), 0); // the bar around it lives as long as the program
     g.back = ctl(h, L"BUTTON", L"\x2190", WS_TABSTOP, 0, kBackId);
     g.forward = ctl(h, L"BUTTON", L"\x2192", WS_TABSTOP, 0, kForwardId);
     g.up = ctl(h, L"BUTTON", L"\x2191", WS_TABSTOP, 0, kUpId);
     for (const HWND button : {g.back, g.forward, g.up}) {
         set_kind(button, Kind::flat);
+        set_glyph(button, button == g.back ? L'\xE72B' : button == g.forward ? L'\xE72A' : L'\xE74A');
     }
-    g.address = ctl(h, L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 0, kAddressId);
-    g.filter = ctl(h, L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 0, kFilterId);
+    g.address = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kAddressId);
+    g.filter = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kFilterId);
     SendMessageW(g.filter, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::fm_filter).data()));
-    const Column columns[] = {{std::wstring(t(Text::fm_col_name)), 400}, {std::wstring(t(Text::fm_col_date)), 150}, {std::wstring(t(Text::fm_col_type)), 190},
+    const Column columns[] = {{std::wstring(t(Text::fm_col_name)), 320}, {std::wstring(t(Text::fm_col_date)), 150}, {std::wstring(t(Text::fm_col_type)), 170},
         {std::wstring(t(Text::fm_col_size)), 200, true}};
     g.list = virtual_list(h, kListId, columns);
     // the system's icon list is shared by every program: the list must not destroy it
@@ -714,14 +1259,50 @@ void create(HWND h) {
     const auto system_icons = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L"C:\\", FILE_ATTRIBUTE_DIRECTORY, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES));
     ListView_SetImageList(g.list, system_icons, LVSIL_SMALL);
     g.status = ctl(h, L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 0, kStatusId);
+    g.plus = ctl(h, L"BUTTON", L"+", BS_PUSHBUTTON, 0, kPlusId);
+    set_kind(g.plus, Kind::flat);
+    set_glyph(g.plus, L'\xE710');
+    g.refresh = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, kRefresh);
+    set_kind(g.refresh, Kind::flat);
+    set_glyph(g.refresh, L'\xE72C');
+    for (std::size_t i = 0; i < std::size(kTools); ++i) {
+        g.tools[i] = ctl(h, L"BUTTON", t(kTools[i].name), WS_TABSTOP, 0, kTools[i].id);
+        set_kind(g.tools[i], Kind::command);
+        set_glyph(g.tools[i], kTools[i].glyph);
+    }
+    g.more = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, kMoreId);
+    set_kind(g.more, Kind::command);
+    set_glyph(g.more, L'\xE712');
+    set_tip(g.back, t(Text::fm_m_back));
+    set_tip(g.forward, t(Text::fm_m_forward));
+    set_tip(g.up, t(Text::fm_m_up));
+    set_tip(g.refresh, t(Text::fm_m_refresh));
+    set_tip(g.plus, t(Text::fm_m_new_tab));
+    set_tip(g.more, t(Text::ui_more));
+    g.tree = tree(h, kTreeId);
+    fill_tree();
     SetWindowSubclass(g.list, list_proc, 1, 0);
     SetWindowSubclass(g.address, edit_proc, 1, 0);
     SetWindowSubclass(g.filter, edit_proc, 1, 0);
     attach_theme(h);
+    show_chrome();
     g.reader = std::jthread(read);
+    g.side = std::jthread(side_work);
+    fm::ops::accept_drops(g.list, [] { return g.shown; }); // "This PC" has no folder: nothing can be dropped on the drives
 }
 
 void notify(const NMHDR* n) {
+    if (n->idFrom == kTreeId) {
+        const auto* change = reinterpret_cast<const NMTREEVIEWW*>(n);
+        if (n->code == TVN_ITEMEXPANDINGW && change->action == TVE_EXPAND) {
+            open_node(change->itemNew.hItem);
+        } else if (n->code == TVN_SELCHANGEDW && change->action != TVC_UNKNOWN) { // picked by the person, not by the program
+            if (const Node* node = node_of(change->itemNew.hItem)) {
+                go(std::wstring(node->path)); // a copy: reading the folder may grow g.nodes
+            }
+        }
+        return;
+    }
     if (n->idFrom != kListId) {
         return;
     }
@@ -751,6 +1332,10 @@ void notify(const NMHDR* n) {
             }
         }
         show_rows(keep);
+    } else if (n->code == LVN_BEGINDRAG) {
+        if (!g.shown.empty()) { // drives are not dragged anywhere
+            fm::ops::drag(g.main, selected_paths());
+        }
     } else if (n->code == NM_DBLCLK) {
         const auto* click = reinterpret_cast<const NMITEMACTIVATE*>(n);
         if (click->iItem >= 0) {
@@ -765,7 +1350,49 @@ void notify(const NMHDR* n) {
     }
 }
 
+/// The Windows 11 look: tabs, then the way and the address, then the bar of commands, each a little higher than in the other looks.
+void lay_out_fluent(int width, int height) {
+    const int strip = px(40), way = px(44), tools = px(44), bar = strip + way + tools, foot = px(28), button = px(36), filter = std::min(px(260), width / 4);
+    const int plus = px(32), count = static_cast<int>(g.tab_buttons.size());
+    const int each = tab_width();
+    for (int i = 0; i < count; ++i) {
+        place(g.tab_buttons[static_cast<std::size_t>(i)], px(8) + i * each, px(6), each - px(2), strip - px(8));
+    }
+    place(g.plus, px(8) + count * each, px(6), plus, strip - px(8));
+    int x = px(8);
+    for (const HWND step : {g.back, g.forward, g.up, g.refresh}) {
+        place(step, x, strip + px(6), button, px(32));
+        x += button + px(2);
+    }
+    place(g.address, x + px(8), strip + px(9), std::max(width - x - px(24) - filter, px(40)), px(26));
+    place(g.filter, width - px(8) - filter, strip + px(9), filter, px(26));
+    // the commands that do not fit are left out: the right-click menu and the keys still have them
+    std::vector<int> widths;
+    for (const HWND tool : g.tools) {
+        widths.push_back(command_width(tool));
+    }
+    const int more = command_width(g.more), gap = px(2);
+    const std::size_t shown = fitting(widths, width - px(16) - more - gap, gap, 0);
+    x = px(8);
+    for (std::size_t i = 0; i < std::size(g.tools); ++i) {
+        ShowWindow(g.tools[i], i < shown ? SW_SHOW : SW_HIDE);
+        if (i < shown) {
+            place(g.tools[i], x, strip + way + px(4), widths[i], px(34));
+            x += widths[i] + gap;
+        }
+    }
+    place(g.more, x, strip + way + px(4), more, px(34));
+    const int tree = std::min(px(250), width / 3);
+    place(g.tree, 0, bar, tree, std::max(height - bar - foot, 0));
+    place(g.list, tree, bar, width - tree, std::max(height - bar - foot, 0));
+    place(g.status, px(14), height - foot, std::max(width - px(28), 0), foot);
+}
+
 LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == settings_message() && msg != 0) {
+        show_chrome(); // the theme has the new colours already; the bar of commands and the menu change places
+        return 0;
+    }
     switch (msg) {
     case WM_CREATE:
         create(h);
@@ -773,13 +1400,26 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE: {
         const SIZE c = client(h);
         const int width = static_cast<int>(c.cx), height = static_cast<int>(c.cy);
-        const int bar = px(36), foot = px(24), button = px(32), filter = std::min(px(220), width / 4);
-        place(g.back, px(4), px(4), button, px(28));
-        place(g.forward, px(4) + button, px(4), button, px(28));
-        place(g.up, px(4) + button * 2, px(4), button, px(28));
-        place(g.address, px(10) + button * 3, px(6), std::max(width - px(20) - button * 3 - filter, px(40)), px(24));
-        place(g.filter, width - px(4) - filter, px(6), filter, px(24));
-        place(g.list, 0, bar, width, std::max(height - bar - foot, 0));
+        if (g.bar) {
+            lay_out_fluent(width, height);
+            return 0;
+        }
+        const int strip = px(32), bar = strip + px(36), foot = px(24), button = px(32), filter = std::min(px(220), width / 4);
+        // the tabs share the strip; many tabs get narrower ones
+        const int plus = px(30), count = static_cast<int>(g.tab_buttons.size());
+        const int each = tab_width();
+        for (int i = 0; i < count; ++i) {
+            place(g.tab_buttons[static_cast<std::size_t>(i)], px(4) + i * each, px(4), each - px(2), strip - px(6));
+        }
+        place(g.plus, px(4) + count * each, px(4), plus, strip - px(6));
+        place(g.back, px(4), strip + px(4), button, px(28));
+        place(g.forward, px(4) + button, strip + px(4), button, px(28));
+        place(g.up, px(4) + button * 2, strip + px(4), button, px(28));
+        place(g.address, px(10) + button * 3, strip + px(6), std::max(width - px(20) - button * 3 - filter, px(40)), px(24));
+        place(g.filter, width - px(4) - filter, strip + px(6), filter, px(24));
+        const int tree = std::min(px(230), width / 3);
+        place(g.tree, 0, bar, tree, std::max(height - bar - foot, 0));
+        place(g.list, tree, bar, width - tree, std::max(height - bar - foot, 0));
         place(g.status, px(8), height - foot, std::max(width - px(16), 0), foot);
         return 0;
     }
@@ -795,8 +1435,25 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 show_rows({});
             }
         } else if (LOWORD(wp) != kAddressId) {
+            if (lp != 0 && LOWORD(wp) != kMoreId) {
+                SetFocus(g.list); // a button keeps no focus: the keys go on working on the files
+            }
             command(LOWORD(wp));
         }
+        return 0;
+    case kPacked: {
+        const std::unique_ptr<Packed> result(reinterpret_cast<Packed*>(lp));
+        g_packing = false;
+        if (result->code != 0) {
+            info(h, tf<Text::fm_zip_failed>(result->code));
+        } else {
+            remember(result->step);
+        }
+        reload();
+        return 0;
+    }
+    case kSide:
+        take_side();
         return 0;
     case kLoaded:
         take_folder(static_cast<unsigned>(wp));
@@ -811,6 +1468,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_DESTROY:
+        fm::ops::refuse_drops(g.list);
+        if (g.menu != nullptr && GetMenu(h) != g.menu) {
+            DestroyMenu(g.menu); // the one in the window goes with it
+        }
+        g.side.request_stop();
+        g.side_wake.notify_all();
         g.watcher = {};
         g.reader.request_stop();
         g.wake.notify_all();
@@ -829,19 +1492,20 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         return 1;
     }
     const auto ole = wil::scope_exit([] { OleUninitialize(); });
-    const HWND main = window(L"WinCppFiles", t(Text::fm_title), 1000, 640, window_proc);
+    const HWND main = window(L"WinCppFiles", t(Text::fm_title), 1180, 680, window_proc);
     if (main == nullptr) {
         return 1;
     }
     // wincpp-files [folder]: without one, or with one that is no path, "This PC"
     const auto start = fm::typed_path(arguments != nullptr ? arguments : L"");
     if (start) {
-        g.history = fm::History(*start);
+        g.tabs[g.tab] = fm::History(*start);
     }
     show_place();
     reload();
-    const Key keys[] = {{false, VK_F5, kRefresh}};
+    const Key keys[] = {{false, VK_F5, kRefresh}, {true, L'T', kNewTab}, {true, L'W', kCloseTab}, {true, VK_TAB, kNextTab}};
     const int code = run(main, keys);
     g.reader = {};
+    g.side = {};
     return code;
 }

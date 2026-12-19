@@ -29,6 +29,13 @@ std::string_view style_name(Style style) noexcept;
 Style parse_style(std::string_view name) noexcept;
 /// Square corners everywhere.
 bool is_square(Style style) noexcept;
+/// The look of Windows 11: flat surfaces, small corners, a mark of the accent colour on what is chosen.
+bool is_fluent(Style style) noexcept;
+/// How round buttons and cards are, in logical pixels.
+int control_radius(Style style) noexcept;
+int card_radius(Style style) noexcept;
+/// The style of a PC whose settings file names none: Windows 11's, light or dark as Windows' apps are.
+Style default_style(bool windows_light) noexcept;
 /// Dark text on a light background.
 bool is_light(Style style) noexcept;
 std::wstring_view font_face(Style style) noexcept;
@@ -43,6 +50,9 @@ struct Palette {
     Colour bg, line, hover, active, accent, text, dim;
 };
 const Palette& palette_of(Style style) noexcept;
+/// The accent of Windows from its "AccentPalette" value (eight colours of four bytes, lightest first): a light
+/// tone for dark windows and a dark one for light windows, as Windows 11 picks them. Nothing for other data.
+std::optional<Colour> accent_from(std::span<const std::uint8_t> accent_palette, bool light) noexcept;
 
 /// Status colours shared by every style.
 inline constexpr Colour kGood = rgb(48, 209, 88), kWarn = rgb(255, 214, 10), kBad = rgb(255, 69, 58);

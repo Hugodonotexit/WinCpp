@@ -1,6 +1,7 @@
 // Mods without Lua and without Windows: a mod file's head, the shortcut it may ask for, what open() may open, and
 // the mod's own memory as it lies on disk.
 #pragma once
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -20,6 +21,10 @@ Head parse_head(std::string_view source);
 
 /// What a mod may be allowed beyond the harmless functions.
 inline constexpr std::string_view kClipboard = "clipboard";
+/// Lets a mod learn which window is in front: its title and its program's name.
+inline constexpr std::string_view kWindows = "windows";
+/// Lets a mod's expand() type its text into whatever program has the keyboard.
+inline constexpr std::string_view kTyping = "typing";
 /// The permissions of `head` this version does not know. A mod that asks for one is not loaded: it was written for
 /// a version that can do more, and half of it would fail later.
 std::vector<std::string> unknown_permissions(const Head& head);
@@ -66,6 +71,39 @@ Review review_of(const Listed& reviewed, std::string_view file_name, std::string
 /// A mod that asks for nothing beyond the harmless functions always runs. One that asks for a permission runs when
 /// the owner reviewed exactly this file, or the user allowed exactly this file: a later edit asks again.
 bool may_run(const Head& head, Review review, bool allowed_by_user) noexcept;
+
+// ---- text expansion ----
+
+/// An abbreviation a mod may ask for: 2 to 32 bytes without spaces or control characters. One letter would fire
+/// in the middle of ordinary words.
+bool valid_abbreviation(std::string_view text) noexcept;
+
+/// The last characters typed, kept only to notice an abbreviation at their end. Never stored or shown anywhere.
+class Typed {
+  public:
+    void type(wchar_t c);
+    void erase();          // Backspace
+    void clear() noexcept; // anything that moves the caret: the characters before it are no longer known
+    /// The longest of the abbreviations the typed text ends with.
+    std::optional<std::size_t> match(const std::vector<std::wstring>& abbreviations) const;
+
+  private:
+    std::wstring last_;
+};
+
+/// One key to press and release: a virtual key (Backspace, Enter, Tab) or a character sent as itself.
+struct Stroke {
+    bool character = false;
+    std::uint16_t code = 0;
+    bool operator==(const Stroke&) const = default;
+};
+/// The keys that replace a typed abbreviation by `text`: one Backspace per character of the abbreviation, then the
+/// text. A line break is Enter, a tab is Tab, other control characters are left out.
+std::vector<Stroke> strokes(std::wstring_view abbreviation, std::wstring_view text);
+
+/// A widget's text as the bar shows it: one line without control characters, at most `max_bytes` of UTF-8, never
+/// cut inside a character.
+std::string one_line(std::string_view text, std::size_t max_bytes);
 
 /// A file name is a mod's name when it ends in ".lua" and the rest is letters, digits, '-', '_', '.' or spaces.
 std::optional<std::string> mod_name(std::string_view file_name);

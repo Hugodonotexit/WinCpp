@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cwctype>
 
 #include <wincpp/utf16.h>
 
@@ -23,6 +24,7 @@ Layout lay_out(int width, int count, int start, int clock, int gap, int min_butt
     Layout out;
     out.start = start;
     out.clock = clock;
+    out.start_at = gap;
     out.first = gap + start + gap;
     const int room = width - out.first - clock - gap;
     if (count <= 0 || room < min_button || min_button <= 0) {
@@ -34,8 +36,16 @@ Layout lay_out(int width, int count, int start, int clock, int gap, int min_butt
     return out;
 }
 
+Layout centred(Layout layout, int width, int gap) noexcept {
+    const int all = layout.start + layout.shown * (layout.button + gap);
+    const int last = width - gap - layout.clock - gap - all; // the furthest right it may start
+    layout.start_at = std::max(std::min((width - all) / 2, last), gap);
+    layout.first = layout.start_at + layout.start + gap;
+    return layout;
+}
+
 Hit hit(const Layout& layout, int width, int gap, int x) noexcept {
-    if (x >= gap && x < gap + layout.start) {
+    if (x >= layout.start_at && x < layout.start_at + layout.start) {
         return {Part::start, 0};
     }
     if (x >= width - gap - layout.clock && x < width - gap) {
@@ -76,15 +86,21 @@ KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, 
     if (vk == kLeftWin || vk == kRightWin) {
         KeyResult out;
         if (!down) {
-            out.mask_win = state.used;
+            const bool tapped = state.win && state.alone && !other_modifiers;
+            out.action = tapped ? KeyAction::start : KeyAction::none;
+            out.mask_win = state.used || tapped;
             state = {};
-        } else {
+        } else if (!state.win) { // a key held down repeats: only the first counts
             state.win = true;
+            state.alone = !other_modifiers;
         }
         return out;
     }
     if (!state.win) {
         return {};
+    }
+    if (down) {
+        state.alone = false;
     }
     const KeyAction wanted = vk == 'R' && can_run ? KeyAction::run : vk == 'I' && can_settings ? KeyAction::settings : KeyAction::none;
     if (!down) {
@@ -337,6 +353,144 @@ std::optional<unsigned long> watched_process(std::wstring_view arguments) {
         id = id * 10 + static_cast<unsigned>(c - L'0');
     }
     return id == 0 || id > 0xFFFFFFFFULL ? std::nullopt : std::optional<unsigned long>(static_cast<unsigned long>(id));
+}
+
+} // namespace wincpp::taskbar
+
+namespace wincpp::taskbar {
+
+namespace {
+
+std::wstring folded(std::wstring_view text) {
+    std::wstring out(text);
+    for (wchar_t& c : out) {
+        c = static_cast<wchar_t>(std::towlower(c));
+    }
+    return out;
+}
+
+std::vector<std::wstring> words_of(std::wstring_view text) {
+    std::vector<std::wstring> words;
+    std::wstring word;
+    for (const wchar_t c : folded(text)) {
+        if (c == L' ' || c == L'\t') {
+            if (!word.empty()) {
+                words.push_back(std::move(word));
+                word.clear();
+            }
+        } else {
+            word += c;
+        }
+    }
+    if (!word.empty()) {
+        words.push_back(std::move(word));
+    }
+    return words;
+}
+
+} // namespace
+
+std::wstring program_name(std::wstring_view file_name) {
+    const std::wstring low = folded(file_name);
+    for (const std::wstring_view extension : {std::wstring_view(L".lnk"), std::wstring_view(L".url"), std::wstring_view(L".appref-ms")}) {
+        if (low.size() > extension.size() && low.ends_with(extension)) {
+            return std::wstring(file_name.substr(0, file_name.size() - extension.size()));
+        }
+    }
+    return std::wstring(file_name);
+}
+
+bool start_worthy(std::wstring_view file_name) {
+    const std::wstring low = folded(file_name);
+    if (!low.ends_with(L".lnk") && !low.ends_with(L".appref-ms")) {
+        return false; // ".url": a link to a web site; anything else is no shortcut
+    }
+    for (const std::wstring_view word : {std::wstring_view(L"uninstall"), std::wstring_view(L"readme"), std::wstring_view(L"read me"), std::wstring_view(L"release notes"),
+             std::wstring_view(L"license"), std::wstring_view(L"documentation"), std::wstring_view(L"website"), std::wstring_view(L"web site"), std::wstring_view(L"help")}) {
+        if (low.find(word) != std::wstring::npos) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<Program> arrange_programs(std::vector<Program> own, std::vector<Program> shared) {
+    own.insert(own.end(), std::make_move_iterator(shared.begin()), std::make_move_iterator(shared.end()));
+    // stable: of equal names the user's own, which came first, stays first and is the one kept
+    std::stable_sort(own.begin(), own.end(), [](const Program& a, const Program& b) { return folded(a.name) < folded(b.name); });
+    own.erase(std::unique(own.begin(), own.end(), [](const Program& a, const Program& b) { return folded(a.name) == folded(b.name); }), own.end());
+    return own;
+}
+
+std::vector<std::size_t> find_programs(const std::vector<Program>& programs, std::wstring_view typed) {
+    const std::vector<std::wstring> words = words_of(typed);
+    std::vector<std::size_t> first, rest;
+    for (std::size_t i = 0; i < programs.size(); ++i) {
+        const std::wstring name = folded(programs[i].name);
+        if (!std::all_of(words.begin(), words.end(), [&name](const std::wstring& word) { return name.find(word) != std::wstring::npos; })) {
+            continue;
+        }
+        (!words.empty() && name.starts_with(words.front()) ? first : rest).push_back(i);
+    }
+    first.insert(first.end(), rest.begin(), rest.end());
+    return first;
+}
+
+std::optional<std::size_t> grid_at(int x, int y, int cell_w, int cell_h, std::size_t columns, std::size_t count) noexcept {
+    if (x < 0 || y < 0 || cell_w <= 0 || cell_h <= 0 || columns == 0) {
+        return std::nullopt;
+    }
+    const std::size_t column = static_cast<std::size_t>(x / cell_w), row = static_cast<std::size_t>(y / cell_h);
+    if (column >= columns || row > count / columns) {
+        return std::nullopt;
+    }
+    const std::size_t index = row * columns + column;
+    return index < count ? std::optional<std::size_t>(index) : std::nullopt;
+}
+
+std::optional<std::size_t> grid_step(std::size_t at, Step step, std::size_t columns, std::size_t count) noexcept {
+    if (columns == 0 || at >= count) {
+        return std::nullopt;
+    }
+    switch (step) {
+    case Step::left: return at > 0 ? at - 1 : at;
+    case Step::right: return at + 1 < count ? at + 1 : at;
+    case Step::up: return at >= columns ? std::optional<std::size_t>(at - columns) : std::nullopt;
+    case Step::down:
+        if (at + columns < count) {
+            return at + columns;
+        }
+        return at / columns < (count - 1) / columns ? std::optional<std::size_t>(count - 1) : std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::size_t grid_rows(std::size_t count, std::size_t columns, std::size_t most) noexcept {
+    return columns == 0 ? 0 : std::min((count + columns - 1) / columns, most);
+}
+
+Box menu_place(const Box& bar, const Box& screen, int width, int height, std::optional<long> middle) noexcept {
+    const long w = std::min<long>(std::max(width, 1), std::max<long>(screen.right - screen.left, 1));
+    const long h = std::min<long>(std::max(height, 1), std::max<long>(screen.bottom - screen.top, 1));
+    const bool low = bar.top + bar.bottom >= screen.top + screen.bottom;
+    long top = low ? bar.top - h : bar.bottom;
+    top = std::clamp(top, screen.top, screen.bottom - h);
+    const long left = std::clamp(middle ? *middle - w / 2 : bar.left, screen.left, screen.right - w);
+    return {left, top, left + w, top + h};
+}
+
+} // namespace wincpp::taskbar
+
+namespace wincpp::taskbar {
+
+Box dock_place(const Box& strip, int wanted_width, int gap) noexcept {
+    const long room = strip.right - strip.left, margin = std::max(gap, 0);
+    if (room <= 2 * margin || strip.bottom - strip.top <= margin) {
+        return strip; // no room to float in
+    }
+    const long width = std::clamp<long>(wanted_width, std::min(room / 4, room - 2 * margin), room - 2 * margin);
+    const long left = strip.left + (room - width) / 2;
+    return {left, strip.top, left + width, strip.bottom - margin};
 }
 
 } // namespace wincpp::taskbar

@@ -8,7 +8,8 @@ Copy the `.lua` file into `%APPDATA%\WinCpp\mods\` (create the folder if it is n
 changed files the next time it opens. Delete the file to remove the mod.
 
 Nobody has reviewed a mod for you: read a file before you copy it. What a mod can do is limited to the functions
-below, but a mod with the `clipboard` permission reads what you copy.
+below, but a mod with the `clipboard` permission reads what you copy, one with the `windows` permission learns
+which window you work in, and one with the `typing` permission types text into the program you are in.
 
 Check a file without installing it:
 
@@ -50,6 +51,11 @@ the blocks; the blocks run later.
 | `search(function(q) ... end)` | for every text typed into the card. Return nothing, a text, a row, or a list of up to 5 of them |
 | `hotkey("Win+Shift+D", function() ... end)` | on a global shortcut. It needs Ctrl, Alt or Win, and cannot be one Windows uses itself |
 | `every(60, function() ... end)` | again and again, that many seconds apart (1 to 86400) |
+| `on("clipboard", function(text) ... end)` | when text is copied anywhere (not by the mod itself). Needs the `clipboard` permission |
+| `on("window", function(title, program) ... end)` | when another window comes to the front: its title and its program's file name, as in `"notepad.exe"`. Needs the `windows` permission |
+| `on("battery", function(percent, charging) ... end)` | when the battery's charge or the power cable changes. No permission |
+| `expand(":sig", "Best regards")`, `expand(";date", function() return today() end)` | when the abbreviation is typed in any program: it is rubbed out and the text typed in its place. Needs the `typing` permission |
+| `widget(30, function() return "text" end)` | every that many seconds (1 to 3600): the text shows on the WinCpp taskbar, left of the tray. One line, up to 60 bytes. No permission |
 
 A row is a table: `{ title = "...", subtitle = "...", copy = "text" }` copies on Enter,
 `{ title = "...", open = "https://..." }` opens.
@@ -72,7 +78,16 @@ A row is a table: `{ title = "...", subtitle = "...", copy = "text" }` copies on
 - Lua 5.5 with the `string`, `table`, `math` and `utf8` libraries. There is no `io`, `os`, `require`, `debug` or
   coroutine library, and no way to load other code. Note that `load` here is the mod's memory, not Lua's compiler.
 - A block has 2 seconds to finish, a `search` block a quarter of a second. One that takes longer is stopped.
-- A mod has 32 MB of memory, 50 commands, 20 shortcuts and 20 timers.
+- A mod has 32 MB of memory, 50 commands, 20 shortcuts, 20 timers and 8 `on` blocks per event.
+- A mod has 50 abbreviations and 4 widgets. An abbreviation is 2 to 32 characters without spaces; its text is at
+  most 4000 bytes. Pick ones that no word ends in (`:sig`, not `sig`).
+- While any mod has an abbreviation, the card watches the keyboard to see whether the last characters typed end in
+  one. They stay in memory, a few dozen at most; they are never stored, shown, or given to a mod: a mod learns only
+  that its own abbreviation was typed. Mouse clicks are watched for the same time, only to know that the caret may
+  have moved: a click makes the card forget what was typed.
+- An `on` block hears of changes only: the same text copied twice, or the same window again, is told once. While
+  the mods are busy, only the latest news of each kind is kept. The search card must be running (it is, from
+  sign-in on, once installed).
 - A mod that asks for a permission this version does not know is not loaded.
 - A mod that asks for a permission runs only when it is **reviewed** or **allowed by you**:
   - Reviewed: the file's SHA-256 is in `reviewed.txt`, the list the owner signs after reading each mod

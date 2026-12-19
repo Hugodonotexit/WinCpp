@@ -6,6 +6,8 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 
+#include <wrl/implements.h>
+
 #include <wil/com.h>
 #include <wil/resource.h>
 
@@ -67,7 +69,10 @@ bool new_folder(HWND owner, const std::wstring& folder, const std::wstring& name
     return op && into && SUCCEEDED(op->NewItem(into.get(), FILE_ATTRIBUTE_DIRECTORY, name.c_str(), nullptr, nullptr)) && perform(*op);
 }
 
-bool to_clipboard(std::span<const std::wstring> paths, bool cut) {
+namespace {
+
+/// The files as the shell's data object: what the clipboard and a drag both carry.
+wil::com_ptr<IDataObject> data_of(std::span<const std::wstring> paths) {
     std::vector<PCIDLIST_ABSOLUTE> ids;
     const auto free_ids = wil::scope_exit([&ids] {
         for (const PCIDLIST_ABSOLUTE id : ids) {
@@ -80,12 +85,85 @@ bool to_clipboard(std::span<const std::wstring> paths, bool cut) {
             ids.push_back(id);
         }
     }
-    if (ids.empty()) {
-        return false;
-    }
     wil::com_ptr<IShellItemArray> items;
     wil::com_ptr<IDataObject> data;
-    if (FAILED(SHCreateShellItemArrayFromIDLists(static_cast<UINT>(ids.size()), ids.data(), &items)) || FAILED(items->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data)))) {
+    if (ids.empty() || FAILED(SHCreateShellItemArrayFromIDLists(static_cast<UINT>(ids.size()), ids.data(), &items)) ||
+        FAILED(items->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data)))) {
+        return nullptr;
+    }
+    return data;
+}
+
+/// Hands every drop on to the drop target the shell has for the folder shown.
+class FolderDrop : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDropTarget> {
+  public:
+    explicit FolderDrop(std::function<std::wstring()> folder) : folder_(std::move(folder)) {}
+
+    IFACEMETHODIMP DragEnter(IDataObject* data, DWORD keys, POINTL at, DWORD* effect) override {
+        inner_.reset();
+        const std::wstring folder = folder_();
+        wil::com_ptr<IShellItem> item;
+        if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(&item))) &&
+            SUCCEEDED(item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&inner_)))) {
+            return inner_->DragEnter(data, keys, at, effect);
+        }
+        inner_.reset();
+        *effect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+    IFACEMETHODIMP DragOver(DWORD keys, POINTL at, DWORD* effect) override {
+        if (inner_) {
+            return inner_->DragOver(keys, at, effect);
+        }
+        *effect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+    IFACEMETHODIMP DragLeave() override {
+        const wil::com_ptr<IDropTarget> inner = std::move(inner_);
+        return inner ? inner->DragLeave() : S_OK;
+    }
+    IFACEMETHODIMP Drop(IDataObject* data, DWORD keys, POINTL at, DWORD* effect) override {
+        const wil::com_ptr<IDropTarget> inner = std::move(inner_);
+        if (inner) {
+            return inner->Drop(data, keys, at, effect);
+        }
+        *effect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+
+  private:
+    std::function<std::wstring()> folder_;
+    wil::com_ptr<IDropTarget> inner_;
+};
+
+} // namespace
+
+void open_with(HWND owner, const std::wstring& path) {
+    const OPENASINFO ask = {path.c_str(), nullptr, OAIF_EXEC | OAIF_HIDE_REGISTRATION};
+    SHOpenWithDialog(owner, &ask);
+}
+
+void drag(HWND owner, std::span<const std::wstring> paths) {
+    if (const wil::com_ptr<IDataObject> data = data_of(paths)) {
+        DWORD effect = DROPEFFECT_NONE;
+        SHDoDragDrop(owner, data.get(), nullptr, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &effect);
+    }
+}
+
+void accept_drops(HWND window, std::function<std::wstring()> folder) {
+    const auto target = Microsoft::WRL::Make<FolderDrop>(std::move(folder));
+    if (target) {
+        RegisterDragDrop(window, target.Get()); // the window keeps it alive until refuse_drops
+    }
+}
+
+void refuse_drops(HWND window) {
+    RevokeDragDrop(window);
+}
+
+bool to_clipboard(std::span<const std::wstring> paths, bool cut) {
+    const wil::com_ptr<IDataObject> data = data_of(paths);
+    if (!data) {
         return false;
     }
     // what a paste should do with them: Explorer reads this to tell a cut from a copy
@@ -115,7 +193,60 @@ bool can_paste() {
     return IsClipboardFormatAvailable(CF_HDROP) != FALSE;
 }
 
-bool paste(HWND owner, const std::wstring& folder) {
+namespace {
+
+std::wstring path_of(IShellItem* item) {
+    wil::unique_cotaskmem_string path;
+    return item != nullptr && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) ? std::wstring(path.get()) : std::wstring();
+}
+
+/// Writes down where each pasted item came from and what it is now.
+class Arrivals : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IFileOperationProgressSink> {
+  public:
+    std::vector<Pasted> seen;
+
+    IFACEMETHODIMP StartOperations() override { return S_OK; }
+    IFACEMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
+    IFACEMETHODIMP PreRenameItem(DWORD, IShellItem*, PCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostRenameItem(DWORD, IShellItem*, PCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, PCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostMoveItem(DWORD, IShellItem* item, IShellItem*, PCWSTR, HRESULT result, IShellItem* now) override { return note(item, result, now, true); }
+    IFACEMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, PCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostCopyItem(DWORD, IShellItem* item, IShellItem*, PCWSTR, HRESULT result, IShellItem* now) override { return note(item, result, now, false); }
+    IFACEMETHODIMP PreDeleteItem(DWORD, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PreNewItem(DWORD, IShellItem*, PCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostNewItem(DWORD, IShellItem*, PCWSTR, PCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
+    IFACEMETHODIMP ResetTimer() override { return S_OK; }
+    IFACEMETHODIMP PauseTimer() override { return S_OK; }
+    IFACEMETHODIMP ResumeTimer() override { return S_OK; }
+
+  private:
+    HRESULT note(IShellItem* item, HRESULT result, IShellItem* now, bool moved) {
+        if (SUCCEEDED(result) && seen.size() < 10000) {
+            try {
+                Pasted one{path_of(item), path_of(now), moved};
+                if (!one.from.empty() && !one.to.empty()) {
+                    seen.push_back(std::move(one));
+                }
+            } catch (...) { // out of memory: the paste goes on, only its undo knows less
+            }
+        }
+        return S_OK;
+    }
+};
+
+} // namespace
+
+bool move_into(HWND owner, const std::wstring& path, const std::wstring& folder) {
+    const auto op = operation(owner, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD);
+    const auto item = item_of(path);
+    const auto into = item_of(folder);
+    return op && item && into && SUCCEEDED(op->MoveItem(item.get(), into.get(), nullptr, nullptr)) && perform(*op);
+}
+
+bool paste(HWND owner, const std::wstring& folder, std::vector<Pasted>* done) {
     wil::com_ptr<IDataObject> data;
     if (FAILED(OleGetClipboard(&data))) {
         return false;
@@ -142,8 +273,17 @@ bool paste(HWND owner, const std::wstring& folder) {
     if (!op || !into) {
         return false;
     }
+    const auto arrivals = done != nullptr ? Microsoft::WRL::Make<Arrivals>() : nullptr;
+    DWORD cookie = 0;
+    const bool watched = arrivals && SUCCEEDED(op->Advise(arrivals.Get(), &cookie));
     const HRESULT queued = move ? op->MoveItems(data.get(), into.get()) : op->CopyItems(data.get(), into.get());
-    if (FAILED(queued) || !perform(*op)) {
+    const bool ok = SUCCEEDED(queued) && perform(*op);
+    if (watched) {
+        op->Unadvise(cookie);
+        // what arrived is told even when the user stopped half way: that half can be undone too
+        *done = std::move(arrivals->seen);
+    }
+    if (!ok) {
         return false;
     }
     if (move) {

@@ -114,7 +114,7 @@ Head parse_head(std::string_view source) {
 std::vector<std::string> unknown_permissions(const Head& head) {
     std::vector<std::string> out;
     for (const std::string& permission : head.permissions) {
-        if (permission != kClipboard) {
+        if (permission != kClipboard && permission != kWindows && permission != kTyping) {
             out.push_back(permission);
         }
     }
@@ -375,6 +375,93 @@ std::optional<std::string> mod_name(std::string_view file_name) {
         return std::nullopt;
     }
     return std::string(name);
+}
+
+} // namespace wincpp::launcher::mods
+
+namespace wincpp::launcher::mods {
+
+bool valid_abbreviation(std::string_view text) noexcept {
+    return text.size() >= 2 && text.size() <= 32 && std::none_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) <= 0x20 || c == 0x7F; });
+}
+
+void Typed::type(wchar_t c) {
+    if (last_.size() >= 64) {
+        last_.erase(0, 32);
+    }
+    last_ += c;
+}
+
+void Typed::erase() {
+    if (last_.empty()) {
+        return;
+    }
+    last_.pop_back();
+    if (!last_.empty() && last_.back() >= 0xD800 && last_.back() <= 0xDBFF) {
+        last_.pop_back(); // the first half of a pair: Backspace takes the whole character
+    }
+}
+
+void Typed::clear() noexcept {
+    last_.clear();
+}
+
+std::optional<std::size_t> Typed::match(const std::vector<std::wstring>& abbreviations) const {
+    std::optional<std::size_t> best;
+    for (std::size_t i = 0; i < abbreviations.size(); ++i) {
+        const std::wstring& one = abbreviations[i];
+        if (!one.empty() && last_.ends_with(one) && (!best || one.size() > abbreviations[*best].size())) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+std::vector<Stroke> strokes(std::wstring_view abbreviation, std::wstring_view text) {
+    std::vector<Stroke> out;
+    for (const wchar_t c : abbreviation) {
+        if (c < 0xDC00 || c > 0xDFFF) { // the second half of a pair is the same character as the first
+            out.push_back({false, 0x08});
+        }
+    }
+    for (const wchar_t c : text) {
+        if (c == L'\n') {
+            out.push_back({false, 0x0D});
+        } else if (c == L'\t') {
+            out.push_back({false, 0x09});
+        } else if (c >= 0x20 && c != 0x7F) {
+            out.push_back({true, static_cast<std::uint16_t>(c)});
+        }
+    }
+    return out;
+}
+
+std::string one_line(std::string_view text, std::size_t max_bytes) {
+    std::string out;
+    bool gap = false;
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte <= 0x20 || byte == 0x7F) {
+            gap = !out.empty();
+            continue;
+        }
+        if (gap) {
+            out += ' ';
+            gap = false;
+        }
+        out += c;
+    }
+    if (out.size() > max_bytes) {
+        std::size_t cut = max_bytes;
+        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) {
+            --cut; // not inside a character
+        }
+        out.resize(cut);
+        while (!out.empty() && out.back() == ' ') {
+            out.pop_back();
+        }
+    }
+    return out;
 }
 
 } // namespace wincpp::launcher::mods

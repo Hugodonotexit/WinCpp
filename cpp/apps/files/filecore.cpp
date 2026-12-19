@@ -276,3 +276,179 @@ bool History::forward() {
 }
 
 } // namespace wincpp::files
+
+namespace wincpp::files {
+
+std::wstring tab_label(std::wstring_view path, std::wstring_view this_pc) {
+    if (path.empty()) {
+        return std::wstring(this_pc);
+    }
+    const std::wstring_view leaf = leaf_of(path);
+    return std::wstring(leaf.empty() ? path : leaf);
+}
+
+std::size_t after_close(std::size_t active, std::size_t closed, std::size_t count) noexcept {
+    if (count <= 1) {
+        return 0;
+    }
+    const std::size_t left = count - 1;
+    const std::size_t now = active > closed ? active - 1 : active;
+    return now >= left ? left - 1 : now;
+}
+
+} // namespace wincpp::files
+
+namespace wincpp::files {
+
+std::size_t tab_at(int x, int width, std::size_t count) noexcept {
+    if (count == 0 || width <= 0 || x < 0) {
+        return 0;
+    }
+    return std::min(static_cast<std::size_t>(x / width), count - 1);
+}
+
+std::size_t after_move(std::size_t active, std::size_t from, std::size_t to) noexcept {
+    if (active == from) {
+        return to;
+    }
+    if (from < active && to >= active) {
+        return active - 1;
+    }
+    if (from > active && to <= active) {
+        return active + 1;
+    }
+    return active;
+}
+
+bool same_folder(std::wstring_view a, std::wstring_view b) noexcept {
+    const auto bare = [](std::wstring_view s) {
+        while (!s.empty() && s.back() == L'\\') {
+            s.remove_suffix(1);
+        }
+        return s;
+    };
+    a = bare(a);
+    b = bare(b);
+    const auto low = [](wchar_t c) { return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c + 32) : c; };
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [&low](wchar_t x, wchar_t y) { return low(x) == low(y); });
+}
+
+std::vector<std::wstring> chain(std::wstring_view path) {
+    std::vector<std::wstring> out{std::wstring(path)};
+    while (out.size() < 200) {
+        auto above = parent_of(out.back());
+        if (!above) {
+            break;
+        }
+        out.push_back(std::move(*above));
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+bool own_icon(std::wstring_view extension) noexcept {
+    for (const std::wstring_view one : {L"exe", L"lnk", L"ico", L"url", L"scr", L"cur", L"ani", L"appref-ms"}) {
+        if (extension == one) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace wincpp::files
+
+namespace wincpp::files {
+
+bool can_undo(std::span<const Done> step) noexcept {
+    return !step.empty() && std::none_of(step.begin(), step.end(), [](const Done& done) { return done.kind == Done::Kind::removed; });
+}
+
+std::vector<Back> undo_of(std::span<const Done> step) {
+    std::vector<Back> out;
+    if (!can_undo(step)) {
+        return out;
+    }
+    for (auto done = step.rbegin(); done != step.rend(); ++done) {
+        if (done->to.empty()) {
+            continue;
+        }
+        switch (done->kind) {
+        case Done::Kind::renamed: {
+            const std::size_t slash = done->from.find_last_of(L"\\/");
+            const std::wstring old_name = slash == std::wstring::npos ? done->from : done->from.substr(slash + 1);
+            if (!old_name.empty()) {
+                out.push_back({Back::Kind::rename, done->to, old_name});
+            }
+            break;
+        }
+        case Done::Kind::moved:
+            if (const auto home = parent_of(done->from); home && !home->empty()) {
+                out.push_back({Back::Kind::move, done->to, *home});
+            }
+            break;
+        case Done::Kind::made:
+        case Done::Kind::copied:
+            out.push_back({Back::Kind::remove, done->to, {}});
+            break;
+        default:
+            break;
+        }
+    }
+    return out;
+}
+
+std::wstring stem_of(std::wstring_view name) {
+    const std::size_t dot = name.rfind(L'.');
+    return std::wstring(dot == std::wstring_view::npos || dot == 0 ? name : name.substr(0, dot));
+}
+
+std::wstring zip_stem(std::span<const std::wstring> names, std::wstring_view folder) {
+    if (names.size() == 1) {
+        return stem_of(names.front());
+    }
+    while (!folder.empty() && (folder.back() == L'\\' || folder.back() == L'/')) {
+        folder.remove_suffix(1);
+    }
+    const std::size_t slash = folder.find_last_of(L"\\/");
+    std::wstring name(slash == std::wstring_view::npos ? folder : folder.substr(slash + 1));
+    // a drive ("C:") has no name a file could take
+    return name.empty() || name.back() == L':' ? std::wstring(L"Archive") : name;
+}
+
+std::wstring quoted(std::wstring_view argument) {
+    std::wstring out = L"\"";
+    std::size_t slashes = 0;
+    for (const wchar_t c : argument) {
+        if (c == L'"') {
+            out.append(slashes + 1, L'\\'); // the backslashes before a quote count double, and the quote needs one
+            slashes = 0;
+        } else {
+            slashes = c == L'\\' ? slashes + 1 : 0;
+        }
+        out += c;
+    }
+    out.append(slashes, L'\\'); // those before the closing quote, too: "C:\" would swallow it
+    out += L'"';
+    return out;
+}
+
+std::wstring zip_command(std::wstring_view tar, std::wstring_view zip, std::wstring_view folder, std::span<const std::wstring> names) {
+    if (names.empty()) {
+        return {};
+    }
+    std::wstring line = quoted(tar) + L" -a -c -f " + quoted(zip) + L" -C " + quoted(folder) + L" --";
+    for (const std::wstring& name : names) {
+        // "@file" would make tar read names from that file
+        if (name.empty() || name.find_first_of(L"\\/:\"") != std::wstring::npos || name.front() == L'@') {
+            return {};
+        }
+        line += L' ' + quoted(name);
+    }
+    return line;
+}
+
+std::wstring unzip_command(std::wstring_view tar, std::wstring_view zip, std::wstring_view into) {
+    return quoted(tar) + L" -x -f " + quoted(zip) + L" -C " + quoted(into);
+}
+
+} // namespace wincpp::files

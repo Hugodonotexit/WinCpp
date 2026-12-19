@@ -19,7 +19,8 @@
 namespace wincpp::launcher::mods {
 
 inline constexpr std::size_t kMaxSource = 256U << 10, kMaxMemory = 32U << 20;
-inline constexpr std::size_t kMaxCommands = 50, kMaxSearches = 4, kMaxHotkeys = 20, kMaxTimers = 20, kMaxRows = 5;
+inline constexpr std::size_t kMaxCommands = 50, kMaxSearches = 4, kMaxHotkeys = 20, kMaxTimers = 20, kMaxRows = 5, kMaxListeners = 8, kMaxExpansions = 50, kMaxWidgets = 4;
+inline constexpr std::size_t kMaxExpansion = 4000, kMaxWidgetText = 60; // bytes
 inline constexpr std::chrono::milliseconds kCallTime{2000}, kSearchTime{250};
 
 /// A row a mod puts into the card.
@@ -31,6 +32,24 @@ struct Row {
     std::size_t command = 0; // which command to run
     bool operator==(const Row&) const = default;
 };
+
+/// What a mod can react to with on().
+enum class Event { clipboard, window, battery };
+inline constexpr std::size_t kEvents = 3;
+/// "clipboard", "window", "battery"; nothing for another word.
+std::optional<Event> parse_event(std::string_view name) noexcept;
+/// One thing that happened, as the blocks of on() are told it.
+struct Happened {
+    Event event = Event::battery;
+    std::string text;    // clipboard: the text copied; window: its title
+    std::string program; // window: the name of its program's file, "notepad.exe"
+    int percent = 0;     // battery
+    bool charging = false;
+    bool operator==(const Happened&) const = default;
+};
+/// Whether the news differs from the last one told. Windows reports the battery whenever it likes, and a window
+/// that takes the front twice is still one window: a mod hears of a change, not of every report.
+bool is_news(const std::optional<Happened>& last, const Happened& now) noexcept;
 
 /// What a mod reaches outside itself. The tests give their own.
 struct Host {
@@ -61,6 +80,18 @@ class Mod {
     void run_command(std::size_t i);
     void run_hotkey(std::size_t i);
     void run_timer(std::size_t i);
+    /// The abbreviations of expand(), as the mod wrote them.
+    const std::vector<std::string>& abbreviations() const noexcept;
+    /// The text abbreviation `i` stands for, now. Nothing when its block fails or gives no text.
+    std::optional<std::string> run_expand(std::size_t i);
+    /// The seconds between two readings of each widget().
+    const std::vector<double>& widgets() const noexcept;
+    /// What widget `i` shows now, as one short line. Nothing when its block fails or gives no text.
+    std::optional<std::string> run_widget(std::size_t i);
+    /// Whether an on() block waits for this kind of event.
+    bool listens(Event event) const noexcept;
+    /// Runs the on() blocks for the event, in the order they were registered.
+    void run_event(const Happened& happened);
 
     struct Impl;
     Mod(); // use load()

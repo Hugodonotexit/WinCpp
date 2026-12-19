@@ -16,9 +16,19 @@ function(wincpp_target_defaults tgt)
     endif()
 endfunction()
 
-# An exe: the shared settings, the common library and the manifest (DPI awareness, long paths).
+# An exe: the shared settings, the common library, the manifest (DPI awareness, long paths) and its icon.
+# The icon is common/res/icons/<name>.ico for wincpp-<name>, or the installer's when there is none; it is
+# resource 1, which Explorer shows for the file and ui::app_icon() loads for the windows.
 function(wincpp_add_exe tgt)
-    add_executable(${tgt} ${ARGN} "${PROJECT_SOURCE_DIR}/common/res/app.manifest")
+    string(REGEX REPLACE "^wincpp-" "" name "${tgt}")
+    set(icon "${PROJECT_SOURCE_DIR}/common/res/icons/${name}.ico")
+    if(NOT EXISTS "${icon}")
+        set(icon "${PROJECT_SOURCE_DIR}/common/res/icons/installer.ico")
+    endif()
+    set(rc "${CMAKE_CURRENT_BINARY_DIR}/${tgt}-icon.rc")
+    file(CONFIGURE OUTPUT "${rc}" CONTENT "1 ICON \"${icon}\"\n")
+    add_executable(${tgt} ${ARGN} "${PROJECT_SOURCE_DIR}/common/res/app.manifest" "${rc}")
+    set_source_files_properties("${rc}" PROPERTIES OBJECT_DEPENDS "${icon}")
     wincpp_target_defaults(${tgt})
     target_link_libraries(${tgt} PRIVATE wincpp-common)
 endfunction()

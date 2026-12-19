@@ -17,6 +17,13 @@ namespace wincpp::taskmgr {
 /// Users: one row per account, its processes added up. Processes whose account is not known (protected ones)
 /// go under `system_word`.
 std::vector<Row> user_rows(std::span<const Proc> procs, std::wstring_view system_word, wchar_t point);
+/// The processes behind one row of user_rows (`user_key` is that row's key), for showing them under it: the
+/// name set in a little, no count, then the same columns. Their keys start with "userproc:".
+std::vector<Row> user_process_rows(std::span<const Proc> procs, std::wstring_view user_key, std::wstring_view system_word, wchar_t point);
+/// Whether a row is one of user_process_rows.
+bool is_user_process(const Row& row) noexcept;
+/// Puts under every row of `rows` whose key is in `open` the rows `under` gives for it, in the order it gives them.
+void open_rows(std::vector<Row>& rows, std::span<const std::wstring> open, const std::function<std::vector<Row>(const Row&)>& under);
 
 /// One minute of the machine, averaged.
 struct Minute {

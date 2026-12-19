@@ -32,6 +32,16 @@ std::size_t home_columns(int width) noexcept {
     return static_cast<std::size_t>(std::clamp(fit, 1, 4));
 }
 
+std::vector<Row> with_title(std::vector<Row> rows, std::wstring_view title) {
+    if (rows.empty() || rows.front().kind != RowKind::header || rows.front().label != title) {
+        Row head;
+        head.kind = RowKind::header;
+        head.label = std::wstring(title);
+        rows.insert(rows.begin(), std::move(head));
+    }
+    return rows;
+}
+
 std::vector<TileBox> home_layout(std::size_t count, int width) {
     const auto columns = static_cast<int>(home_columns(width));
     const int tile = std::max((width - 2 * kHomeMargin - (columns - 1) * kHomeGap) / columns, 40);

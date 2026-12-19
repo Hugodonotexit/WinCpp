@@ -89,6 +89,47 @@ std::vector<Row> user_rows(std::span<const Proc> procs, std::wstring_view system
     return rows;
 }
 
+std::vector<Row> user_process_rows(std::span<const Proc> procs, std::wstring_view user_key, std::wstring_view system_word, wchar_t point) {
+    std::vector<Row> rows;
+    for (const Proc& p : procs) {
+        const std::wstring_view user = p.user.empty() ? system_word : std::wstring_view(p.user);
+        if (L"user:" + lower(user) != user_key) {
+            continue;
+        }
+        Row r;
+        r.key = L"userproc:" + std::to_wstring(p.pid);
+        const float cpu = std::min(p.cpu, 100.0F);
+        r.cells = {L"        " + (p.description.empty() ? std::wstring(without_exe(p.name)) : p.description), std::wstring(), format_cpu(cpu, point), format_memory(p.memory, point),
+            format_rate(p.disk, point)};
+        r.sort = {kNoNumber, 1.0, cpu, static_cast<double>(p.memory), p.disk};
+        r.pids = {p.pid};
+        r.icon = p.path;
+        rows.push_back(std::move(r));
+    }
+    return rows;
+}
+
+bool is_user_process(const Row& row) noexcept {
+    return row.key.starts_with(L"userproc:");
+}
+
+void open_rows(std::vector<Row>& rows, std::span<const std::wstring> open, const std::function<std::vector<Row>(const Row&)>& under) {
+    if (open.empty()) {
+        return;
+    }
+    std::vector<Row> out;
+    out.reserve(rows.size());
+    for (Row& row : rows) {
+        const bool is_open = std::find(open.begin(), open.end(), row.key) != open.end();
+        out.push_back(std::move(row));
+        if (is_open) {
+            std::vector<Row> children = under(out.back());
+            out.insert(out.end(), std::make_move_iterator(children.begin()), std::make_move_iterator(children.end()));
+        }
+    }
+    rows = std::move(out);
+}
+
 std::optional<Minute> MinuteMeter::add(float cpu, float memory, std::span<const Proc> procs, std::int64_t now) {
     cpu_ += std::isfinite(cpu) ? std::clamp(cpu, 0.0F, 100.0F) : 0.0F;
     memory_ += std::isfinite(memory) ? std::clamp(memory, 0.0F, 100.0F) : 0.0F;

@@ -1,5 +1,7 @@
 #include <wincpp/ui/style.h>
 
+#include <wincpp/ui/look.h>
+
 #include <cmath>
 
 #include <windows.h>
@@ -34,18 +36,53 @@ constexpr Palette kPalettes[] = {
     {rgb(192, 192, 192), rgb(128, 128, 128), rgb(212, 208, 200), rgb(160, 160, 160), rgb(0, 0, 128), rgb(0, 0, 0), rgb(64, 64, 64)},
     // win7: glass blue
     {rgb(31, 58, 96), rgb(72, 108, 154), rgb(58, 92, 138), rgb(74, 112, 160), rgb(120, 190, 255), rgb(255, 255, 255), rgb(176, 198, 226)},
-    // win11 light
-    {rgb(243, 243, 243), rgb(229, 229, 229), rgb(234, 234, 234), rgb(214, 214, 214), rgb(0, 103, 192), rgb(26, 26, 26), rgb(97, 97, 97)},
+    // win11 light: the window, the edge of a card, a card, a card under the pointer
+    {rgb(243, 243, 243), rgb(229, 229, 229), rgb(251, 251, 251), rgb(246, 246, 246), rgb(0, 95, 184), rgb(27, 27, 27), rgb(96, 96, 96)},
     // win11 dark
-    {rgb(32, 32, 32), rgb(59, 59, 59), rgb(42, 42, 42), rgb(51, 51, 51), rgb(96, 205, 255), rgb(255, 255, 255), rgb(157, 157, 157)},
+    {rgb(32, 32, 32), rgb(29, 29, 29), rgb(43, 43, 43), rgb(50, 50, 50), rgb(96, 205, 255), rgb(255, 255, 255), rgb(200, 200, 200)},
     // oxid: dark graphite, blue
     {rgb(30, 30, 32), rgb(62, 62, 66), rgb(50, 50, 54), rgb(64, 64, 68), rgb(10, 132, 255), rgb(242, 242, 247), rgb(152, 152, 158)},
 };
 static_assert(std::size(kNames) == std::size(kAll) && std::size(kPalettes) == std::size(kAll));
 
 Style g_style = Style::normal;
+Palette g_palette = kPalettes[0]; // of g_style, with the accent of Windows where the style follows it
 bool g_read = false;
 ULONGLONG g_read_at = 0;
+
+bool windows_light() {
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size)
+            == ERROR_SUCCESS
+        && value != 0;
+}
+
+Palette palette_now(Style style) {
+    Palette out = palette_of(style);
+    if (is_fluent(style)) {
+        std::uint8_t tones[32] = {};
+        DWORD size = sizeof(tones);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", L"AccentPalette", RRF_RT_REG_BINARY, nullptr, tones, &size)
+            == ERROR_SUCCESS) {
+            out.accent = accent_from(std::span<const std::uint8_t>(tones, size), is_light(style)).value_or(out.accent);
+        }
+    }
+    return out;
+}
+
+bool font_installed(const wchar_t* face) {
+    LOGFONTW wanted = {};
+    wanted.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy_s(wanted.lfFaceName, face, _TRUNCATE);
+    bool found = false;
+    const HDC screen = GetDC(nullptr);
+    EnumFontFamiliesExW(screen, &wanted, [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM data) -> int {
+        *reinterpret_cast<bool*>(data) = true;
+        return 0;
+    }, reinterpret_cast<LPARAM>(&found), 0);
+    ReleaseDC(nullptr, screen);
+    return found;
+}
 
 Style read_style() {
     wchar_t forced[32] = {};
@@ -55,7 +92,8 @@ Style read_style() {
         return parse_style(to_utf8(forced));
     }
     const auto config = load_config(config_path());
-    return parse_style(config ? config.value().get("look", "style").value_or("") : "");
+    const auto named = config ? config.value().get("look", "style") : std::nullopt;
+    return named && !named->empty() ? parse_style(*named) : default_style(windows_light());
 }
 
 } // namespace
@@ -100,10 +138,39 @@ bool is_light(Style style) noexcept {
     return style == Style::road || style == Style::win98 || style == Style::win11_light;
 }
 
+bool is_fluent(Style style) noexcept {
+    return style == Style::win11_light || style == Style::win11_dark;
+}
+
+int control_radius(Style style) noexcept {
+    return is_square(style) ? 0 : is_fluent(style) ? 4 : 12;
+}
+
+int card_radius(Style style) noexcept {
+    return is_square(style) ? 0 : is_fluent(style) ? 6 : 8;
+}
+
+Style default_style(bool light) noexcept {
+    return light ? Style::win11_light : Style::win11_dark;
+}
+
+std::optional<Colour> accent_from(std::span<const std::uint8_t> tones, bool light) noexcept {
+    if (tones.size() < 32) {
+        return std::nullopt;
+    }
+    const std::size_t at = (light ? 4u : 1u) * 4u; // "dark 1" on light windows, "light 2" on dark ones
+    return rgb(tones[at], tones[at + 1], tones[at + 2]);
+}
+
 std::wstring_view font_face(Style style) noexcept {
     switch (style) {
     case Style::terminal: return L"Consolas";
     case Style::win98: return L"Tahoma";
+    case Style::win11_light:
+    case Style::win11_dark: {
+        static const bool variable = font_installed(L"Segoe UI Variable Text"); // Windows 11's own; older ones have Segoe UI
+        return variable ? L"Segoe UI Variable Text" : L"Segoe UI";
+    }
     default: return L"Segoe UI";
     }
 }
@@ -131,6 +198,7 @@ Style current_style() {
     const ULONGLONG now = GetTickCount64();
     if (!g_read || now - g_read_at > 1000) {
         g_style = read_style();
+        g_palette = palette_now(g_style);
         g_read = true;
         g_read_at = now;
     }
@@ -138,13 +206,15 @@ Style current_style() {
 }
 
 const Palette& palette() {
-    return palette_of(current_style());
+    (void)current_style();
+    return g_palette;
 }
 
 void reload_settings() {
     apply_configured_language(); // the same broadcast announces a language switch
     g_read = false;
     (void)current_style();
+    reload_look();
 }
 
 void set_style(Style style) {
@@ -154,6 +224,7 @@ void set_style(Style style) {
         (void)save_config(config_path(), config.value());
     }
     g_style = style;
+    g_palette = palette_now(style);
     g_read = true;
     g_read_at = GetTickCount64();
     PostMessageW(HWND_BROADCAST, settings_message(), 0, 0);

@@ -50,6 +50,16 @@ float gpu_load(std::span<const std::pair<std::wstring, double>> engines);
 /// The same per process ("pid_4_..." names): each process's busiest engine type.
 std::unordered_map<std::uint32_t, float> gpu_by_process(std::span<const std::pair<std::wstring, double>> engines);
 
+/// One event of the provider Microsoft-Windows-Kernel-Network: data sent or received over TCP or UDP, IPv4 or
+/// IPv6. Its data starts with the process id and the number of bytes. Nothing for other events and short data.
+struct NetEvent {
+    std::uint32_t pid = 0;
+    std::uint32_t bytes = 0;
+    bool received = false;
+    bool operator==(const NetEvent&) const = default;
+};
+std::optional<NetEvent> net_event(unsigned id, std::span<const std::uint8_t> data) noexcept;
+
 /// Loopback and tunnel adapters, which are not network cards.
 bool is_virtual_adapter(std::wstring_view name);
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(WinCpp VERSION 0.1.0 LANGUAGES CXX)
+project(WinCpp VERSION 0.1.0 LANGUAGES CXX RC)
 
 option(WINCPP_TESTS "Build the unit tests" ON)
 option(WINCPP_ASAN "Build with AddressSanitizer" OFF)
@@ -40,6 +40,8 @@ add_subdirectory(apps/disks)
 add_subdirectory(apps/taskmgr)
 add_subdirectory(apps/settings)
 add_subdirectory(apps/photo)
+add_subdirectory(apps/desktop)
+add_subdirectory(apps/dock)
 
 if(WINCPP_TESTS)
     enable_testing()

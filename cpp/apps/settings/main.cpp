@@ -22,18 +22,24 @@
 
 #include <wincpp/config.h>
 #include <wincpp/files.h>
+#include <wincpp/livewall.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
 #include <wincpp/ui/ui.h>
+
+#include <shobjidl.h>
 
 #include <wil/com.h>
 
 #include "audio.h"
 #include "homeview.h"
+#include "hotspot.h"
 #include "btaudio.h"
 #include "ctxmenu.h"
 #include "display.h"
 #include "net.h"
+#include "netextras.h"
+#include "setnet.h"
 #include "power.h"
 #include "radios.h"
 #include "rowsview.h"
@@ -56,12 +62,16 @@ enum RowId : unsigned {
     kOutVolume, kOutMute, kInVolume, kInMute, kPlan, kScreenOff, kSleepAfter, kRecycle, kTemp,
     kMonitor, kResolution, kRate, kOrientation, kScale, kHdr, kWifiScan,
     kWifiSwitch, kBtSwitch, kAirplane, kBtScan,
+    kProxyOn, kProxyAddress, kProxyScript, kHotspotOn, kHotspotName, kHotspotPassword, kNight,
+    kVideo, kVideoFit, kVideoPause, kVideoSpeed,
     kUpdCheck, kUpdInstall, kUpdInstallPicked, kQuickScan, kFullScan, kDefinitions, kWindowsSecurity,
     kMenuFirst = 200, kMenuLast = 299, kUpdOptionalFirst = 300, kUpdOptionalLast = 399,
     kWifiFirst = 500, kWifiLast = 899, kBtPairedFirst = 900, kBtPairedLast = 949, kBtNearFirst = 950, kBtNearLast = 999,
+    kVpnFirst = 100, kVpnLast = 149,
     kAppFirst = 1000
 };
 constexpr UINT kUpdateDone = WM_APP + 33, kSecurityDone = WM_APP + 34; // from their workers
+constexpr UINT kHotspotDone = WM_APP + 35, kVpnDone = WM_APP + 36; // from their workers
 constexpr UINT kRadioDone = WM_APP + 32; // from the radio worker: the state was read again
 constexpr UINT kWifiEvent = WM_APP + 31; // see wifi_watch
 constexpr UINT kTempDone = WM_APP + 30; // from the worker: wParam says whether it deleted
@@ -137,6 +147,12 @@ struct State {
     std::optional<st::TempUse> temp; // what cleaning would free; nothing while it is measured
     bool temp_busy = false;
     std::mutex lock;
+    std::optional<st::Hotspot> hotspot; // nothing until read for the first time
+    st::Hotspot hotspot_result;         // under `lock`: what the worker read
+    bool hotspot_busy = false;
+    std::vector<st::Vpn> vpn_list;      // of the Network page, in the order of its rows
+    bool vpn_busy = false;
+    st::Dialled vpn_result;             // under `lock`
     st::TempUse worker_result; // under `lock`
     std::jthread worker;       // measures or cleans the temporary folder
 };
@@ -258,6 +274,8 @@ std::vector<st::Row> display_rows() {
     if (const auto hdr = st::hdr(display->device)) {
         rows.push_back({st::RowKind::toggle, L"HDR", L"", *hdr, true, kHdr});
     }
+    const std::uint32_t night = st::night_kelvin(); // for all displays
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_night)), night == 0 ? std::wstring(t(Text::set_wifi_off)) : std::to_wstring(night) + L" K", false, true, kNight});
     return rows;
 }
 
@@ -410,6 +428,38 @@ std::vector<st::Row> network_rows() {
         fact(L"MAC", a.mac);
         fact(std::wstring(t(Text::set_net_traffic)), st::format_size(a.received, g.point) + L" / " + st::format_size(a.sent, g.point));
     }
+
+    const std::wstring unset(t(Text::set_not_set));
+    const st::Proxy proxy = st::proxy();
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_proxy)), L"", false, true, 0});
+    rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_proxy_use)), L"", proxy.on, !proxy.address.empty(), kProxyOn});
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_proxy_address)), proxy.address.empty() ? unset : proxy.address, false, true, kProxyAddress});
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_proxy_script)), proxy.script.empty() ? unset : proxy.script, false, true, kProxyScript});
+
+    rows.push_back({st::RowKind::header, L"VPN", L"", false, true, 0});
+    g.vpn_list = st::vpns();
+    if (g.vpn_list.size() > kVpnLast - kVpnFirst + 1) {
+        g.vpn_list.resize(kVpnLast - kVpnFirst + 1);
+    }
+    if (g.vpn_list.empty()) {
+        fact(std::wstring(t(Text::set_vpn_none)), L"");
+    }
+    for (std::size_t i = 0; i < g.vpn_list.size(); ++i) {
+        const st::Vpn& vpn = g.vpn_list[i];
+        rows.push_back({st::RowKind::action, vpn.name, std::wstring(t(g.vpn_busy ? Text::set_vpn_connecting : vpn.on ? Text::set_net_connected : Text::set_net_off)), false, !g.vpn_busy,
+            kVpnFirst + static_cast<unsigned>(i)});
+    }
+
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_hotspot)), L"", false, true, 0});
+    if (!g.hotspot) {
+        fact(std::wstring(t(Text::set_hotspot_reading)), L"");
+    } else if (!g.hotspot->on) {
+        fact(std::wstring(t(Text::set_hotspot_none)), L"");
+    } else {
+        rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_hotspot_share)), L"", *g.hotspot->on, !g.hotspot_busy, kHotspotOn});
+        rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_hotspot_name)), g.hotspot->name, false, !g.hotspot_busy, kHotspotName});
+        rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_hotspot_password)), g.hotspot->password, false, !g.hotspot_busy, kHotspotPassword});
+    }
     return rows;
 }
 
@@ -436,6 +486,94 @@ bool radio_job(std::function<void()> work) {
         PostMessageW(main, kRadioDone, 0, 0);
     }).detach();
     return true;
+}
+
+bool background(bool& busy, UINT message, std::function<void()> work);
+
+/// Reads the hotspot again after `work` (may be empty), off the window's thread: its calls wait for Windows.
+void hotspot_job(std::function<st::Hotspot()> work) {
+    background(g.hotspot_busy, kHotspotDone, [work = std::move(work)] {
+        st::radio_thread_init();
+        st::Hotspot read = work ? work() : st::read_hotspot();
+        const std::lock_guard guard(g.lock);
+        g.hotspot_result = std::move(read);
+    });
+}
+
+void hotspot_done() {
+    g.hotspot_busy = false;
+    {
+        const std::lock_guard guard(g.lock);
+        g.hotspot = g.hotspot_result;
+    }
+    if (g.page == st::Page::network) {
+        show(true);
+    }
+    if (g.hotspot->failed) {
+        info(g.main, g.hotspot->note.empty() ? std::wstring(t(Text::set_hotspot_none)) : g.hotspot->note);
+    }
+}
+
+void vpn_done() {
+    g.vpn_busy = false;
+    st::Dialled result;
+    {
+        const std::lock_guard guard(g.lock);
+        result = g.vpn_result;
+    }
+    if (g.page == st::Page::network) {
+        show(true);
+    }
+    if (result.code != 0) {
+        info(g.main, result.no_password ? std::wstring(t(Text::set_vpn_no_password)) : result.message.empty() ? tf<Text::set_vpn_failed>(std::to_wstring(result.code)) : result.message);
+    }
+}
+
+/// A click on one of the Network page's proxy, VPN and hotspot rows.
+void network_clicked(unsigned id) {
+    const auto failed = [](Text what, unsigned long code) {
+        if (code != ERROR_SUCCESS) {
+            os_error(g.main, t(what), code);
+        }
+    };
+    if (id == kProxyOn) {
+        failed(Text::set_proxy, st::set_proxy_on(!st::proxy().on));
+    } else if (id == kProxyAddress || id == kProxyScript) {
+        const bool script = id == kProxyScript;
+        const st::Proxy now = st::proxy();
+        if (const auto typed = prompt(g.main, t(script ? Text::set_proxy_script_ask : Text::set_proxy_address_ask), script ? now.script : now.address)) {
+            if (!(script ? st::valid_proxy_script(*typed) : st::valid_proxy(*typed))) {
+                info(g.main, t(script ? Text::set_proxy_script_bad : Text::set_proxy_address_bad));
+            } else {
+                failed(Text::set_proxy, script ? st::set_proxy_script(*typed) : st::set_proxy_address(*typed));
+            }
+        }
+    } else if (id >= kVpnFirst && id <= kVpnLast && id - kVpnFirst < g.vpn_list.size()) {
+        const st::Vpn vpn = g.vpn_list[id - kVpnFirst];
+        if (vpn.on) {
+            st::vpn_hang_up(vpn.name);
+        } else {
+            background(g.vpn_busy, kVpnDone, [vpn] {
+                st::Dialled result = st::vpn_dial(vpn);
+                const std::lock_guard guard(g.lock);
+                g.vpn_result = std::move(result);
+            });
+        }
+    } else if (id == kHotspotOn && g.hotspot && g.hotspot->on) {
+        hotspot_job([on = !*g.hotspot->on] { return st::switch_hotspot(on); });
+    } else if ((id == kHotspotName || id == kHotspotPassword) && g.hotspot) {
+        const bool name = id == kHotspotName;
+        if (const auto typed = prompt(g.main, t(name ? Text::set_hotspot_name : Text::set_hotspot_password), name ? g.hotspot->name : g.hotspot->password)) {
+            if (!(name ? st::valid_hotspot_name(*typed) : st::valid_hotspot_password(*typed))) {
+                info(g.main, t(name ? Text::set_hotspot_name_bad : Text::set_hotspot_password_bad));
+            } else {
+                hotspot_job([name, text = *typed] {
+                    return name ? st::configure_hotspot(text, std::nullopt) : st::configure_hotspot(std::nullopt, text);
+                });
+            }
+        }
+    }
+    show(true);
 }
 
 /// Runs `work` off the window's thread and posts `message` when it is done. One at a time per `busy` flag.
@@ -960,6 +1098,79 @@ std::string language_code() {
     return current_lang() == Lang::ru ? "ru" : "en";
 }
 
+livewall::Choice video_choice() {
+    const auto config = load_config(config_path());
+    return config ? livewall::read(config.value()) : livewall::Choice{};
+}
+
+void set_video_choice(const livewall::Choice& choice) {
+    auto config = load_config(config_path());
+    if (!config) {
+        info(g.main, config.error().message); // a settings file of another version is not written over
+        return;
+    }
+    livewall::write(config.value(), choice);
+    if (const auto saved = save_config(config_path(), config.value()); !saved) {
+        info(g.main, saved.error().message);
+        return;
+    }
+    set_style(current_style()); // announces the change: the desktop reads the file again
+}
+
+/// The file dialog of Windows, for videos. Nothing when the user gave up.
+std::optional<std::wstring> ask_video() {
+    wil::com_ptr_nothrow<IFileOpenDialog> dialog;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        return std::nullopt;
+    }
+    const std::wstring name(t(Text::set_video_files));
+    const COMDLG_FILTERSPEC kinds[] = {{name.c_str(), L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.wmv"}};
+    (void)dialog->SetFileTypes(1, kinds);
+    wil::com_ptr_nothrow<IShellItem> item;
+    wil::unique_cotaskmem_string path;
+    if (FAILED(dialog->Show(g.main)) || FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+        return std::nullopt;
+    }
+    return std::wstring(path.get());
+}
+
+void video_clicked(unsigned id, POINT at) {
+    livewall::Choice choice = video_choice();
+    if (id == kVideo) {
+        const std::vector<std::wstring> names = {std::wstring(t(Text::set_video_choose)), std::wstring(t(Text::set_wifi_off))};
+        const auto picked = pick(g.main, names, choice.video.empty() ? std::optional<std::size_t>(1) : std::nullopt, at.x, at.y);
+        if (!picked) {
+            return;
+        }
+        if (*picked == 1) {
+            choice.video.clear();
+        } else if (const auto file = ask_video()) {
+            choice.video = *file;
+        } else {
+            return;
+        }
+    } else if (id == kVideoFit) {
+        choice.fit = !choice.fit;
+    } else if (id == kVideoPause) {
+        choice.pause = !choice.pause;
+    } else {
+        std::vector<std::wstring> names;
+        std::optional<std::size_t> current;
+        for (std::size_t i = 0; i < std::size(livewall::kSpeeds); ++i) {
+            names.push_back(std::to_wstring(livewall::kSpeeds[i]) + L"%");
+            if (livewall::kSpeeds[i] == choice.speed) {
+                current = i;
+            }
+        }
+        const auto picked = pick(g.main, names, current, at.x, at.y);
+        if (!picked) {
+            return;
+        }
+        choice.speed = livewall::kSpeeds[*picked];
+    }
+    set_video_choice(choice);
+}
+
 std::vector<st::Row> personalization_rows() {
     std::vector<st::Row> rows;
     rows.push_back({st::RowKind::header, L"WinCpp", L"", false, true, 0});
@@ -972,6 +1183,14 @@ std::vector<st::Row> personalization_rows() {
         }
     }
     rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_language)), language, false, true, kLanguage});
+    // played by the WinCpp desktop (wincpp-desktop), behind its icons
+    const livewall::Choice video = video_choice();
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_desktop)), L"", false, true, 0});
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_video)),
+        video.video.empty() ? std::wstring(t(Text::set_wifi_off)) : std::filesystem::path(video.video).filename().native(), false, true, kVideo});
+    rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_video_fit)), L"", video.fit, true, kVideoFit});
+    rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_video_pause)), L"", video.pause, true, kVideoPause});
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_video_speed)), std::to_wstring(video.speed) + L"%", false, true, kVideoSpeed});
     rows.push_back({st::RowKind::header, L"Windows", L"", false, true, 0});
     for (const Switch& s : kSwitches) {
         rows.push_back({st::RowKind::toggle, std::wstring(t(s.label)), L"", st::toggle_on(st::user_number(s.key, s.name), s.on_when, s.fallback), true, s.id});
@@ -1019,6 +1238,13 @@ void show(bool keep_place) {
     case st::Page::personalization: rows = personalization_rows(); break;
     case st::Page::apps: rows = apps_rows(); break;
     case st::Page::about: rows = about_rows(); break;
+    }
+    if (is_fluent(current_style())) { // Windows 11 writes the page's name large over its rows
+        for (const PageInfo& info : kPageInfo) {
+            if (info.page == g.page) {
+                rows = st::with_title(std::move(rows), t(info.title));
+            }
+        }
     }
     st::set_rows(g.rows, std::move(rows), keep_place);
 }
@@ -1068,6 +1294,9 @@ void open_page(st::Page page) {
     }
     if (page == st::Page::bluetooth) {
         radio_job({}); // a fresh reading
+    }
+    if (page == st::Page::network) {
+        hotspot_job({});
     }
     if (page == st::Page::security) {
         read_threat_history();
@@ -1157,6 +1386,29 @@ void row_clicked(unsigned id) {
             }
             show(true);
         }
+    } else if (id >= kVideo && id <= kVideoSpeed) {
+        if (g.page == st::Page::personalization) {
+            video_clicked(id, at);
+        }
+        show(true);
+    } else if (id == kNight) {
+        std::vector<std::wstring> names;
+        std::optional<std::size_t> current;
+        const std::uint32_t now = st::night_kelvin();
+        for (std::size_t i = 0; i < std::size(st::kNightSteps); ++i) {
+            names.push_back(st::kNightSteps[i] == 0 ? std::wstring(t(Text::set_wifi_off)) : std::to_wstring(st::kNightSteps[i]) + L" K");
+            if (st::kNightSteps[i] == now) {
+                current = i;
+            }
+        }
+        if (const auto picked = pick(g.main, names, current, at.x, at.y)) {
+            st::set_night(st::kNightSteps[*picked]);
+        }
+        show(true);
+    } else if ((id >= kProxyOn && id <= kHotspotPassword) || (id >= kVpnFirst && id <= kVpnLast)) {
+        if (g.page == st::Page::network) {
+            network_clicked(id);
+        }
     } else if (id >= kMonitor && id <= kHdr) {
         if (g.page == st::Page::display) {
             display_clicked(id, at);
@@ -1210,10 +1462,12 @@ void create(HWND h) {
     hook_theme(h); // the popup menus are measured in the style
     for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
         g.nav[i] = ctl(h, L"BUTTON", t(kPageInfo[i].title), WS_TABSTOP, 0, kNavFirst + static_cast<UINT>(i));
-        set_kind(g.nav[i], Kind::page);
+        set_kind(g.nav[i], Kind::nav);
+        set_glyph(g.nav[i], kTileInfo[i].glyph[0]);
     }
     g.home_button = ctl(h, L"BUTTON", t(Text::set_home), WS_TABSTOP, 0, kHomeButton);
-    set_kind(g.home_button, Kind::page);
+    set_kind(g.home_button, Kind::nav);
+    set_glyph(g.home_button, L'\xE80F');
     g.rows = st::create_rows_view(h);
     g.home = st::create_home_view(h);
     fill_home();
@@ -1252,7 +1506,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SIZE: {
         const SIZE c = client(h);
-        const int nav = px(220), line = px(40);
+        const int nav = px(260), line = px(40);
         place(g.home_button, px(8), px(8), nav - px(16), line - px(4));
         for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
             place(g.nav[i], px(8), px(8) + static_cast<int>(i + 1) * line, nav - px(16), line - px(4));
@@ -1271,6 +1525,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return DefWindowProcW(h, msg, wp, lp);
     case st::kRowClicked:
         row_clicked(static_cast<unsigned>(wp));
+        return 0;
+    case st::kTilePicked: // a tile of the home grid: its page opens
+        if (wp < std::size(kPageInfo)) {
+            open_page(kPageInfo[wp].page);
+            SetFocus(g.rows);
+        }
         return 0;
     case st::kRowSlid:
         if (g.page == st::Page::sound && (wp == kOutVolume || wp == kInVolume)) {
@@ -1291,6 +1551,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return DefWindowProcW(h, msg, wp, lp);
     case kRadioDone:
         radio_done();
+        return 0;
+    case kHotspotDone:
+        hotspot_done();
+        return 0;
+    case kVpnDone:
+        vpn_done();
         return 0;
     case kUpdateDone:
         update_done();
@@ -1335,6 +1601,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
+    if (arguments != nullptr && std::wstring_view(arguments) == L"--nightlight") {
+        return st::night_helper(); // no window: the copy that keeps the night light's colours up
+    }
     apply_configured_language();
     const auto com = wil::CoInitializeEx_failfast(COINIT_APARTMENTTHREADED); // the Sound page talks to Core Audio
     const HWND main = window(L"WinCppSettings", t(Text::set_title), 900, 640, window_proc);
@@ -1354,7 +1623,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     if (g.worker.joinable()) {
         g.worker.join();
     }
-    if (g.radio_busy || g.update_busy || g.threats_busy || g.defender_busy) {
+    if (g.radio_busy || g.update_busy || g.threats_busy || g.defender_busy || g.hotspot_busy || g.vpn_busy) {
         // a worker still waits for Windows (a Bluetooth search, a search for updates, a scan) and reads `g` when
         // it is done: the process ends here, before the globals are taken apart under it
         ExitProcess(static_cast<UINT>(code));

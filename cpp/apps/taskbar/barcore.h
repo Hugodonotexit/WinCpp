@@ -31,7 +31,11 @@ struct Layout {
     int button = 0;  // width of one window button
     int shown = 0;   // how many window buttons fit
     int first = 0;   // x of the first window button
+    int start_at = 0; // x of the start button
 };
+/// The same buttons standing in the middle of the bar, the start button before them, as Windows 11 has them;
+/// never over the clock.
+Layout centred(Layout layout, int width, int gap) noexcept;
 /// `width` of the bar, `count` windows, all in pixels: buttons are `max_button` wide while they fit and shrink to
 /// `min_button`; what still does not fit is left out (the last ones).
 Layout lay_out(int width, int count, int start, int clock, int gap, int min_button, int max_button) noexcept;
@@ -66,10 +70,11 @@ bool fills(const Box& window, const Box& screen) noexcept;
 
 /// Win+R and Win+I belong to Explorer; as the taskbar we answer them ourselves. The keyboard hook asks this for
 /// every key. It must stay tiny: all typing of the session passes through it.
-enum class KeyAction { none, run, settings };
+enum class KeyAction { none, run, settings, start };
 struct KeyState {
     bool win = false;  // a Windows key is down
     bool used = false; // it was used for one of ours: its release must not open Start
+    bool alone = false; // no other key went down since: its release opens our Start menu in place of Windows'
     unsigned held = 0; // the letter that is down, so that holding it acts once
 };
 struct KeyResult {
@@ -79,7 +84,8 @@ struct KeyResult {
     bool operator==(const KeyResult&) const = default;
 };
 /// `other_modifiers`: Ctrl, Shift or Alt is down (Win+Shift+R is not ours). `can_run`, `can_settings`: our program
-/// for it is installed; without it the key is Windows' as before.
+/// for it is installed; without it the key is Windows' as before. A Windows key pressed and released by itself
+/// opens our Start menu (KeyAction::start) and is masked, so that Windows' own stays shut.
 KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings) noexcept;
 
 // ---- pinned programs ----
@@ -150,6 +156,43 @@ struct SideHit {
 };
 int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept;
 SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept;
+
+// ---- the Start menu ----
+
+struct Program {
+    std::wstring name; // as shown
+    std::wstring path; // the shortcut
+    bool operator==(const Program&) const = default;
+};
+/// What a Start-menu shortcut is called: its file name without ".lnk", ".url" or ".appref-ms".
+std::wstring program_name(std::wstring_view file_name);
+/// Whether a shortcut belongs in the list. Uninstallers, read-me files, help and links to web sites fill the Start
+/// menu folders and are never what somebody opens the menu for.
+bool start_worthy(std::wstring_view file_name);
+/// The user's own programs and those of all users as one list by name (without case); of two with one name the
+/// user's own stays.
+std::vector<Program> arrange_programs(std::vector<Program> own, std::vector<Program> shared);
+/// The programs whose name holds every typed word, as places in `programs`: names that begin with the text first,
+/// each group in the list's order. Everything for no text.
+std::vector<std::size_t> find_programs(const std::vector<Program>& programs, std::wstring_view typed);
+/// Where the menu opens: over the bar's left end when the bar lies in the lower half of its screen, under it
+/// otherwise, and never past the screen's edges.
+/// The Start menu's grid of pinned programs: which of `count` cells, `columns` in a row and each `cell_w` by
+/// `cell_h`, is at the point; none in the empty rest of the last row or outside.
+std::optional<std::size_t> grid_at(int x, int y, int cell_w, int cell_h, std::size_t columns, std::size_t count) noexcept;
+/// Where an arrow key goes from cell `at` of the grid. Left and right stop at the ends; up from the first row
+/// and down from the last leave the grid: nothing. Down onto the empty rest of the last row is its last cell.
+enum class Step { left, right, up, down };
+std::optional<std::size_t> grid_step(std::size_t at, Step step, std::size_t columns, std::size_t count) noexcept;
+/// How many rows the grid takes: at most `most`.
+std::size_t grid_rows(std::size_t count, std::size_t columns, std::size_t most) noexcept;
+
+/// With `middle` the menu stands centred on that x of the screen instead of at the bar's left end.
+Box menu_place(const Box& bar, const Box& screen, int width, int height, std::optional<long> middle = std::nullopt) noexcept;
+
+/// The bar as a floating dock: inside the strip it reserves, centred, as wide as its buttons want but no wider than
+/// the strip less a gap at each end, and lifted off the screen's edge by that gap.
+Box dock_place(const Box& strip, int wanted_width, int gap) noexcept;
 
 /// The command line of the watchdog: "--watch <process id>". Nothing for anything else.
 std::optional<unsigned long> watched_process(std::wstring_view arguments);

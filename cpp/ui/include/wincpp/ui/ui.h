@@ -34,6 +34,8 @@ HFONT ui_font();
 inline constexpr DWORD kMainStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 
 /// A top-level window of `width` x `height` logical pixels, centred; controls are made in WM_CREATE. Null on failure.
+// The program's own icon (resource 1, see cmake/wincpp.cmake), or the plain Windows one.
+HICON app_icon();
 HWND window(const wchar_t* class_name, std::wstring_view title, int width, int height, WNDPROC proc, DWORD style = kMainStyle, DWORD ex = 0);
 
 /// A key that is sent to the main window as WM_COMMAND wherever the focus is.
@@ -70,8 +72,16 @@ void popup(HMENU menu, HWND owner, int x, int y);
 
 /// How the theme paints a push button.
 /// `tab` is a document tab with a close cross; `page` looks the same without it, for the pages of one window.
-enum class Kind { normal = 0, tab = 1, flat = 2, flat_strip = 3, accent = 4, page = 5 };
+/// `page`: one of a row of pages; `nav`: one of a list of pages, one under the other.
+/// `command`: one of a bar of commands, a picture with its name beside it.
+enum class Kind { normal = 0, tab = 1, flat = 2, flat_strip = 3, accent = 4, page = 5, nav = 6, command = 7 };
 void set_kind(HWND button, Kind kind);
+/// A picture of the icon font before the button's text (nav buttons show it).
+void set_glyph(HWND button, wchar_t glyph);
+/// How wide a command button wants to be: its picture, its name and the room around them.
+int command_width(HWND button);
+/// A line of help that shows when the pointer rests on the control.
+void set_tip(HWND control, std::wstring_view tip);
 /// Marks a button as the chosen one of its group (the current tab, the current mode).
 void set_active(HWND button, bool active);
 
@@ -80,6 +90,9 @@ void set_active(HWND button, bool active);
 void attach_theme(HWND main);
 /// Before a menu is set: Windows measures its items right away.
 void hook_theme(HWND main);
+/// For a hooked window that paints every pixel itself (through paint_buffered): its background is not filled
+/// first. Filled, the style's colour would show for a moment before each paint, as a flicker.
+void paints_itself(HWND main);
 /// The darker band behind tabs.
 Colour strip_colour();
 /// The title bar takes the strip's colour: for windows whose tabs sit right under it.

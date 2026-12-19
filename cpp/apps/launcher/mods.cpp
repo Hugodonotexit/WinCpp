@@ -1,6 +1,7 @@
 #include "mods.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <ctime>
 #include <random>
@@ -25,6 +26,14 @@ struct Mod::Impl {
     std::vector<Hotkey> hotkeys;
     std::vector<double> timers;
     std::vector<int> command_refs, search_refs, hotkey_refs, timer_refs;
+    std::array<std::vector<int>, kEvents> event_refs;
+    std::vector<std::string> abbreviations;
+    std::vector<double> widgets;
+    std::vector<int> expand_refs, widget_refs; // an expansion's is a text or a function
+    bool took = false;                         // l_take_text found a text
+    std::size_t take_limit = 0;
+    const Happened* happening = nullptr; // what l_fire tells, and to which block
+    int happening_ref = 0;
     std::size_t used = 0; // bytes the state holds
     std::chrono::steady_clock::time_point deadline;
     bool tripped = false;
@@ -152,6 +161,124 @@ int l_hotkey(lua_State* L) {
     m.hotkeys.push_back(*hotkey);
     m.hotkey_refs.push_back(ref);
     return 0;
+}
+
+int l_on(lua_State* L) {
+    Impl& m = self(L);
+    std::size_t size = 0;
+    const char* name = luaL_checklstring(L, 1, &size);
+    const std::optional<Event> event = parse_event(std::string_view(name, size)); // no destructor to skip
+    if (!event) {
+        return luaL_error(L, "on() knows \"clipboard\", \"window\" and \"battery\", not '%s'", name);
+    }
+    if (*event == Event::clipboard && !allowed(m.head, kClipboard)) {
+        return luaL_error(L, "on(\"clipboard\") needs '-- permissions: clipboard' in the mod's head");
+    }
+    if (*event == Event::window && !allowed(m.head, kWindows)) {
+        return luaL_error(L, "on(\"window\") needs '-- permissions: windows' in the mod's head");
+    }
+    std::vector<int>& refs = m.event_refs[static_cast<std::size_t>(*event)];
+    if (refs.size() >= kMaxListeners) {
+        return luaL_error(L, "too many on() blocks for one event");
+    }
+    const int ref = keep_function(L);
+    refs.push_back(ref);
+    return 0;
+}
+
+/// Runs protected: one on() block with the news as its arguments. Pushing a long clipboard text may fail for lack of
+/// the mod's memory; in here that is the mod's error, not the program's end.
+int l_fire(lua_State* L) {
+    Impl& m = self(L);
+    if (m.happening == nullptr) {
+        return 0;
+    }
+    const Happened& happened = *m.happening; // strings of the caller: they outlive the call, and no destructor is skipped
+    lua_rawgeti(L, LUA_REGISTRYINDEX, m.happening_ref);
+    int arguments = 2;
+    switch (happened.event) {
+    case Event::clipboard:
+        lua_pushlstring(L, happened.text.data(), std::min<std::size_t>(happened.text.size(), 1U << 20));
+        arguments = 1;
+        break;
+    case Event::window:
+        lua_pushlstring(L, happened.text.data(), std::min<std::size_t>(happened.text.size(), 1024));
+        lua_pushlstring(L, happened.program.data(), std::min<std::size_t>(happened.program.size(), 260));
+        break;
+    case Event::battery:
+        lua_pushinteger(L, happened.percent);
+        lua_pushboolean(L, happened.charging ? 1 : 0);
+        break;
+    }
+    lua_call(L, arguments, 0);
+    return 0;
+}
+
+int l_expand(lua_State* L) {
+    Impl& m = self(L);
+    if (!allowed(m.head, kTyping)) {
+        return luaL_error(L, "expand() needs '-- permissions: typing' in the mod's head");
+    }
+    std::size_t size = 0;
+    const char* abbreviation = luaL_checklstring(L, 1, &size);
+    if (!valid_abbreviation(std::string_view(abbreviation, size))) {
+        return luaL_error(L, "an abbreviation is 2 to 32 characters without spaces");
+    }
+    if (lua_type(L, 2) != LUA_TSTRING && lua_type(L, 2) != LUA_TFUNCTION) {
+        return luaL_error(L, "expand() takes the abbreviation and a text, or a function that gives the text");
+    }
+    if (m.abbreviations.size() >= kMaxExpansions) {
+        return luaL_error(L, "too many abbreviations");
+    }
+    lua_pushvalue(L, 2);
+    const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    m.abbreviations.emplace_back(abbreviation, size);
+    m.expand_refs.push_back(ref);
+    return 0;
+}
+
+int l_widget(lua_State* L) {
+    Impl& m = self(L);
+    const lua_Number seconds = luaL_checknumber(L, 1);
+    if (!(seconds >= 1 && seconds <= 3600)) {
+        return luaL_error(L, "widget() takes 1 to 3600 seconds");
+    }
+    if (m.widgets.size() >= kMaxWidgets) {
+        return luaL_error(L, "too many widgets");
+    }
+    const int ref = keep_function(L);
+    m.widgets.push_back(seconds);
+    m.widget_refs.push_back(ref);
+    return 0;
+}
+
+/// Runs protected, with a block's answer as its one argument: a text or a number is kept, anything else is none.
+int l_take_text(lua_State* L) {
+    Impl& m = self(L);
+    m.took = false;
+    if (lua_type(L, 1) == LUA_TSTRING || lua_type(L, 1) == LUA_TNUMBER) {
+        std::size_t size = 0;
+        const char* text = lua_tolstring(L, 1, &size);
+        m.scratch.assign(text, std::min(size, m.take_limit));
+        m.took = true;
+    }
+    return 0;
+}
+
+/// The text the value behind `ref` stands for: itself, or what it returns when it is a function.
+std::optional<std::string> text_of(Impl& m, int ref, std::size_t limit) {
+    m.took = false;
+    m.take_limit = limit;
+    lua_pushcfunction(m.L, l_take_text);
+    lua_rawgeti(m.L, LUA_REGISTRYINDEX, ref);
+    if (lua_type(m.L, -1) == LUA_TFUNCTION && !call(m, 0, 1, kCallTime)) {
+        lua_pop(m.L, 1); // l_take_text
+        return std::nullopt;
+    }
+    if (!call(m, 1, 0, kCallTime) || !m.took) {
+        return std::nullopt;
+    }
+    return m.scratch;
 }
 
 int l_every(lua_State* L) {
@@ -369,7 +496,7 @@ int l_setup(lua_State* L) {
     lua_pushnil(L);
     lua_setfield(L, -2, "dump");
     lua_pop(L, 1);
-    static constexpr luaL_Reg kFunctions[] = {{"command", l_command}, {"search", l_search}, {"hotkey", l_hotkey}, {"every", l_every}, {"say", l_say}, {"open", l_open},
+    static constexpr luaL_Reg kFunctions[] = {{"command", l_command}, {"search", l_search}, {"hotkey", l_hotkey}, {"every", l_every}, {"on", l_on}, {"expand", l_expand}, {"widget", l_widget}, {"say", l_say}, {"open", l_open},
         {"now", l_now}, {"today", l_today}, {"time", l_time}, {"save", l_save}, {"load", l_load}, {"setting", l_setting}, {"print", l_print}, {"clipboard", l_clipboard},
         {"copy", l_copy}};
     for (const luaL_Reg& function : kFunctions) {
@@ -573,6 +700,63 @@ void Mod::run_hotkey(std::size_t i) {
     if (i < impl_->hotkey_refs.size()) {
         call_ref(*impl_, impl_->hotkey_refs[i]);
     }
+}
+
+const std::vector<std::string>& Mod::abbreviations() const noexcept {
+    return impl_->abbreviations;
+}
+
+std::optional<std::string> Mod::run_expand(std::size_t i) {
+    return i < impl_->expand_refs.size() ? text_of(*impl_, impl_->expand_refs[i], kMaxExpansion) : std::nullopt;
+}
+
+const std::vector<double>& Mod::widgets() const noexcept {
+    return impl_->widgets;
+}
+
+std::optional<std::string> Mod::run_widget(std::size_t i) {
+    if (i >= impl_->widget_refs.size()) {
+        return std::nullopt;
+    }
+    auto text = text_of(*impl_, impl_->widget_refs[i], 1024);
+    if (text) {
+        *text = one_line(*text, kMaxWidgetText);
+    }
+    return text;
+}
+
+bool Mod::listens(Event event) const noexcept {
+    return !impl_->event_refs[static_cast<std::size_t>(event)].empty();
+}
+
+void Mod::run_event(const Happened& happened) {
+    Impl& m = *impl_;
+    const std::vector<int>& refs = m.event_refs[static_cast<std::size_t>(happened.event)];
+    // by index: a block that registers another on() grows this list while it is walked
+    for (std::size_t i = 0; i < refs.size(); ++i) {
+        m.happening = &happened;
+        m.happening_ref = refs[i];
+        lua_pushcfunction(m.L, l_fire);
+        call(m, 0, 0, kCallTime);
+    }
+    m.happening = nullptr;
+}
+
+std::optional<Event> parse_event(std::string_view name) noexcept {
+    if (name == "clipboard") {
+        return Event::clipboard;
+    }
+    if (name == "window") {
+        return Event::window;
+    }
+    if (name == "battery") {
+        return Event::battery;
+    }
+    return std::nullopt;
+}
+
+bool is_news(const std::optional<Happened>& last, const Happened& now) noexcept {
+    return !last || *last != now;
 }
 
 void Mod::run_timer(std::size_t i) {

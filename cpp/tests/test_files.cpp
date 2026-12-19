@@ -160,3 +160,104 @@ TEST_CASE("a size is text for files only", "[files]") {
     CHECK(fm::size_text(folder(L"x")).empty());
     CHECK(!fm::size_text(file(L"x", 1536)).empty());
 }
+
+TEST_CASE("tabs: their labels and which one is active after a close", "[files]") {
+    using namespace wincpp::files;
+    CHECK(tab_label(L"", L"This PC") == L"This PC");
+    CHECK(tab_label(L"C:\\Users\\me\\Documents", L"This PC") == L"Documents");
+    CHECK(!tab_label(L"C:\\", L"This PC").empty());
+    // closing the active tab keeps the place on the strip; closing the last one moves left
+    CHECK(after_close(1, 1, 3) == 1);
+    CHECK(after_close(2, 2, 3) == 1);
+    CHECK(after_close(0, 0, 3) == 0);
+    // closing another tab keeps the active one active
+    CHECK(after_close(2, 0, 3) == 1);
+    CHECK(after_close(0, 2, 3) == 0);
+    CHECK(after_close(0, 0, 1) == 0);
+    CHECK(after_close(5, 5, 0) == 0);
+}
+
+TEST_CASE("moving tabs, the way down the tree, and whose icon is its own", "[files]") {
+    using namespace wincpp::files;
+    CHECK(tab_at(0, 100, 3) == 0);
+    CHECK(tab_at(199, 100, 3) == 1);
+    CHECK(tab_at(950, 100, 3) == 2); // right of the last tab: the last
+    CHECK(tab_at(-5, 100, 3) == 0);
+    CHECK(tab_at(50, 0, 3) == 0);
+    CHECK(tab_at(50, 100, 0) == 0);
+    // the active tab stays the same tab
+    CHECK(after_move(1, 1, 3) == 3);
+    CHECK(after_move(2, 0, 3) == 1);
+    CHECK(after_move(2, 0, 2) == 1);
+    CHECK(after_move(1, 3, 0) == 2);
+    CHECK(after_move(1, 3, 1) == 2);
+    CHECK(after_move(0, 2, 3) == 0);
+    CHECK(after_move(3, 1, 2) == 3);
+
+    CHECK(same_folder(L"C:\\Users", L"c:\\users\\"));
+    CHECK(same_folder(L"C:\\", L"C:"));
+    CHECK(same_folder(L"", L""));
+    CHECK(!same_folder(L"C:\\Users", L"C:\\User"));
+    CHECK(!same_folder(L"C:\\", L""));
+    const auto down = chain(L"C:\\Users\\me");
+    REQUIRE(down.size() == 4);
+    CHECK(down[0].empty());
+    CHECK(same_folder(down[1], L"C:\\"));
+    CHECK(same_folder(down[2], L"C:\\Users"));
+    CHECK(down[3] == L"C:\\Users\\me");
+    CHECK(chain(L"") == std::vector<std::wstring>{L""});
+    CHECK(chain(L"\\\\server\\share\\dir").size() == 3);
+
+    CHECK(own_icon(L"exe"));
+    CHECK(own_icon(L"lnk"));
+    CHECK(!own_icon(L"txt"));
+    CHECK(!own_icon(L""));
+}
+
+TEST_CASE("a step is taken back last thing first", "[files]") {
+    using fm::Back, fm::Done;
+    // a rename gets the old name back
+    CHECK(fm::undo_of(std::vector<Done>{{Done::Kind::renamed, L"C:\\a\\old.txt", L"C:\\a\\new.txt"}}) == std::vector<Back>{{Back::Kind::rename, L"C:\\a\\new.txt", L"old.txt"}});
+    // a new folder and a copy go to the Recycle Bin, a moved file goes home
+    const std::vector<Done> paste{{Done::Kind::copied, L"D:\\src\\one", L"C:\\a\\one"}, {Done::Kind::moved, L"D:\\src\\two.txt", L"C:\\a\\two.txt"}, {Done::Kind::made, L"", L"C:\\a\\New folder"}};
+    CHECK(fm::undo_of(paste) == std::vector<Back>{{Back::Kind::remove, L"C:\\a\\New folder", L""}, {Back::Kind::move, L"C:\\a\\two.txt", L"D:\\src"}, {Back::Kind::remove, L"C:\\a\\one", L""}});
+    CHECK(fm::can_undo(paste));
+    // a delete is not undone from here, and neither is a step that holds one
+    const std::vector<Done> gone{{Done::Kind::removed, L"C:\\a\\x", L""}};
+    CHECK(!fm::can_undo(gone));
+    CHECK(fm::undo_of(gone).empty());
+    CHECK(fm::undo_of(std::vector<Done>{{Done::Kind::made, L"", L"C:\\a\\f"}, {Done::Kind::removed, L"C:\\a\\x", L""}}).empty());
+    CHECK(!fm::can_undo({}));
+    // nothing is guessed for a step that names no place
+    CHECK(fm::undo_of(std::vector<Done>{{Done::Kind::copied, L"C:\\a\\x", L""}, {Done::Kind::moved, L"", L"C:\\a\\y"}, {Done::Kind::renamed, L"", L"C:\\a\\z"}}).empty());
+}
+
+TEST_CASE("archives are named after what they hold", "[files]") {
+    CHECK(fm::stem_of(L"report.txt") == L"report");
+    CHECK(fm::stem_of(L"a.tar.gz") == L"a.tar");
+    CHECK(fm::stem_of(L"folder") == L"folder");
+    CHECK(fm::stem_of(L".gitignore") == L".gitignore");
+    CHECK(fm::zip_stem(std::vector<std::wstring>{L"report.txt"}, L"C:\\Users\\me\\Docs") == L"report");
+    CHECK(fm::zip_stem(std::vector<std::wstring>{L"a", L"b"}, L"C:\\Users\\me\\Docs\\") == L"Docs");
+    CHECK(fm::zip_stem(std::vector<std::wstring>{L"a", L"b"}, L"C:\\") == L"Archive");
+}
+
+TEST_CASE("the tar command line keeps every name one argument", "[files]") {
+    CHECK(fm::quoted(L"plain") == L"\"plain\"");
+    CHECK(fm::quoted(L"two words") == L"\"two words\"");
+    CHECK(fm::quoted(L"C:\\") == L"\"C:\\\\\"");          // the backslash must not swallow the closing quote
+    CHECK(fm::quoted(L"C:\\a\\b") == L"\"C:\\a\\b\"");    // those in the middle stay single
+    CHECK(fm::quoted(L"a\"b") == L"\"a\\\"b\"");
+    CHECK(fm::quoted(L"a\\\"b") == L"\"a\\\\\\\"b\"");
+    CHECK(fm::quoted(L"") == L"\"\"");
+
+    const std::vector<std::wstring> names{L"my file.txt", L"-rf", L"dir"};
+    CHECK(fm::zip_command(L"C:\\Windows\\System32\\tar.exe", L"D:\\out dir\\x.zip", L"D:\\out dir", names) ==
+          L"\"C:\\Windows\\System32\\tar.exe\" -a -c -f \"D:\\out dir\\x.zip\" -C \"D:\\out dir\" -- \"my file.txt\" \"-rf\" \"dir\"");
+    // names that would reach outside the folder, or make tar read a list, are refused whole
+    for (const wchar_t* bad : {L"", L"..\\up", L"a/b", L"C:x", L"@list", L"q\"uote"}) {
+        CHECK(fm::zip_command(L"tar", L"x.zip", L"D:\\", std::vector<std::wstring>{L"ok", bad}).empty());
+    }
+    CHECK(fm::zip_command(L"tar", L"x.zip", L"D:\\", {}).empty());
+    CHECK(fm::unzip_command(L"tar", L"D:\\a b\\x.zip", L"D:\\a b\\x") == L"\"tar\" -x -f \"D:\\a b\\x.zip\" -C \"D:\\a b\\x\"");
+}

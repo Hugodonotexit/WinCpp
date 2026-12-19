@@ -1,5 +1,7 @@
 // Where a program puts the window it opens: in the middle of the monitor the user is on, never hanging off it.
 #pragma once
+#include <cstddef>
+#include <span>
 
 namespace wincpp::ui {
 
@@ -15,5 +17,9 @@ struct Area {
 Place fit(Area work, int w, int h) noexcept;
 /// fit() on the work area of the monitor under the pointer.
 Place centered(int w, int h) noexcept;
+
+/// How many of a row of buttons, from the first, fit into `available` with `gap` between them. When not all
+/// fit, room for one more button of `more` (the one that opens the rest) is kept at the end.
+std::size_t fitting(std::span<const int> widths, int available, int gap, int more) noexcept;
 
 } // namespace wincpp::ui

@@ -3,6 +3,8 @@
 #include "modreview.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <condition_variable>
 #include <cstring>
 #include <ctime>
@@ -17,6 +19,7 @@
 
 #include <wil/resource.h>
 
+#include <wincpp/barwidgets.h>
 #include <wincpp/files.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
@@ -31,6 +34,8 @@ struct Loaded {
     std::string name; // the file's, without ".lua"
     std::unique_ptr<mods::Mod> mod;
     std::vector<Clock::time_point> due; // one per timer
+    std::vector<Clock::time_point> widget_due; // one per widget
+    std::vector<std::string> widget_text;      // what each showed last
 };
 
 struct State {
@@ -42,12 +47,21 @@ struct State {
     std::deque<std::function<void()>> jobs;
     std::vector<mods::Hotkey> keys;                         // of all mods, flat
     std::vector<std::pair<std::size_t, std::size_t>> key_of; // mod and its shortcut, for each of keys
+    std::vector<std::wstring> abbreviations;                          // of all mods, flat
+    std::vector<std::pair<std::size_t, std::size_t>> abbreviation_of; // mod and its abbreviation, for each
+    std::array<bool, mods::kEvents> heard{};                           // whether a mod listens, per event
+    std::array<std::optional<mods::Happened>, mods::kEvents> waiting; // news not yet told: the latest of each kind
     // the rest belongs to the thread
     std::promise<void> ended;
     std::vector<Loaded> mods;
+    std::string widgets_written; // the widgets file as last written
     std::string listing; // names, sizes and times of the folder's files as last loaded
+    std::array<std::optional<mods::Happened>, mods::kEvents> told; // the last news the mods heard, per event
 };
 State g;
+/// The clipboard's change number after our own last copy: a mod that copies is not told of its own copy, or two
+/// lines of Lua would chase each other for ever.
+std::atomic<DWORD> g_own_copy{0};
 
 void post(std::function<void()> job) {
     {
@@ -132,6 +146,54 @@ std::string list_folder(std::vector<std::pair<std::string, std::filesystem::path
     return listing;
 }
 
+/// The widgets' texts for the taskbar: written when they changed, and the bars are told.
+void publish_widgets() {
+    std::vector<std::string> texts;
+    for (const Loaded& loaded : g.mods) {
+        texts.insert(texts.end(), loaded.widget_text.begin(), loaded.widget_text.end());
+    }
+    const std::string file = barwidgets::format(texts);
+    if (file == g.widgets_written) {
+        return;
+    }
+    wil::unique_cotaskmem_string local;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+        return;
+    }
+    const std::filesystem::path folder = std::filesystem::path(local.get()) / L"WinCpp";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    if (!write_file_atomic(folder / barwidgets::kFile, file)) {
+        return;
+    }
+    g.widgets_written = file;
+    const UINT message = RegisterWindowMessageW(barwidgets::kMessage);
+    for (HWND bar = nullptr; (bar = FindWindowExW(nullptr, bar, L"WinCppTaskbar", nullptr)) != nullptr;) {
+        PostMessageW(bar, message, 0, 0);
+    }
+}
+
+void type_strokes(const std::vector<mods::Stroke>& strokes) {
+    std::vector<INPUT> inputs;
+    inputs.reserve(strokes.size() * 2);
+    for (const mods::Stroke& stroke : strokes) {
+        INPUT key = {};
+        key.type = INPUT_KEYBOARD;
+        if (stroke.character) {
+            key.ki.wScan = stroke.code;
+            key.ki.dwFlags = KEYEVENTF_UNICODE;
+        } else {
+            key.ki.wVk = stroke.code;
+        }
+        inputs.push_back(key);
+        key.ki.dwFlags |= KEYEVENTF_KEYUP;
+        inputs.push_back(key);
+    }
+    if (!inputs.empty()) {
+        SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+    }
+}
+
 void publish_keys() {
     {
         const std::lock_guard guard(g.lock);
@@ -143,6 +205,18 @@ void publish_keys() {
                 g.keys.push_back(keys[k]);
                 g.key_of.emplace_back(m, k);
             }
+        }
+        g.abbreviations.clear();
+        g.abbreviation_of.clear();
+        for (std::size_t m = 0; m < g.mods.size(); ++m) {
+            const std::vector<std::string>& all = g.mods[m].mod->abbreviations();
+            for (std::size_t a = 0; a < all.size(); ++a) {
+                g.abbreviations.push_back(to_wide(all[a]));
+                g.abbreviation_of.emplace_back(m, a);
+            }
+        }
+        for (std::size_t e = 0; e < mods::kEvents; ++e) {
+            g.heard[e] = std::any_of(g.mods.begin(), g.mods.end(), [e](const Loaded& loaded) { return loaded.mod->listens(static_cast<mods::Event>(e)); });
         }
     }
     PostMessageW(g.main, g.changed, 0, 0);
@@ -190,6 +264,8 @@ void load_all() {
         for (const double seconds : loaded.mod->timers()) {
             loaded.due.push_back(Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds)));
         }
+        loaded.widget_due.assign(loaded.mod->widgets().size(), Clock::now()); // read at once: the bar shows them from the start
+        loaded.widget_text.assign(loaded.mod->widgets().size(), std::string());
         g.mods.push_back(std::move(loaded));
     }
     publish_keys();
@@ -205,6 +281,9 @@ void work(std::stop_token stop) {
             Clock::time_point next = Clock::now() + std::chrono::hours(1);
             for (const Loaded& loaded : g.mods) {
                 for (const Clock::time_point due : loaded.due) {
+                    next = std::min(next, due);
+                }
+                for (const Clock::time_point due : loaded.widget_due) {
                     next = std::min(next, due);
                 }
             }
@@ -230,7 +309,14 @@ void work(std::stop_token stop) {
                     loaded.due[i] = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(loaded.mod->timers()[i]));
                 }
             }
+            for (std::size_t i = 0; i < loaded.widget_due.size(); ++i) {
+                if (loaded.widget_due[i] <= now) {
+                    loaded.widget_text[i] = loaded.mod->run_widget(i).value_or(std::string()); // a widget that fails shows nothing
+                    loaded.widget_due[i] = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(loaded.mod->widgets()[i]));
+                }
+            }
         }
+        publish_widgets();
     }
 }
 
@@ -252,6 +338,14 @@ std::filesystem::path mods_folder() {
 void start(HWND main, UINT changed) {
     g.main = main;
     g.changed = changed;
+    // what the bars show now: no mods and no file is nothing to write, widgets left over from a run that died are
+    g.widgets_written = barwidgets::format({});
+    wil::unique_cotaskmem_string local;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+        if (const auto file = read_file(std::filesystem::path(local.get()) / L"WinCpp" / barwidgets::kFile); file && file.value()) {
+            g.widgets_written = *file.value();
+        }
+    }
     g.thread = std::jthread(work);
 }
 
@@ -264,6 +358,7 @@ bool stop() {
     if (g.ended.get_future().wait_for(std::chrono::seconds(3)) == std::future_status::ready) {
         g.thread.join();
         g.mods.clear();
+        publish_widgets(); // no mods run any more: the bars must not go on showing their last words
         return true;
     }
     g.thread.detach();
@@ -274,7 +369,10 @@ void copy_text(const std::wstring& text) {
     if (!OpenClipboard(nullptr)) {
         return;
     }
-    const auto close = wil::scope_exit([] { CloseClipboard(); });
+    const auto close = wil::scope_exit([] {
+        CloseClipboard();
+        g_own_copy.store(GetClipboardSequenceNumber());
+    });
     EmptyClipboard();
     const std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
     wil::unique_hglobal memory(GlobalAlloc(GMEM_MOVEABLE, bytes));
@@ -323,6 +421,98 @@ void run(const Hit& hit) {
     post([hit] {
         if (hit.mod < g.mods.size()) {
             g.mods[hit.mod].mod->run_command(hit.row.command);
+        }
+    });
+}
+
+namespace {
+
+/// From the card's thread: keeps the news and wakes the mods' thread for it, once per kind.
+void tell(mods::Happened news) {
+    const std::size_t kind = static_cast<std::size_t>(news.event);
+    {
+        const std::lock_guard guard(g.lock);
+        if (!g.heard[kind]) {
+            return;
+        }
+        const bool queued = g.waiting[kind].has_value();
+        g.waiting[kind] = std::move(news);
+        if (queued) {
+            return; // the job that is already waiting takes this one in place of the older
+        }
+        g.jobs.emplace_back([kind] {
+            std::optional<mods::Happened> now;
+            {
+                const std::lock_guard inner(g.lock);
+                now.swap(g.waiting[kind]);
+            }
+            if (!now) {
+                return;
+            }
+            if (now->event == mods::Event::clipboard) {
+                // read here, not where the change was seen: the card's thread never waits for a busy clipboard
+                const auto text = read_clipboard();
+                if (!text) {
+                    return; // a picture or files: no text to tell
+                }
+                now->text = *text;
+            }
+            if (!mods::is_news(g.told[kind], *now)) {
+                return;
+            }
+            g.told[kind] = *now;
+            for (Loaded& loaded : g.mods) {
+                loaded.mod->run_event(*now);
+            }
+        });
+    }
+    g.wake.notify_one();
+}
+
+} // namespace
+
+void clipboard_changed() {
+    if (GetClipboardSequenceNumber() == g_own_copy.load()) {
+        return;
+    }
+    tell({mods::Event::clipboard, {}, {}, 0, false});
+}
+
+void window_changed(const std::wstring& title, const std::wstring& program) {
+    tell({mods::Event::window, to_utf8(title), to_utf8(program), 0, false});
+}
+
+void battery_changed(int percent, bool charging) {
+    tell({mods::Event::battery, {}, {}, percent, charging});
+}
+
+bool listens(mods::Event event) {
+    const std::lock_guard guard(g.lock);
+    return g.heard[static_cast<std::size_t>(event)];
+}
+
+std::vector<std::wstring> abbreviations() {
+    const std::lock_guard guard(g.lock);
+    return g.abbreviations;
+}
+
+void expand(std::size_t number) {
+    std::pair<std::size_t, std::size_t> which;
+    std::wstring abbreviation;
+    {
+        const std::lock_guard guard(g.lock);
+        if (number >= g.abbreviation_of.size()) {
+            return;
+        }
+        which = g.abbreviation_of[number];
+        abbreviation = g.abbreviations[number];
+    }
+    post([which, abbreviation = std::move(abbreviation)] {
+        if (which.first >= g.mods.size()) {
+            return;
+        }
+        if (const auto text = g.mods[which.first].mod->run_expand(which.second)) {
+            type_strokes(mods::strokes(abbreviation, to_wide(*text)));
         }
     });
 }

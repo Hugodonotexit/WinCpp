@@ -157,14 +157,16 @@ std::wstring_view without_exe(std::wstring_view name) noexcept {
 }
 
 std::span<const ColumnInfo> columns(Page page) noexcept {
-    static constexpr ColumnInfo kProcesses[] = {{L"Name", 300, false}, {L"CPU", 84, true}, {L"Memory", 110, true}, {L"Disk", 100, true}, {L"GPU", 80, true}};
+    static constexpr ColumnInfo kProcesses[] = {{L"Name", 300, false}, {L"CPU", 84, true}, {L"Memory", 110, true}, {L"Disk", 100, true}, {L"GPU", 80, true}, {L"Network", 100, true}};
     static constexpr ColumnInfo kDetails[] = {{L"Name", 240, false}, {L"PID", 70, true}, {L"CPU", 70, true}, {L"Memory", 110, true}, {L"Commit", 110, true},
-        {L"Disk", 100, true}, {L"Threads", 80, true}, {L"Handles", 80, true}, {L"GPU", 70, true}, {L"Description", 280, false}};
+        {L"Disk", 100, true}, {L"Threads", 80, true}, {L"Handles", 80, true}, {L"GPU", 70, true}, {L"Network", 100, true}, {L"Description", 280, false}};
     static constexpr ColumnInfo kServices[] = {{L"Name", 220, false}, {L"PID", 70, true}, {L"Description", 380, false}, {L"Status", 110, false}};
     static constexpr ColumnInfo kUsers[] = {{L"User", 280, false}, {L"Processes", 110, true}, {L"CPU", 84, true}, {L"Memory", 110, true}, {L"Disk", 100, true}};
     static constexpr ColumnInfo kHistory[] = {{L"Time", 170, false}, {L"CPU", 84, true}, {L"Memory", 100, true}, {L"Disk", 110, true}, {L"Busiest program", 320, false}};
     static constexpr ColumnInfo kRules[] = {{L"Program", 240, false}, {L"Condition", 260, false}, {L"Action", 300, false}, {L"Times acted", 120, true}};
     static constexpr ColumnInfo kSlow[] = {{L"Finding", 1080, false}};
+    static constexpr ColumnInfo kSuspect[] = {{L"Program", 220, false}, {L"PID", 70, true}, {L"Level", 110, false}, {L"Why", 700, false}};
+    static constexpr ColumnInfo kBoost[] = {{L"Switch", 330, false}, {L"State", 250, false}, {L"What it does", 1400, false}};
     static constexpr ColumnInfo kStartup[] = {{L"Name", 220, false}, {L"Status", 100, false}, {L"Command", 340, false}, {L"Source", 220, false}};
     switch (page) {
     case Page::processes: return kProcesses;
@@ -175,6 +177,8 @@ std::span<const ColumnInfo> columns(Page page) noexcept {
     case Page::history: return kHistory;
     case Page::rules: return kRules;
     case Page::slow: return kSlow;
+    case Page::suspect: return kSuspect;
+    case Page::boost: return kBoost;
     case Page::performance: break;
     }
     return {};
@@ -186,6 +190,7 @@ std::pair<int, bool> default_sort(Page page) noexcept {
     case Page::details: return {2, true};
     case Page::users: return {2, true};
     case Page::history: return {0, true}; // newest first
+    case Page::suspect: return {2, true}; // the gravest first
     default: return {0, false}; // by name
     }
 }
@@ -216,9 +221,9 @@ std::vector<Row> detail_rows(std::span<const Proc> procs, wchar_t point) {
         Row r;
         r.key = std::to_wstring(p.pid);
         r.cells = {p.name, std::to_wstring(p.pid), format_cpu(p.cpu, point), format_memory(p.memory, point), format_memory(p.commit, point), format_rate(p.disk, point),
-            std::to_wstring(p.threads), std::to_wstring(p.handles), format_cpu(p.gpu, point), p.description};
+            std::to_wstring(p.threads), std::to_wstring(p.handles), format_cpu(p.gpu, point), p.net < 0 ? std::wstring() : format_rate(p.net, point), p.description};
         r.sort = {kNoNumber, static_cast<double>(p.pid), p.cpu, static_cast<double>(p.memory), static_cast<double>(p.commit), p.disk, static_cast<double>(p.threads),
-            static_cast<double>(p.handles), p.gpu, kNoNumber};
+            static_cast<double>(p.handles), p.gpu, p.net, kNoNumber};
         r.pids = {p.pid};
         r.icon = p.path;
         rows.push_back(std::move(r));
@@ -233,6 +238,7 @@ std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
         float cpu = 0, gpu = 0;
         std::uint64_t memory = 0;
         double disk = 0;
+        double net = -1; // stays below 0 while none of its processes was measured
         std::vector<std::uint32_t> pids;
     };
     std::map<std::wstring, Group> groups; // by lowered name
@@ -251,6 +257,9 @@ std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
         g.gpu += p.gpu;
         g.memory += p.memory;
         g.disk += p.disk;
+        if (p.net >= 0) {
+            g.net = std::max(g.net, 0.0) + p.net;
+        }
         g.pids.push_back(p.pid);
     }
     std::vector<Row> rows;
@@ -262,14 +271,45 @@ std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
         const float cpu = std::min(g.cpu, 100.0F);
         const std::wstring& title = g.description.empty() ? g.name : g.description;
         r.cells = {g.pids.size() > 1 ? title + L" (" + std::to_wstring(g.pids.size()) + L")" : title, format_cpu(cpu, point), format_memory(g.memory, point),
-            format_rate(g.disk, point), format_cpu(gpu, point)};
-        r.sort = {kNoNumber, cpu, static_cast<double>(g.memory), g.disk, gpu};
+            format_rate(g.disk, point), format_cpu(gpu, point), g.net < 0 ? std::wstring() : format_rate(g.net, point)};
+        r.sort = {kNoNumber, cpu, static_cast<double>(g.memory), g.disk, gpu, g.net};
         r.pids = std::move(g.pids);
         r.alias = key;
         r.icon = std::move(g.path);
         rows.push_back(std::move(r));
     }
     return rows;
+}
+
+std::optional<wchar_t> key_char(unsigned vk, bool shift) noexcept {
+    if (vk == 0x08 || vk == 0x1B || vk == 0x20) { // Backspace, Esc, the space bar
+        return static_cast<wchar_t>(vk);
+    }
+    if (vk >= '0' && vk <= '9') {
+        return static_cast<wchar_t>(vk);
+    }
+    if (vk >= 'A' && vk <= 'Z') {
+        return static_cast<wchar_t>(shift ? vk : vk + ('a' - 'A'));
+    }
+    return std::nullopt;
+}
+
+std::optional<std::wstring> typed(std::wstring_view current, wchar_t ch) {
+    if (ch == 0x08) {
+        if (current.empty()) {
+            return std::nullopt;
+        }
+        // a character outside the first 65 536 is two units: both go
+        const bool pair = current.size() >= 2 && current.back() >= 0xDC00 && current.back() <= 0xDFFF && current[current.size() - 2] >= 0xD800 && current[current.size() - 2] <= 0xDBFF;
+        return std::wstring(current.substr(0, current.size() - (pair ? 2 : 1)));
+    }
+    if (ch == 0x1B) {
+        return current.empty() ? std::nullopt : std::optional<std::wstring>(std::wstring());
+    }
+    if (ch < L' ' || ch == 0x7F) {
+        return std::nullopt;
+    }
+    return std::wstring(current) + ch;
 }
 
 std::wstring lower(std::wstring_view s) {

@@ -6,7 +6,8 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 |---|---|
 | `common/` | `wincpp-common`: texts, settings file, registry, services, processes, change journal, MFT reader, treemap layout |
 | `common/lang/` | one file per language; `en.txt` is the reference |
-| `ui/` | `wincpp-ui`: the style from the settings file, window and control helpers, the theme every window is painted in |
+| `common/res/icons/` | one icon per program (`<name>.ico` for `wincpp-<name>`); `cmake/wincpp.cmake` puts it into the exe, and every window shows it |
+| `ui/` | `wincpp-ui`: the style from the settings file, window and control helpers, the theme every window is painted in, and `gpu.h`: a canvas drawn by the graphics card (Direct2D on Direct3D 11), so far used by the desktop. With no style named in the settings file the windows take the Windows 11 look (`win11-dark` or `win11-light`, as Windows' apps are set) with Windows' accent colour |
 | `installer/` | `wincpp-installer`: install and uninstall through the journal, WinRust detection, restore point |
 | `apps/du/` | `wincpp-du`: the biggest folders and files of an NTFS drive, on the command line |
 | `apps/diskmap/` | `wincpp-diskmap`: the same as a treemap window |
@@ -16,13 +17,15 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 | `apps/notepad/` | `wincpp-notepad`: tabbed text editor that keeps a file's encoding and line ends |
 | `apps/regedit/` | `wincpp-regedit`: registry editor with search and permissions; every delete and rename is backed up to a `.reg` file first |
 | `apps/taskbar/` | `wincpp-taskbar`: the taskbar. Without options it is a harmless preview strip; `--replace` hides the Windows taskbar and starts a watchdog that brings it back if the bar dies; `--restore` brings it back by hand |
+| `apps/desktop/` | `wincpp-desktop`: the desktop folders as icons over the wallpaper, a picture or a video (chosen in Settings, Personalization; at most 30 frames a second, without sound, resting while a window covers the desktop). The graphics card draws the desktop and decodes the video, whose frames never leave it; `WINCPP_GPU=off`, or a PC without such a card, falls back to GDI. Without options it is a preview in a window; `--desktop` covers the Windows desktop on every screen until it is closed. Icons can be carried to another cell or another screen; their places are kept in `%LOCALAPPDATA%\WinCpp\desktop-places.txt`, for each arrangement of screens by itself. No Windows setting is changed. `wincpp-shell` (installer component `shell`; it does nothing without the `taskbar` and `desktop` components) starts at sign-in, ends Explorer's taskbar and desktop once the WinCpp ones are on screen, and starts Explorer again if either goes away (it runs as two copies that watch each other, and changes no Windows setting); `wincpp-shell --restore` brings Explorer back by hand |
+| `apps/dock/` | `wincpp-dock`: the taskbar's look beyond the style: a bar or a floating dock, glass (the screen behind shows through, blurred; also in the Start menu and the search card) or solid, and the tint. Written to the settings file at each click |
 | `apps/files/` | `wincpp-files`: the file manager; file operations go through the shell, so deletes land in the Recycle Bin and can be undone |
 | `apps/events/` | `wincpp-events`: event viewer; a log is cleared only after its copy is saved |
 | `apps/devices/` | `wincpp-devices`: device manager; devices Windows needs can't be disabled or removed |
 | `apps/notify/` | `wincpp-notify`: a notification card in the screen corner, and the notification centre with its history |
 | `apps/player/` | `wincpp-player`: audio and video with the codecs Windows has, playlists, `.srt` subtitles |
 | `apps/disks/` | `wincpp-disks`: disks, partitions and volumes; never changes the system drive, and asks for the letter to be typed before it destroys anything |
-| `apps/taskmgr/` | `wincpp-taskmgr`: task manager; so far the Processes, Performance, App history, Startup, Users, Details, Services, Rules and "What is slow" pages, and a tray icon |
+| `apps/taskmgr/` | `wincpp-taskmgr`: task manager; so far the Processes, Performance, App history, Startup, Users, Details, Services, Rules, "What is slow", "Worth a look" and Boost pages, and a tray icon. Boost (administrator only): the Game and Work profiles stop services and close programs and start them again, the memory cache is dropped now or by a watch task, unneeded shell processes are kept from starting, and the tweak groups of `wincpp-debloat` are switched. Everything is put back by "Turn off" and by uninstalling |
 | `apps/settings/` | `wincpp-settings`: settings, twelve pages |
 | `apps/launcher/` | `wincpp-launcher`: the Alt+Space search card (programs, sums, files, `text:` inside files, `>` Run mode, history) and the Lua mods (`mods/README.md`) |
 | `apps/search/` | `wincpp-search`: file search by name and, with `text:`, inside files (plain text, Office, PDF); `--serve X:` runs the index server of a drive (MFT scan, then the change journal) |

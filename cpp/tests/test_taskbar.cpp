@@ -54,6 +54,21 @@ TEST_CASE("buttons are wide while they fit, shrink, and then drop off the end", 
     CHECK(hit(few, 1000, 4, 48 + 3 * 204) == Hit{}); // past the last button
     CHECK(hit(few, 1000, 4, 950) == Hit{Part::clock, 0});
     CHECK(hit(crowd, 1000, 4, 48 + 19 * 44) == Hit{}); // a window that did not fit has no button
+    // Windows 11's way: the start button and the icons in the middle of the bar
+    const Layout mid = centred(lay_out(1000, 3, 40, 100, 4, 40, 40), 1000, 4);
+    CHECK(mid.shown == 3);
+    CHECK(mid.start_at == (1000 - (40 + 3 * 44)) / 2);
+    CHECK(mid.first == mid.start_at + 44);
+    CHECK(hit(mid, 1000, 4, 10) == Hit{});
+    CHECK(hit(mid, 1000, 4, mid.start_at + 5) == Hit{Part::start, 0});
+    CHECK(hit(mid, 1000, 4, mid.first + 44 + 5) == Hit{Part::window, 1});
+    // a full bar keeps clear of the clock and of the left edge
+    const Layout full = centred(lay_out(400, 20, 40, 200, 4, 40, 40), 400, 4);
+    CHECK(full.start_at == 20);
+    CHECK(full.first + full.shown * 44 - 4 <= 400 - 200 - 4);
+    const Layout right = centred(lay_out(1000, 12, 40, 600, 4, 40, 40), 1000, 4);
+    CHECK(right.start_at >= 4);
+    CHECK(right.first + right.shown * 44 - 4 <= 1000 - 600 - 4);
 }
 
 TEST_CASE("the note about the Windows taskbar, and the watchdog's command line", "[taskbar]") {
@@ -229,7 +244,7 @@ TEST_CASE("Win+R and Win+I are ours only when they can be, and Start stays shut 
     CHECK(on_key(s, kWin, false, false, true, true) == KeyResult{KeyAction::none, false, true}); // masked: no Start
     CHECK(on_key(s, 'R', true, false, true, true) == KeyResult{}); // Win is up again
 
-    // Win alone still opens Start, and other Win combinations stay Windows'
+    // other Win combinations stay Windows'
     CHECK(on_key(s, kWin, true, false, true, true) == KeyResult{});
     CHECK(on_key(s, 'E', true, false, true, true) == KeyResult{});
     CHECK(on_key(s, 'E', false, false, true, true) == KeyResult{});
@@ -242,4 +257,132 @@ TEST_CASE("Win+R and Win+I are ours only when they can be, and Start stays shut 
     CHECK(on_key(s, 'I', true, false, true, false) == KeyResult{});
     CHECK(on_key(s, 'R', false, false, false, true) == KeyResult{});
     CHECK(on_key(s, 0x5C, false, false, false, false) == KeyResult{});
+}
+
+TEST_CASE("the Windows key by itself opens our Start menu, not Windows'", "[taskbar]") {
+    constexpr unsigned kWin = 0x5B, kRightWin = 0x5C;
+    KeyState s;
+    CHECK(on_key(s, kWin, true, false, true, true) == KeyResult{});
+    CHECK(on_key(s, kWin, true, false, true, true) == KeyResult{}); // held: the key repeats
+    CHECK(on_key(s, kWin, false, false, true, true) == KeyResult{KeyAction::start, false, true});
+    CHECK(on_key(s, kRightWin, true, false, false, false) == KeyResult{});
+    CHECK(on_key(s, kRightWin, false, false, false, false) == KeyResult{KeyAction::start, false, true}); // needs no other program
+    // with another key in between it was a combination: Windows' (Win+E, Win+L, Win+D ...)
+    CHECK(on_key(s, kWin, true, false, true, true) == KeyResult{});
+    CHECK(on_key(s, 'D', true, false, true, true) == KeyResult{});
+    CHECK(on_key(s, 'D', false, false, true, true) == KeyResult{});
+    CHECK(on_key(s, kWin, false, false, true, true) == KeyResult{});
+    // Ctrl+Win, or Win let go while Shift is down: not a tap
+    CHECK(on_key(s, kWin, true, true, true, true) == KeyResult{});
+    CHECK(on_key(s, kWin, false, false, true, true) == KeyResult{});
+    CHECK(on_key(s, kWin, true, false, true, true) == KeyResult{});
+    CHECK(on_key(s, kWin, false, true, true, true) == KeyResult{});
+    // a release without a press seen (the hook started while the key was down) is nothing
+    CHECK(on_key(s, kWin, false, false, true, true) == KeyResult{});
+}
+
+TEST_CASE("the Start menu lists programs, not what installers leave beside them", "[taskbar]") {
+    CHECK(program_name(L"Notepad.lnk") == L"Notepad");
+    CHECK(program_name(L"Tool.APPREF-MS") == L"Tool");
+    CHECK(program_name(L"Site.url") == L"Site");
+    CHECK(program_name(L"plain") == L"plain");
+    CHECK(program_name(L".lnk") == L".lnk");
+    CHECK(start_worthy(L"Notepad.lnk"));
+    CHECK(start_worthy(L"Tool.appref-ms"));
+    for (const wchar_t* junk : {L"Uninstall Tool.lnk", L"README.lnk", L"Tool Help.lnk", L"Visit the Website.lnk", L"Tool on the web.url", L"License.lnk", L"notes.txt", L"desktop.ini"}) {
+        CHECK(!start_worthy(junk));
+    }
+    const auto all = arrange_programs({{L"notepad", L"C:\\me\\notepad.lnk"}, {L"Zed", L"C:\\me\\Zed.lnk"}}, {{L"Calc", L"C:\\all\\Calc.lnk"}, {L"Notepad", L"C:\\all\\Notepad.lnk"}});
+    REQUIRE(all.size() == 3);
+    CHECK(all[0].name == L"Calc");
+    CHECK(all[1].path == L"C:\\me\\notepad.lnk"); // of two with one name the user's own stays
+    CHECK(all[2].name == L"Zed");
+    CHECK(arrange_programs({}, {}).empty());
+}
+
+TEST_CASE("typing in the Start menu finds programs, those that begin with the text first", "[taskbar]") {
+    const std::vector<Program> programs{{L"Calculator", L"1"}, {L"Google Chrome", L"2"}, {L"Character Map", L"3"}, {L"Visual Studio Code", L"4"}, {L"Chrome Remote Desktop", L"5"}};
+    CHECK(find_programs(programs, L"") == std::vector<std::size_t>{0, 1, 2, 3, 4});
+    CHECK(find_programs(programs, L"   ") == std::vector<std::size_t>{0, 1, 2, 3, 4});
+    CHECK(find_programs(programs, L"chr") == std::vector<std::size_t>{4, 1});
+    CHECK(find_programs(programs, L"CODE visual") == std::vector<std::size_t>{3});
+    CHECK(find_programs(programs, L"c") == std::vector<std::size_t>{0, 2, 4, 1, 3});
+    CHECK(find_programs(programs, L"xyz").empty());
+    CHECK(find_programs({}, L"a").empty());
+}
+
+TEST_CASE("the Start menu opens beside the bar and stays on the screen", "[taskbar]") {
+    const Box screen{0, 0, 1920, 1080};
+    // a bar at the bottom: the menu stands on it
+    const Box up = menu_place({0, 1036, 1920, 1080}, screen, 380, 540);
+    CHECK(up.left == 0);
+    CHECK(up.bottom == 1036);
+    CHECK(up.top == 496);
+    // a bar at the top: the menu hangs under it
+    const Box down = menu_place({0, 0, 1920, 44}, screen, 380, 540);
+    CHECK(down.top == 44);
+    CHECK(down.bottom == 584);
+    // a second screen to the left, with negative coordinates
+    const Box other = menu_place({-1280, 980, 0, 1024}, {-1280, 0, 0, 1024}, 380, 540);
+    CHECK(other.left == -1280);
+    CHECK(other.bottom == 980);
+    // a menu bigger than the screen is cut to it, a preview strip in mid-screen keeps the menu on the screen
+    const Box big = menu_place({0, 560, 800, 600}, {0, 0, 800, 600}, 2000, 2000);
+    CHECK(big.left == 0);
+    CHECK(big.right == 800);
+    CHECK(big.top == 0);
+    CHECK(big.bottom == 600);
+    const Box mid = menu_place({700, 500, 1500, 544}, screen, 380, 540);
+    CHECK(mid.top >= 0);
+    CHECK(mid.bottom <= 1080);
+    CHECK(mid.left == 700);
+    // the grid of pinned programs: 6 in a row, 80 by 84
+    CHECK(grid_at(0, 0, 80, 84, 6, 8) == std::size_t{0});
+    CHECK(grid_at(479, 83, 80, 84, 6, 8) == std::size_t{5});
+    CHECK(grid_at(85, 90, 80, 84, 6, 8) == std::size_t{7});
+    CHECK_FALSE(grid_at(170, 90, 80, 84, 6, 8).has_value()); // the empty rest of the last row
+    CHECK_FALSE(grid_at(480, 10, 80, 84, 6, 8).has_value());
+    CHECK_FALSE(grid_at(-1, 10, 80, 84, 6, 8).has_value());
+    CHECK_FALSE(grid_at(10, 400, 80, 84, 6, 8).has_value());
+    CHECK_FALSE(grid_at(10, 10, 0, 84, 6, 8).has_value());
+    // eight cells, six in a row: 0..5 over 6 and 7
+    CHECK(grid_step(0, Step::left, 6, 8) == 0u);
+    CHECK(grid_step(3, Step::left, 6, 8) == 2u);
+    CHECK(grid_step(7, Step::right, 6, 8) == 7u);
+    CHECK(grid_step(5, Step::right, 6, 8) == 6u);
+    CHECK(grid_step(1, Step::down, 6, 8) == 7u);
+    CHECK(grid_step(4, Step::down, 6, 8) == 7u); // nothing under it: the last one
+    CHECK_FALSE(grid_step(7, Step::down, 6, 8).has_value());
+    CHECK(grid_step(6, Step::up, 6, 8) == 0u);
+    CHECK_FALSE(grid_step(2, Step::up, 6, 8).has_value());
+    CHECK_FALSE(grid_step(9, Step::left, 6, 8).has_value());
+    CHECK_FALSE(grid_step(0, Step::down, 0, 8).has_value());
+    CHECK(grid_rows(0, 6, 2) == 0);
+    CHECK(grid_rows(6, 6, 2) == 1);
+    CHECK(grid_rows(7, 6, 2) == 2);
+    CHECK(grid_rows(40, 6, 2) == 2);
+    // over the middle of the bar when asked, still on the screen
+    CHECK(menu_place({0, 1036, 1920, 1080}, screen, 380, 540, 960).left == 770);
+    CHECK(menu_place({0, 1036, 1920, 1080}, screen, 380, 540, 100).left == 0);
+    CHECK(menu_place({0, 1036, 1920, 1080}, screen, 380, 540, 1900).right == 1920);
+}
+
+TEST_CASE("the dock floats centred in its strip", "[taskbar]") {
+    const Box strip{0, 1028, 1920, 1080};
+    const Box dock = dock_place(strip, 900, 8);
+    CHECK(dock.left == 510);
+    CHECK(dock.right == 1410);
+    CHECK(dock.top == 1028);
+    CHECK(dock.bottom == 1072);
+    // many windows: never wider than the strip less its gaps; few: never a stub
+    CHECK(dock_place(strip, 5000, 8).left == 8);
+    CHECK(dock_place(strip, 5000, 8).right == 1912);
+    CHECK(dock_place(strip, 10, 8).right - dock_place(strip, 10, 8).left == 480);
+    // a second screen at negative coordinates
+    const Box other = dock_place({-1280, 980, 0, 1024}, 600, 8);
+    CHECK(other.left == -940);
+    CHECK(other.right == -340);
+    // no room to float: the strip itself
+    CHECK(dock_place({0, 0, 10, 44}, 600, 8).right == 10);
+    CHECK(dock_place({0, 0, 800, 6}, 600, 8).bottom == 6);
 }

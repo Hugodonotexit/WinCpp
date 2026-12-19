@@ -225,6 +225,186 @@ TEST_CASE("a mod without the permission cannot touch the clipboard", "[mods][lua
     CHECK(seen.log[1].find("permissions: clipboard") != std::string::npos);
 }
 
+TEST_CASE("a mod hears of the clipboard, the front window and the battery", "[mods][lua]") {
+    Seen seen;
+    const auto mod = load(seen, "-- permissions: clipboard, windows\n"
+                                "on('clipboard', function(text) print('copied ' .. text) end)\n"
+                                "on('window', function(title, program) print(program .. ': ' .. title) end)\n"
+                                "on('battery', function(percent, charging) print(percent, charging) end)\n"
+                                "on('battery', function(percent) if percent < 20 then say('Battery', 'low') end end)\n");
+    CHECK(mod->listens(mods::Event::clipboard));
+    CHECK(mod->listens(mods::Event::window));
+    CHECK(mod->listens(mods::Event::battery));
+    mod->run_event({mods::Event::clipboard, "some text", {}, 0, false});
+    mod->run_event({mods::Event::window, "notes.txt", "notepad.exe", 0, false});
+    mod->run_event({mods::Event::battery, {}, {}, 15, true});
+    CHECK(seen.log == std::vector<std::string>{"copied some text", "notepad.exe: notes.txt", "15\ttrue"});
+    CHECK(seen.said == std::vector<std::string>{"Battery|low"}); // both blocks ran, in their order
+
+    Seen quiet;
+    const auto plain = load(quiet, "command('c', function() end)\n");
+    CHECK(!plain->listens(mods::Event::battery));
+    plain->run_event({mods::Event::battery, {}, {}, 50, false}); // nobody listens: nothing happens
+    CHECK(quiet.log.empty());
+}
+
+TEST_CASE("what a mod may hear of follows its permissions", "[mods][lua]") {
+    CHECK(refused("on('clipboard', function() end)\n").find("permissions: clipboard") != std::string::npos);
+    CHECK(refused("-- permissions: clipboard\non('window', function() end)\n").find("permissions: windows") != std::string::npos);
+    CHECK(refused("on('keyboard', function() end)\n").find("keyboard") != std::string::npos);
+    CHECK(refused("on('battery')\n").find("function") != std::string::npos);
+    std::string many;
+    for (std::size_t i = 0; i <= mods::kMaxListeners; ++i) {
+        many += "on('battery', function() end)\n";
+    }
+    CHECK(refused(many).find("too many") != std::string::npos);
+    // the battery tells nothing about the user: no permission
+    Seen seen;
+    CHECK(load(seen, "on('battery', function() end)\n")->listens(mods::Event::battery));
+    CHECK(mods::unknown_permissions(mods::parse_head("-- permissions: windows, clipboard, keyboard\n")) == std::vector<std::string>{"keyboard"});
+    CHECK(mods::parse_event("window") == mods::Event::window);
+    CHECK(!mods::parse_event("Window"));
+    CHECK(!mods::parse_event(""));
+}
+
+TEST_CASE("a block that fails or hangs on news does not stop the next one", "[mods][lua]") {
+    Seen seen;
+    const auto mod = load(seen, "on('battery', function() error('broken') end)\n"
+                                "on('battery', function(percent) print('second ' .. percent) end)\n");
+    mod->run_event({mods::Event::battery, {}, {}, 7, false});
+    REQUIRE(seen.log.size() == 2);
+    CHECK(seen.log[0].find("broken") != std::string::npos);
+    CHECK(seen.log[1] == "second 7");
+    // a clipboard as big as the mod's whole memory is the mod's error, not the program's end
+    Seen big;
+    const auto greedy = load(big, "-- permissions: clipboard\nkeep = {}\non('clipboard', function(text) keep[#keep + 1] = text .. #keep end)\n");
+    const std::string megabyte(1U << 20, 'x');
+    for (int i = 0; i < 40; ++i) {
+        greedy->run_event({mods::Event::clipboard, megabyte, {}, 0, false});
+    }
+    CHECK(!big.log.empty());
+    CHECK(big.log.back().find("memory") != std::string::npos);
+}
+
+TEST_CASE("mods hear of changes, not of every report", "[mods]") {
+    const mods::Happened half{mods::Event::battery, {}, {}, 50, false};
+    CHECK(mods::is_news(std::nullopt, half));
+    CHECK(!mods::is_news(half, half));
+    CHECK(mods::is_news(half, {mods::Event::battery, {}, {}, 50, true}));
+    CHECK(mods::is_news(half, {mods::Event::battery, {}, {}, 49, false}));
+    const mods::Happened front{mods::Event::window, "a", "x.exe", 0, false};
+    CHECK(!mods::is_news(front, front));
+    CHECK(mods::is_news(front, {mods::Event::window, "b", "x.exe", 0, false}));
+}
+
+TEST_CASE("an abbreviation stands for a text or for what a block gives", "[mods][lua]") {
+    Seen seen;
+    const auto mod = load(seen, "-- permissions: typing\n"
+                                "expand(':sig', 'Best regards,\\nAda')\n"
+                                "expand(';now', function() return 'at ' .. 7 end)\n"
+                                "expand(';n', function() return 42 end)\n"
+                                "expand(';bad', function() error('broken') end)\n"
+                                "expand(';none', function() end)\n"
+                                "expand(';long', function() return string.rep('x', 9000) end)\n");
+    CHECK(mod->abbreviations() == std::vector<std::string>{":sig", ";now", ";n", ";bad", ";none", ";long"});
+    CHECK(mod->run_expand(0) == "Best regards,\nAda");
+    CHECK(mod->run_expand(1) == "at 7");
+    CHECK(mod->run_expand(2) == "42");
+    CHECK(!mod->run_expand(3));
+    CHECK(!mod->run_expand(4));
+    CHECK(mod->run_expand(5).value().size() == mods::kMaxExpansion);
+    CHECK(!mod->run_expand(99));
+    CHECK(mod->run_expand(0) == "Best regards,\nAda"); // a failed block before it changes nothing
+
+    CHECK(refused("expand(':sig', 'x')\n").find("permissions: typing") != std::string::npos);
+    CHECK(refused("-- permissions: typing\nexpand('a', 'x')\n").find("2 to 32") != std::string::npos);
+    CHECK(refused("-- permissions: typing\nexpand('a b', 'x')\n").find("2 to 32") != std::string::npos);
+    CHECK(refused("-- permissions: typing\nexpand(':sig', {})\n").find("a text, or a function") != std::string::npos);
+    CHECK(mods::unknown_permissions(mods::parse_head("-- permissions: typing\n")).empty());
+}
+
+TEST_CASE("a widget gives the bar one short line", "[mods][lua]") {
+    Seen seen;
+    const auto mod = load(seen, "local n = 0\n"
+                                "widget(5, function() n = n + 1 return 'count ' .. n end)\n"
+                                "widget(60, function() return '  two\\nlines\\tand   gaps  ' end)\n"
+                                "widget(60, function() return string.rep('\xC3\xA9', 100) end)\n"
+                                "widget(60, function() return {} end)\n");
+    CHECK(mod->widgets() == std::vector<double>{5, 60, 60, 60});
+    CHECK(mod->run_widget(0) == "count 1");
+    CHECK(mod->run_widget(0) == "count 2");
+    CHECK(mod->run_widget(1) == "two lines and gaps");
+    CHECK(mod->run_widget(2).value().size() == 60); // 30 whole characters of two bytes
+    CHECK(!mod->run_widget(3));
+    CHECK(!mod->run_widget(9));
+    CHECK(refused("widget(0, function() end)\n").find("1 to 3600") != std::string::npos);
+    CHECK(refused("widget(5, function() end)\nwidget(5, function() end)\nwidget(5, function() end)\nwidget(5, function() end)\nwidget(5, function() end)\n").find("too many") != std::string::npos);
+
+    CHECK(mods::one_line("\xC3\xA9\xC3\xA9", 3) == "\xC3\xA9"); // never half a character
+    CHECK(mods::one_line(" \n ", 10).empty());
+    CHECK(mods::one_line("a b", 2) == "a");
+}
+
+TEST_CASE("typed text ends in an abbreviation, or not", "[mods]") {
+    const std::vector<std::wstring> known{L":sig", L";date", L"g:sig"};
+    mods::Typed typed;
+    CHECK(!typed.match(known));
+    for (const wchar_t c : std::wstring_view(L"hello :si")) {
+        typed.type(c);
+    }
+    CHECK(!typed.match(known));
+    typed.type(L'g');
+    CHECK(typed.match(known) == 0U);
+    typed.erase();
+    CHECK(!typed.match(known));
+    typed.type(L'g');
+    typed.type(L'!');
+    CHECK(!typed.match(known)); // only at the very end
+    typed.clear();
+    for (const wchar_t c : std::wstring_view(L"g:sig")) {
+        typed.type(c);
+    }
+    CHECK(typed.match(known) == 2U); // the longest wins
+    typed.clear();
+    for (const wchar_t c : std::wstring_view(L":sig")) {
+        typed.type(c);
+    }
+    typed.clear(); // the caret moved: what was typed before it is not known any more
+    CHECK(!typed.match(known));
+    // a long text keeps only its end, and Backspace takes a whole character
+    for (int i = 0; i < 1000; ++i) {
+        typed.type(L'x');
+    }
+    for (const wchar_t c : std::wstring_view(L";date")) {
+        typed.type(c);
+    }
+    CHECK(typed.match(known) == 1U);
+    typed.clear();
+    typed.type(L'a');
+    typed.type(0xD83D);
+    typed.type(0xDE00);
+    typed.erase();
+    typed.type(L'b');
+    CHECK(typed.match({L"ab"}) == 0U);
+    typed.clear();
+    typed.erase(); // nothing to take: no harm
+    CHECK(!typed.match({L""}));
+
+    CHECK(mods::valid_abbreviation(":sig"));
+    CHECK(mods::valid_abbreviation("\xC3\xA9\xC3\xA9"));
+    CHECK(!mods::valid_abbreviation("a"));
+    CHECK(!mods::valid_abbreviation("a\tb"));
+    CHECK(!mods::valid_abbreviation(std::string(33, 'a')));
+}
+
+TEST_CASE("an abbreviation is rubbed out and its text typed", "[mods]") {
+    using mods::Stroke;
+    CHECK(mods::strokes(L":s", L"Hi\r\n\tyou") == std::vector<Stroke>{{false, 8}, {false, 8}, {true, 'H'}, {true, 'i'}, {false, 13}, {false, 9}, {true, 'y'}, {true, 'o'}, {true, 'u'}});
+    // a character of two halves is one Backspace, and is typed as its two halves
+    CHECK(mods::strokes(L"\xD83D\xDE00;", L"\xD83D\xDE00") == std::vector<Stroke>{{false, 8}, {false, 8}, {true, 0xD83D}, {true, 0xDE00}});
+    CHECK(mods::strokes(L"", L"\x01\x7F").empty());
+}
+
 TEST_CASE("a mod has nothing that reaches past it", "[mods][lua]") {
     Seen seen;
     const auto mod = load(seen, R"(command("probe", function()

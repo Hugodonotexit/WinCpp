@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <wincpp/config.h>
@@ -13,17 +15,22 @@
 #include <wincpp/processes.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
+#include <wincpp/ui/place.h>
 #include <wincpp/ui/ui.h>
 
 #include <shellapi.h>
 
 #include "appinfo.h"
 #include "autostart.h"
+#include "boostsys.h"
 #include "hints.h"
+#include "netuse.h"
 #include "perfview.h"
 #include "procs.h"
 #include "procrules.h"
 #include "sampler.h"
+#include "sigcheck.h"
+#include "suspect.h"
 #include "system.h"
 #include "tables.h"
 #include "usage.h"
@@ -34,15 +41,16 @@ namespace tmg = wincpp::taskmgr;
 
 namespace {
 
-constexpr UINT kListId = 1, kSearchId = 2, kStatusId = 3, kTabFirst = 10;
+constexpr UINT kListId = 1, kSearchId = 2, kStatusId = 3, kTitleId = 4, kMoreId = 5, kTabFirst = 10;
 enum Command : UINT {
     kEnd = 1001, kLocation, kElevate, kRefresh, kStart, kStop, kEnable, kDisable, kKeep, kRuleLower, kRuleNotify, kRuleToggle, kRuleRemove,
-    kOpen, kQuit, kTrayOn, kTrayOff, kPriorityFirst = 1100
+    kOpen, kQuit, kTrayOn, kTrayOff, kBoostOn, kBoostOff, kPriorityFirst = 1100
 };
 constexpr UINT_PTR kTimer = 1;
 constexpr UINT kTrayMessage = WM_APP + 2; // the mouse on the tray icon
 constexpr wchar_t kClass[] = L"WinCppTaskManager";
 constexpr UINT kInfoMessage = WM_APP + 1; // the worker has read descriptions and icons
+constexpr UINT kBoostMessage = WM_APP + 3; // a Boost switch has finished: the LPARAM is a std::wstring* to delete
 
 struct Priority {
     Text name;
@@ -53,16 +61,35 @@ constexpr Priority kPriorities[] = {{Text::tm_low, IDLE_PRIORITY_CLASS}, {Text::
 struct PageTab {
     tmg::Page page;
     Text name;
+    wchar_t glyph; // its picture in the list of pages of the Windows 11 look
 };
-constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes}, {tmg::Page::performance, Text::tm_performance}, {tmg::Page::history, Text::tm_history},
-    {tmg::Page::startup, Text::tm_startup}, {tmg::Page::users, Text::tm_users}, {tmg::Page::details, Text::tm_details}, {tmg::Page::services, Text::tm_services},
-    {tmg::Page::rules, Text::tm_rules}, {tmg::Page::slow, Text::tm_slow}};
+constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes, L'\xE74C'}, {tmg::Page::performance, Text::tm_performance, L'\xE9D9'},
+    {tmg::Page::history, Text::tm_history, L'\xE81C'}, {tmg::Page::startup, Text::tm_startup, L'\xE7E8'}, {tmg::Page::users, Text::tm_users, L'\xE716'},
+    {tmg::Page::details, Text::tm_details, L'\xE8FD'}, {tmg::Page::services, Text::tm_services, L'\xE90F'}, {tmg::Page::rules, Text::tm_rules, L'\xE762'},
+    {tmg::Page::slow, Text::tm_slow, L'\xE916'}, {tmg::Page::suspect, Text::tm_suspect, L'\xE7BA'}, {tmg::Page::boost, Text::tm_boost, L'\xE945'}};
+
+/// A command with a button of its own in the Windows 11 look; the rest of a page's menu opens from "More".
+struct Tool {
+    UINT id;
+    wchar_t glyph;
+    Text name;
+};
+constexpr std::size_t kMostTools = 3;
 
 struct State {
     HWND main = nullptr, list = nullptr, search = nullptr, status = nullptr, perf = nullptr;
     std::unique_ptr<tmg::Sampler> sampler;
     std::unique_ptr<tmg::AppInfos> infos;
+    std::unique_ptr<tmg::NetUse> net;                  // nothing without administrator rights: the Network column stays empty
+    std::unique_ptr<tmg::SignatureCache> signatures;   // made when "Worth a look" is first opened
+    std::vector<std::wstring> open_users;              // the keys of the Users rows that show their processes
+    bool elevated = false;
+    std::wstring boost_said;                           // what the last Boost switch reported; the status line shows it there
     HWND tabs[std::size(kPages)] = {};
+    HWND title = nullptr, more = nullptr, tools[kMostTools] = {};
+    std::size_t tool_count = 0;
+    wil::unique_hfont title_font;
+    bool bar = false; // the Windows 11 look: pages down the left side and a bar of commands, no menu
     HIMAGELIST no_icons = nullptr;
     HMENU menus[std::size(kPages)] = {}; // one per page, built once; the window owns only the one it shows
     tmg::Page page = tmg::Page::processes;
@@ -104,7 +131,8 @@ std::wstring column_title(std::wstring_view name) {
         {L"Description", Text::tm_col_description}, {L"Status", Text::tm_col_status}, {L"Command", Text::tm_col_command}, {L"Source", Text::tm_col_source},
         {L"User", Text::tm_col_user}, {L"Processes", Text::tm_processes}, {L"Time", Text::tm_col_time}, {L"Busiest program", Text::tm_col_busiest},
         {L"Program", Text::tm_col_program}, {L"Condition", Text::tm_col_condition}, {L"Action", Text::tm_action}, {L"Times acted", Text::tm_col_acted},
-        {L"Finding", Text::tm_col_finding}};
+        {L"Finding", Text::tm_col_finding}, {L"Network", Text::tm_col_network}, {L"Level", Text::tm_col_level}, {L"Why", Text::tm_col_why},
+        {L"Switch", Text::tm_col_switch}, {L"State", Text::tm_col_state}, {L"What it does", Text::tm_col_does}};
     for (const auto& [english, key] : kNames) {
         if (english == name) {
             return std::wstring(t(key));
@@ -166,6 +194,93 @@ std::vector<tmg::Row> hint_rows() {
     return rows;
 }
 
+std::wstring reason_text(const tmg::Reason& reason) {
+    const auto arg = [&](std::size_t i) { return i < reason.args.size() ? reason.args[i] : std::wstring(); };
+    switch (reason.kind) {
+    case tmg::Reason::Kind::fake_system: return tf<Text::tm_sus_fake_system>(arg(0), arg(1));
+    case tmg::Reason::Kind::file_gone: return std::wstring(t(Text::tm_sus_gone));
+    case tmg::Reason::Kind::risky_folder: {
+        const Text folder = reason.folder == tmg::Reason::Folder::temp ? Text::tm_sus_dir_temp
+            : reason.folder == tmg::Reason::Folder::downloads ? Text::tm_sus_dir_downloads
+            : reason.folder == tmg::Reason::Folder::recycle_bin ? Text::tm_sus_dir_bin : Text::tm_sus_dir_public;
+        return tf<Text::tm_sus_from>(std::wstring(t(folder)), arg(0));
+    }
+    case tmg::Reason::Kind::signature_bad: return std::wstring(t(Text::tm_sus_sig_bad));
+    case tmg::Reason::Kind::unsigned_risky: return std::wstring(t(Text::tm_sus_unsigned_risky));
+    case tmg::Reason::Kind::unsigned_file: return std::wstring(t(Text::tm_sus_unsigned));
+    case tmg::Reason::Kind::wrong_parent: return tf<Text::tm_sus_parent>(arg(0), arg(1), arg(2));
+    }
+    return {};
+}
+
+/// "Worth a look": one row for each program file that something stands out about.
+std::vector<tmg::Row> suspect_rows() {
+    if (!g.signatures) {
+        g.signatures = std::make_unique<tmg::SignatureCache>();
+    }
+    static const std::wstring windows = [] {
+        wchar_t folder[MAX_PATH] = {};
+        const UINT n = GetWindowsDirectoryW(folder, MAX_PATH);
+        return n > 0 && n < MAX_PATH ? std::wstring(folder) : std::wstring();
+    }();
+    std::unordered_map<std::uint32_t, const tmg::Proc*> by_pid;
+    for (const tmg::Proc& p : g.procs) {
+        by_pid[p.pid] = &p;
+    }
+    std::vector<tmg::Row> rows;
+    std::vector<std::wstring> seen;
+    for (const tmg::Proc& p : g.procs) {
+        std::wstring key = tmg::lower(p.path.empty() ? p.name : p.path);
+        if (p.pid == 0 || std::find(seen.begin(), seen.end(), key) != seen.end()) {
+            continue; // a program that runs many times is told once
+        }
+        const auto parent = by_pid.find(p.parent);
+        tmg::Facts facts;
+        facts.name = p.name;
+        facts.path = p.path;
+        if (parent != by_pid.end() && p.parent != 0) {
+            facts.parent = parent->second->name;
+        }
+        facts.exists = !tmg::file_missing(p.path);
+        facts.signature = p.path.empty() ? tmg::Signature::unknown : g.signatures->get(p.path);
+        facts.windows = windows;
+        const std::vector<tmg::Reason> reasons = tmg::assess(facts);
+        if (reasons.empty()) {
+            continue;
+        }
+        std::wstring why;
+        for (const tmg::Reason& reason : reasons) {
+            why += (why.empty() ? L"" : L"  \xB7  ") + reason_text(reason);
+        }
+        const int level = reasons.front().level;
+        tmg::Row row;
+        row.key = key;
+        row.cells = {p.description.empty() ? std::wstring(tmg::without_exe(p.name)) : p.description, std::to_wstring(p.pid),
+            std::wstring(t(level >= 3 ? Text::tm_sus_high : level == 2 ? Text::tm_sus_medium : Text::tm_sus_low)), std::move(why)};
+        row.sort = {std::numeric_limits<double>::quiet_NaN(), static_cast<double>(p.pid), static_cast<double>(level), std::numeric_limits<double>::quiet_NaN()};
+        row.pids = {p.pid};
+        row.icon = p.path;
+        rows.push_back(std::move(row));
+        seen.push_back(std::move(key));
+    }
+    if (rows.empty()) {
+        tmg::Row row;
+        row.key = L"none";
+        row.cells = {std::wstring(), std::wstring(), std::wstring(), std::wstring(t(Text::tm_sus_none))};
+        row.sort = {0, 0, 0, 0};
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+std::vector<tmg::Row> boost_rows() {
+    std::vector<tmg::boost::State> states;
+    for (const tmg::boost::Id id : tmg::boost::kAll) {
+        states.push_back(tmg::boost::state(id, g.elevated));
+    }
+    return tmg::boost::rows(states, {std::wstring(t(Text::tm_boost_on)), std::wstring(t(Text::tm_boost_off)), std::wstring(t(Text::tm_boost_busy))});
+}
+
 std::vector<tmg::Row> build_rows() {
     switch (g.page) {
     case tmg::Page::processes: return tmg::process_rows(g.procs, g.point);
@@ -176,6 +291,8 @@ std::vector<tmg::Row> build_rows() {
     case tmg::Page::history: return tmg::history_rows(g.minutes, tmg::local_time_text, g.point);
     case tmg::Page::rules: return tmg::rule_rows(g.rules, g.rule_words);
     case tmg::Page::slow: return hint_rows();
+    case tmg::Page::suspect: return suspect_rows();
+    case tmg::Page::boost: return boost_rows();
     case tmg::Page::performance: break;
     }
     return {};
@@ -225,7 +342,7 @@ void add_tray_icon() {
     NOTIFYICONDATAW data = tray_data();
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = kTrayMessage;
-    data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    data.hIcon = wincpp::ui::app_icon();
     wcsncpy_s(data.szTip, std::wstring(t(Text::tm_title)).c_str(), _TRUNCATE);
     g.tray_icon = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
 }
@@ -362,6 +479,18 @@ void show() {
     std::vector<tmg::Row> rows = build_rows();
     tmg::filter_rows(rows, tmg::lower(text(g.search)));
     tmg::sort_rows(rows, static_cast<std::size_t>(g.sort_column), g.descending);
+    if (g.page == tmg::Page::users) {
+        // a mark says that a row opens; an open one has its processes under it, in the table's order
+        for (tmg::Row& row : rows) {
+            const bool open = std::find(g.open_users.begin(), g.open_users.end(), row.key) != g.open_users.end();
+            row.cells[0] = (open ? L"\x25BE " : L"\x25B8 ") + row.cells[0];
+        }
+        tmg::open_rows(rows, g.open_users, [](const tmg::Row& user) {
+            std::vector<tmg::Row> under = tmg::user_process_rows(g.procs, user.key, t(Text::tm_system_user), g.point);
+            tmg::sort_rows(under, static_cast<std::size_t>(g.sort_column), g.descending);
+            return under;
+        });
+    }
     g.rows = std::move(rows);
     set_row_count(g.list, g.rows.size());
     keep_selection(key);
@@ -373,9 +502,17 @@ void refresh(bool all) {
     const std::vector<tmg::Sample> samples = tmg::snapshot();
     const tmg::PerfSample sample = g.sampler ? g.sampler->sample() : tmg::PerfSample();
     if (!samples.empty()) {
+        const double seconds = g.last_ticks == 0 ? 0 : static_cast<double>(now - g.last_ticks) / 10'000'000.0;
         g.procs = g.tracker.update(samples, g.last_ticks == 0 ? 0 : now - g.last_ticks, tmg::core_count());
         if (g.infos) {
             g.infos->fill(g.procs);
+        }
+        if (g.net) {
+            const auto bytes = g.net->take();
+            for (tmg::Proc& p : g.procs) {
+                const auto used = bytes.find(p.pid);
+                p.net = used != bytes.end() && seconds > 0 ? static_cast<double>(used->second) / seconds : 0;
+            }
         }
         for (tmg::Proc& p : g.procs) {
             if (const auto gpu = sample.gpu_by_process.find(p.pid); gpu != sample.gpu_by_process.end()) {
@@ -400,8 +537,9 @@ void refresh(bool all) {
     }
     const std::wstring status = tf<Text::tm_status>(std::to_wstring(g.procs.size()), tmg::format_cpu(std::min(cpu, 100.0F), g.point), std::to_wstring(tmg::memory_percent()));
     const bool notice = g.page == tmg::Page::history && g.log_foreign; // the status line says why the page is empty
-    if (!notice && text(g.status) != status) {
-        set_text(g.status, status);
+    const std::wstring& line = g.page == tmg::Page::boost && !g.boost_said.empty() ? g.boost_said : status;
+    if (!notice && text(g.status) != line) {
+        set_text(g.status, line);
     }
     if (!samples.empty()) {
         count_minute(cpu);
@@ -415,8 +553,26 @@ void refresh(bool all) {
     } else if (g.page == tmg::Page::startup && all) {
         g.startup = tmg::startup_items(); // only on request: it walks the registry and two folders
     }
-    if (process_page() || g.page == tmg::Page::services || g.page == tmg::Page::users || g.page == tmg::Page::slow || all) {
+    if (process_page() || g.page == tmg::Page::services || g.page == tmg::Page::users || g.page == tmg::Page::slow || g.page == tmg::Page::suspect || g.page == tmg::Page::boost || all) {
         show();
+    }
+}
+
+/// The Windows 11 look: the first column takes the room the others leave, so the table fills the window.
+void stretch_first() {
+    const auto info = tmg::columns(g.page);
+    if (!g.bar || info.empty()) {
+        return;
+    }
+    RECT r = {};
+    GetClientRect(g.list, &r);
+    int others = 0;
+    for (std::size_t i = 1; i < info.size(); ++i) {
+        others += static_cast<int>(SendMessageW(g.list, LVM_GETCOLUMNWIDTH, i, 0));
+    }
+    const int wanted = std::max(px(info[0].width), static_cast<int>(r.right) - others - px(8));
+    if (wanted != static_cast<int>(SendMessageW(g.list, LVM_GETCOLUMNWIDTH, 0, 0))) {
+        SendMessageW(g.list, LVM_SETCOLUMNWIDTH, 0, wanted);
     }
 }
 
@@ -460,6 +616,9 @@ HMENU page_menu(tmg::Page page) {
     } else if (page == tmg::Page::startup) {
         add(kEnable, Text::tm_enable);
         add(kDisable, Text::tm_disable);
+    } else if (page == tmg::Page::boost) {
+        add(kBoostOn, Text::tm_boost_turn_on);
+        add(kBoostOff, Text::tm_boost_turn_off);
     }
     if (!items.empty()) {
         items.push_back({0, L""});
@@ -468,6 +627,57 @@ HMENU page_menu(tmg::Page page) {
     add(kElevate, Text::tm_elevate);
     const Menu menus[] = {{std::wstring(t(Text::tm_action)), std::move(items)}};
     return make_menu(menus);
+}
+
+std::span<const Tool> tools_of(tmg::Page page) {
+    static constexpr Tool processes[] = {{kEnd, L'\xE711', Text::tm_end}, {kLocation, L'\xE8DA', Text::tm_location}};
+    static constexpr Tool services[] = {{kStart, L'\xE768', Text::tm_start}, {kStop, L'\xE71A', Text::tm_stop}};
+    static constexpr Tool rules[] = {{kRuleLower, L'\xE710', Text::tm_rule_new}, {kRuleToggle, L'\xE7E8', Text::tm_rule_toggle}, {kRuleRemove, L'\xE74D', Text::tm_rule_remove}};
+    static constexpr Tool startup[] = {{kEnable, L'\xE73E', Text::tm_enable}, {kDisable, L'\xE711', Text::tm_disable}};
+    static constexpr Tool boost[] = {{kBoostOn, L'\xE945', Text::tm_boost_turn_on}, {kBoostOff, L'\xE711', Text::tm_boost_turn_off}};
+    switch (page) {
+    case tmg::Page::processes:
+    case tmg::Page::details: return processes;
+    case tmg::Page::services: return services;
+    case tmg::Page::rules: return rules;
+    case tmg::Page::startup: return startup;
+    case tmg::Page::boost: return boost;
+    default: return {};
+    }
+}
+
+/// What stands around the list for the page and the look: the menu bar, or the page's name and its commands.
+void show_chrome() {
+    g.bar = is_fluent(current_style());
+    std::size_t index = 0;
+    for (std::size_t i = 0; i < std::size(kPages); ++i) {
+        set_kind(g.tabs[i], g.bar ? Kind::nav : Kind::page);
+        if (kPages[i].page == g.page) {
+            index = i;
+        }
+    }
+    const auto tools = tools_of(g.page);
+    g.tool_count = g.bar ? std::min(tools.size(), kMostTools) : 0;
+    for (std::size_t i = 0; i < kMostTools; ++i) {
+        if (i < g.tool_count) {
+            SetWindowLongPtrW(g.tools[i], GWLP_ID, static_cast<LONG_PTR>(tools[i].id));
+            set_text(g.tools[i], t(tools[i].name));
+            set_glyph(g.tools[i], tools[i].glyph);
+        }
+        ShowWindow(g.tools[i], i < g.tool_count ? SW_SHOW : SW_HIDE);
+    }
+    set_text(g.title, t(kPages[index].name));
+    ShowWindow(g.title, g.bar ? SW_SHOW : SW_HIDE);
+    ShowWindow(g.more, g.bar ? SW_SHOW : SW_HIDE);
+    if (g.bar) {
+        if (GetMenu(g.main) != nullptr) {
+            SetMenu(g.main, nullptr);
+        }
+    } else {
+        show_menu(g.main, g.menus[index]);
+    }
+    SendMessageW(g.main, WM_SIZE, 0, 0);
+    RedrawWindow(g.main, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 void open_page(tmg::Page page) {
@@ -489,11 +699,7 @@ void open_page(tmg::Page page) {
     if (page == tmg::Page::history && g.log_foreign) {
         set_text(g.status, t(Text::tm_history_foreign));
     }
-    for (std::size_t i = 0; i < std::size(kPages); ++i) {
-        if (kPages[i].page == page) {
-            show_menu(g.main, g.menus[i]);
-        }
-    }
+    show_chrome();
     refresh(true);
 }
 
@@ -615,6 +821,24 @@ void set_startup(bool enabled) {
     refresh(true);
 }
 
+/// Turns the selected Boost switch on or off; no value: the other way round from what it is now.
+void boost_switch(std::optional<bool> wanted) {
+    const tmg::Row* chosen = current();
+    const auto id = chosen != nullptr && chosen->key.starts_with(L"boost:") ? tmg::boost::from_key(std::wstring_view(chosen->key).substr(6)) : std::nullopt;
+    if (!id) {
+        return;
+    }
+    const bool on = wanted.value_or(tmg::boost::state(*id, g.elevated).status != tmg::boost::Status::on);
+    if (on && tmg::boost::asks_first(*id) && g.elevated
+        && !confirm(g.main, tf<Text::tm_boost_ask>(std::wstring(t(tmg::boost::title(*id))), std::wstring(t(tmg::boost::what(*id)))))) {
+        return;
+    }
+    if (const auto refused = tmg::boost::start(*id, on, g.main, kBoostMessage)) {
+        g.boost_said = tf<Text::tm_boost_done>(std::wstring(t(tmg::boost::title(*id))), *refused);
+    }
+    refresh(true);
+}
+
 /// The rule of the selected row on the Rules page.
 std::optional<std::size_t> current_rule() {
     const tmg::Row* row = current();
@@ -716,15 +940,28 @@ void create(HWND h) {
     for (std::size_t i = 0; i < std::size(kPages); ++i) {
         g.tabs[i] = ctl(h, L"BUTTON", t(kPages[i].name), WS_TABSTOP, 0, kTabFirst + static_cast<UINT>(i));
         set_kind(g.tabs[i], Kind::page);
+        set_glyph(g.tabs[i], kPages[i].glyph);
         g.menus[i] = page_menu(kPages[i].page);
     }
     g.search = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kSearchId);
     SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(std::wstring(t(Text::tm_search)).c_str()));
     g.list = virtual_list(h, kListId, {});
     g.status = ctl(h, L"STATIC", L"", SS_NOPREFIX | SS_CENTERIMAGE, 0, kStatusId);
+    g.title = ctl(h, L"STATIC", L"", SS_NOPREFIX | SS_CENTERIMAGE, 0, kTitleId);
+    g.title_font = make_font(font_face(current_style()), 14, FW_SEMIBOLD);
+    SendMessageW(g.title, WM_SETFONT, reinterpret_cast<WPARAM>(g.title_font.get()), FALSE);
+    for (HWND& tool : g.tools) {
+        tool = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, 0);
+        set_kind(tool, Kind::command);
+    }
+    g.more = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, kMoreId);
+    set_kind(g.more, Kind::command);
+    set_glyph(g.more, L'\xE712');
+    set_tip(g.more, t(Text::ui_more));
     g.perf = tmg::create_perf_view(h, g.point);
     g.sampler = std::make_unique<tmg::Sampler>();
     g.infos = std::make_unique<tmg::AppInfos>(h, kInfoMessage);
+    g.net = tmg::NetUse::start();
     g.no_icons = ImageList_Create(1, 1, ILC_COLOR32, 1, 1);
     load_log();
     load_rules();
@@ -757,10 +994,26 @@ void command(HWND h, UINT id, UINT code, bool from_control) {
             if (g.page != tmg::Page::performance) {
                 show();
             }
-        } else if (id >= kTabFirst && id < kTabFirst + std::size(kPages) && code == BN_CLICKED) {
-            open_page(kPages[id - kTabFirst].page);
+            return;
         }
-        return;
+        if (id >= kTabFirst && id < kTabFirst + std::size(kPages) && code == BN_CLICKED) {
+            open_page(kPages[id - kTabFirst].page);
+            return;
+        }
+        if (code != BN_CLICKED || id < kMoreId) {
+            return;
+        }
+        SetFocus(g.page == tmg::Page::performance ? g.perf : g.list); // a button of the bar keeps no focus
+        if (id == kMoreId) {
+            for (std::size_t i = 0; i < std::size(kPages); ++i) {
+                if (kPages[i].page == g.page) {
+                    RECT at = {};
+                    GetWindowRect(g.more, &at);
+                    popup(GetSubMenu(g.menus[i], 0), h, at.left, at.bottom + px(2));
+                }
+            }
+            return;
+        }
     }
     if (id >= kPriorityFirst && id < kPriorityFirst + std::size(kPriorities)) {
         if (process_page()) {
@@ -790,6 +1043,12 @@ void command(HWND h, UINT id, UINT code, bool from_control) {
     case kDisable:
         if (g.page == tmg::Page::startup) {
             set_startup(id == kEnable);
+        }
+        break;
+    case kBoostOn:
+    case kBoostOff:
+        if (g.page == tmg::Page::boost) {
+            boost_switch(id == kBoostOn);
         }
         break;
     case kKeep:
@@ -856,11 +1115,60 @@ LRESULT notify(LPARAM lp) {
         show();
     } else if (n->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lp)->wVKey == VK_DELETE && process_page()) {
         end_task();
+    } else if (n->code == LVN_KEYDOWN && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_MENU) >= 0) {
+        // letters typed on the list go to the search box, as in Windows' Task Manager
+        if (const auto ch = tmg::key_char(reinterpret_cast<const NMLVKEYDOWN*>(lp)->wVKey, GetKeyState(VK_SHIFT) < 0)) {
+            if (const auto now = tmg::typed(text(g.search), *ch)) {
+                set_text(g.search, *now); // the box tells the window, which filters
+                return 1;
+            }
+        }
+    } else if (n->code == LVN_ITEMACTIVATE && g.page == tmg::Page::boost) {
+        boost_switch(std::nullopt);
+    } else if (n->code == LVN_ITEMACTIVATE && g.page == tmg::Page::users) {
+        // Enter or a double click on a user: its processes open under it, or close
+        const std::wstring key = selected_key();
+        if (key.starts_with(L"user:")) {
+            if (const auto open = std::find(g.open_users.begin(), g.open_users.end(), key); open != g.open_users.end()) {
+                g.open_users.erase(open);
+            } else {
+                g.open_users.push_back(key);
+            }
+            show();
+        }
     }
     return 0;
 }
 
+/// The Windows 11 look: the pages down the left side; over the list the page's name, its commands and the search box.
+void lay_out_fluent(int width, int height) {
+    const int side = std::min(px(210), width / 3), head = px(56), bottom = px(28);
+    for (std::size_t i = 0; i < std::size(kPages); ++i) {
+        place(g.tabs[i], px(6), px(8) + static_cast<int>(i) * px(40), side - px(12), px(36));
+    }
+    const bool table = g.page != tmg::Page::performance;
+    const int search = table ? std::min(px(260), std::max((width - side) / 4, px(60))) : 0;
+    place(g.search, width - search - px(12), px(15), search, px(26));
+    // right to left: the search box, "More", then the page's commands
+    int x = width - px(12) - (table ? search + px(12) : 0) - command_width(g.more);
+    place(g.more, x, px(11), command_width(g.more), px(34));
+    for (std::size_t i = g.tool_count; i-- > 0;) {
+        const int wide = command_width(g.tools[i]);
+        x -= wide + px(2);
+        place(g.tools[i], x, px(11), wide, px(34));
+    }
+    place(g.title, side + px(20), px(8), std::max(x - side - px(28), 0), px(40));
+    place(g.list, side, head, width - side, height - head - bottom);
+    stretch_first();
+    place(g.perf, side, head, width - side, height - head - bottom);
+    place(g.status, side + px(16), height - bottom, std::max(width - side - px(28), 0), bottom);
+}
+
 LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == settings_message() && msg != 0) {
+        show_chrome(); // the theme has the new colours already; the menu and the bar of commands change places
+        return 0;
+    }
     if (msg == g.show_message && msg != 0) { // the program was started again
         open_window();
         return 0;
@@ -889,6 +1197,10 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE: {
         const SIZE c = client(h);
         const int width = static_cast<int>(c.cx), height = static_cast<int>(c.cy);
+        if (g.bar) {
+            lay_out_fluent(width, height);
+            return 0;
+        }
         const int top = px(36), bottom = px(26), tab = px(108);
         for (std::size_t i = 0; i < std::size(kPages); ++i) {
             place(g.tabs[i], px(4) + static_cast<int>(i) * tab, px(2), tab - px(4), top - px(4));
@@ -907,6 +1219,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimer) {
             refresh(false); // minimized too: the graphs and the App history go on
         }
+        return 0;
+    case kBoostMessage:
+        if (const std::unique_ptr<std::wstring> said(reinterpret_cast<std::wstring*>(lp)); said) {
+            g.boost_said = *said;
+        }
+        refresh(g.page == tmg::Page::boost);
         return 0;
     case kInfoMessage:
         if (g.infos && g.infos->collect() && process_page()) {
@@ -928,6 +1246,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             save_rules();
         }
         g.infos.reset(); // stops the worker before the window it posts to is gone
+        g.net.reset();   // ends the event session: left behind, it would go on collecting with nobody reading
+        g.signatures.reset();
         for (const HMENU menu : g.menus) {
             if (menu != GetMenu(h)) {
                 DestroyMenu(menu); // the one in the window goes with it
@@ -942,8 +1262,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
+int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
+    if (std::wstring_view(arguments) == L"--memwatch") {
+        return tmg::boost::memory_watch(); // the task of the Boost page's memory watch: no window
+    }
     apply_configured_language();
+    g.elevated = is_elevated();
     // one task manager: a second start shows the window of the first, which may be hidden in the tray
     if (std::wstring_view(GetCommandLineW()).find(L"--replace") == std::wstring_view::npos) {
         if (const HWND other = FindWindowW(kClass, nullptr)) {
@@ -954,7 +1278,14 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
             return 0;
         }
     }
-    const HWND main = window(kClass, t(Text::tm_title), 1160, 640, window_proc);
+    const HWND main = window(kClass, t(Text::tm_title), 1420, 640, window_proc);
+    wchar_t wanted[8] = {}; // WINCPP_TASKMGR_PAGE: the number of the tab to open on, for a look at one page
+    if (const DWORD n = GetEnvironmentVariableW(L"WINCPP_TASKMGR_PAGE", wanted, 8); n > 0 && n < 8 && main != nullptr) {
+        const int index = _wtoi(wanted);
+        if (index >= 0 && static_cast<std::size_t>(index) < std::size(kPages)) {
+            open_page(kPages[index].page);
+        }
+    }
     const Key keys[] = {{false, VK_F5, kRefresh}};
     return run(main, keys);
 }
