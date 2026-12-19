@@ -30,6 +30,17 @@ Result<void> reg_write(std::wstring_view key, std::wstring_view name, const RegV
 /// A value that is not there is already deleted.
 Result<void> reg_delete_value(std::wstring_view key, std::wstring_view name);
 
+/// The names of a key's values and of its subkeys; both empty when the key does not exist.
+Result<std::vector<std::wstring>> reg_value_names(std::wstring_view key);
+Result<std::vector<std::wstring>> reg_subkeys(std::wstring_view key);
+
+/// "HKCU\X" as "HKU\<sid>\X"; any other key, and any key with an empty SID, as it is.
+std::wstring user_key(std::wstring_view key, std::wstring_view sid);
+/// The SID of the user whose desktop this is, when that is not the user this process runs as: the case of an
+/// elevation with another account's password, where HKCU would be the administrator's. Empty otherwise, and when it
+/// cannot be told (no desktop shell runs).
+std::wstring desktop_user_sid();
+
 Result<bool> reg_key_exists(std::wstring_view key);
 /// Deletes a key that has no values and no subkeys; leaves any other alone.
 Result<void> reg_delete_key_if_empty(std::wstring_view key);

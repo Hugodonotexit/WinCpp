@@ -297,12 +297,14 @@ void storage(const std::wstring& command) {
     const std::filesystem::path shell = std::filesystem::path(std::wstring(system, n < MAX_PATH ? n : 0)) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
     // shortcut: the window waits for the command; move to a thread if a resize takes too long to sit through
     const HCURSOR before = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-    const auto code = run_and_wait(shell, dk::powershell_arguments(command));
+    const auto ran = run_captured(shell, dk::powershell_arguments(command));
     SetCursor(before);
-    if (!code) {
-        info(g.main, code.error().message);
-    } else if (code.value() != 0) {
-        info(g.main, t(is_elevated() ? Text::dk_refused : Text::dk_need_admin));
+    if (!ran) {
+        info(g.main, ran.error().message);
+    } else if (ran.value().code != 0) {
+        const std::wstring reason = dk::failure_reason(to_wide(ran.value().output));
+        std::wstring text(t(is_elevated() ? Text::dk_refused : Text::dk_need_admin));
+        info(g.main, reason.empty() ? text : text + L"\n\n" + reason);
     }
     load();
 }

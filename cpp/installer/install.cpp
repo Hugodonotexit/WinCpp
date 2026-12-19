@@ -27,6 +27,8 @@ constexpr Component kComponents[] = {
     {L"disks", L"wincpp-disks.exe", Text::comp_disks},
     {L"taskmgr", L"wincpp-taskmgr.exe", Text::comp_taskmgr},
     {L"settings", L"wincpp-settings.exe", Text::comp_settings},
+    {L"search", L"wincpp-search.exe", Text::comp_search},
+    {L"launcher", L"wincpp-launcher.exe", Text::comp_launcher},
 };
 
 Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {
@@ -113,7 +115,8 @@ std::wstring Layout::task_manager_key() const {
 
 Layout system_layout() {
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
-        LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)", true};
+        LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", true};
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
@@ -154,9 +157,32 @@ Result<void> install(const Component& c, const Layout& layout) {
     return done;
 }
 
+/// The right-click menu entries switched off in wincpp-settings come back: its values carry the data "WinCpp"
+/// (kBlockedMark in apps/settings/setmenu.h). The user's own blocks stay. Only for the user who uninstalls.
+Result<void> unblock_menu_entries(const Layout& layout) {
+    const auto names = reg_value_names(layout.blocked_menu);
+    if (!names) {
+        return names.error();
+    }
+    for (const std::wstring& name : names.value()) {
+        const auto value = reg_read(layout.blocked_menu, name);
+        if (value && value.value() && reg_as_string(*value.value()) == std::optional<std::wstring>(L"WinCpp")) {
+            if (const auto r = reg_delete_value(layout.blocked_menu, name); !r) {
+                return r;
+            }
+        }
+    }
+    return {};
+}
+
 Result<void> uninstall(const Component& c, const Layout& layout) {
     if (!is_installed(c, layout)) {
         return Error{tf<Text::inst_not_installed>(c.id)};
+    }
+    if (c.id == L"settings") {
+        if (const auto r = unblock_menu_entries(layout); !r) {
+            return r;
+        }
     }
     if (c.id == L"debloat") {
         // what the program changed goes back before the program does: without it nobody could undo its tweaks

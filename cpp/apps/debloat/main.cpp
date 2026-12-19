@@ -98,20 +98,27 @@ void add_services(Group group, Plan& plan) {
     }
 }
 
+/// A per-user key of the user at the desktop. After an elevation with another account's password HKCU is that
+/// administrator's, and the tweaks would land in an account nobody looks at.
+std::wstring for_desktop_user(std::wstring_view key) {
+    static const std::wstring sid = desktop_user_sid();
+    return user_key(key, sid);
+}
+
 void add_registry(Group group, Plan& plan) {
     for (const debloat::RegItem& item : debloat::registry(group)) {
-        const auto now = reg_read(item.key, item.value);
+        const std::wstring key = for_desktop_user(item.key), value(item.value);
+        const auto now = reg_read(key, value);
         if (now && now.value()) {
             const auto number = reg_as_dword(*now.value());
             if (!number) {
-                plan.notes.push_back(tf<Text::debloat_not_dword>(item.key, item.value));
+                plan.notes.push_back(tf<Text::debloat_not_dword>(key, value));
                 continue;
             }
             if (*number == item.data) {
                 continue;
             }
         }
-        const std::wstring key(item.key), value(item.value);
         const std::uint32_t data = item.data;
         plan.steps.push_back({tf<Text::debloat_step_reg>(key, value, data, t(item.why)), [key, value, data](journal::Journal& journal) {
             return journal.set_reg(key, value, reg_dword(data));
@@ -170,7 +177,7 @@ std::vector<std::wstring> defender_paths() {
     if (!programs.empty()) {
         wanted.push_back(programs + LR"(\Epic Games)");
     }
-    const auto steam = reg_read(LR"(HKCU\Software\Valve\Steam)", L"SteamPath");
+    const auto steam = reg_read(for_desktop_user(LR"(HKCU\Software\Valve\Steam)"), L"SteamPath");
     if (steam && steam.value()) {
         if (auto root = reg_as_string(*steam.value()); root && !root->empty()) {
             wanted.push_back(*root + LR"(\steamapps\common)");

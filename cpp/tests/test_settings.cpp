@@ -6,9 +6,11 @@
 #include <optional>
 
 #include "setapps.h"
+#include "setmenu.h"
 #include "setdisplay.h"
 #include "setmodel.h"
 #include "setradio.h"
+#include "setsecurity.h"
 #include "setwifi.h"
 
 using namespace wincpp::settings;
@@ -364,6 +366,70 @@ TEST_CASE("settings: airplane mode is every radio off") {
     CHECK(airplane_of({false, true}) == std::optional<bool>(false));
 }
 
+TEST_CASE("settings: a Bluetooth device's address is found in its id and in a sound driver's path") {
+    using namespace wincpp::settings;
+    CHECK(bt_address(L"Bluetooth#Bluetooth00:1a:7d:da:71:13-a1:b2:c3:d4:e5:f6") == L"A1B2C3D4E5F6");
+    CHECK(bt_address(L"Bluetooth#Bluetooth00:1a:7d:da:71:13-A1B2C3D4E5F6") == L"A1B2C3D4E5F6");
+    CHECK(bt_address(L"no address here").empty());
+    CHECK(bt_address(L"x-a1:b2:c3:d4:e5").empty());       // too short
+    CHECK(bt_address(L"x-a1:b2:c3:d4:e5:zz").empty());    // not hex
+    CHECK(bt_address(L"").empty());
+
+    const wchar_t* path = LR"({2}.\\?\bthenum#{0000110b-0000-1000-8000-00805f9b34fb}_vid&0001004c_pid&200a#7&2a3b&0&a1b2c3d4e5f6_c00000000#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\snk)";
+    CHECK(path_has_address(path, L"A1B2C3D4E5F6"));
+    CHECK(!path_has_address(path, L"A1B2C3D4E5F7"));
+    CHECK(!path_has_address(L"...&0&FFA1B2C3D4E5F6_c0", L"A1B2C3D4E5F6")); // part of a longer number
+    CHECK(!path_has_address(L"...&0&A1B2C3D4E5F600_c0", L"A1B2C3D4E5F6"));
+    CHECK(path_has_address(L"A1B2C3D4E5F6", L"A1B2C3D4E5F6"));
+    CHECK(!path_has_address(path, L""));
+    CHECK(!path_has_address(L"short", L"A1B2C3D4E5F6"));
+}
+
+TEST_CASE("settings: the home grid lays out its tiles and follows the arrow keys") {
+    using namespace wincpp::settings;
+    CHECK(wants_home(L""));
+    CHECK(wants_home(L"  \"\" "));
+    CHECK(!wants_home(L"sound"));
+    CHECK(!wants_home(L"ms-settings:display"));
+
+    CHECK(home_columns(900) == 4);
+    CHECK(home_columns(660) == 3);
+    CHECK(home_columns(640) == 2);
+    CHECK(home_columns(300) == 1);
+    CHECK(home_columns(0) == 1);
+    CHECK(home_columns(5000) == 4);
+
+    const auto boxes = home_layout(12, 900);
+    REQUIRE(boxes.size() == 12);
+    CHECK(boxes[0] == TileBox{24, 72, 204, 124});
+    CHECK(boxes[3].x + boxes[3].w == 900 - 24); // the row fills the width between the margins
+    CHECK(boxes[4].x == 24);
+    CHECK(boxes[4].y == 72 + 124 + 12);
+    CHECK(home_layout(0, 900).empty());
+    CHECK(home_layout(3, -50).size() == 3); // an absurd width still gives tiles, not a crash
+
+    CHECK(home_at(boxes, 30, 80) == 0);
+    CHECK(home_at(boxes, boxes[5].x + 1, boxes[5].y + 1) == 5);
+    CHECK(!home_at(boxes, 24 + 204 + 6, 80)); // in the gap
+    CHECK(!home_at(boxes, 30, 20));           // in the heading
+    CHECK(!home_at({}, 30, 80));
+
+    using K = HomeKey;
+    CHECK(home_move(std::nullopt, K::down, 4, 12) == 0);
+    CHECK(home_move(0, K::right, 4, 12) == 1);
+    CHECK(home_move(3, K::right, 4, 12) == 3); // the end of a row
+    CHECK(home_move(4, K::left, 4, 12) == 4);
+    CHECK(home_move(1, K::down, 4, 12) == 5);
+    CHECK(home_move(9, K::down, 4, 12) == 9);
+    CHECK(home_move(1, K::up, 4, 12) == 1);
+    CHECK(home_move(6, K::down, 4, 10) == 6);  // no tile below in a short last row
+    CHECK(home_move(8, K::right, 4, 10) == 9);
+    CHECK(home_move(9, K::right, 4, 10) == 9); // the last tile
+    CHECK(home_move(40, K::left, 4, 12) == 0);
+    CHECK(!home_move(0, K::left, 4, 0));
+    CHECK(!home_move(0, K::left, 0, 5));
+}
+
 TEST_CASE("settings: what a pairing result means") {
     CHECK(pair_outcome(0) == PairOutcome::paired);
     CHECK(pair_outcome(3) == PairOutcome::already_paired);
@@ -373,4 +439,78 @@ TEST_CASE("settings: what a pairing result means") {
     CHECK(pair_outcome(19) == PairOutcome::failed);
     CHECK(pair_outcome(-1) == PairOutcome::failed); // an unknown number is never "paired"
     CHECK(pair_outcome(INT_MAX) == PairOutcome::failed);
+}
+
+TEST_CASE("settings: update and security addresses open their pages") {
+    CHECK(page_for(L"ms-settings:windowsupdate") == Page::update);
+    CHECK(page_for(L"ms-settings:windowsupdate-history") == Page::update);
+    CHECK(page_for(L"ms-settings:windowsdefender") == Page::security);
+    CHECK(page_for(L"security") == Page::security);
+}
+
+TEST_CASE("settings: one row per detection, with its latest action") {
+    const auto event = [](const wchar_t* id, const wchar_t* action, const wchar_t* action_id) {
+        return std::wstring(L"<Event xmlns='x'><EventData><Data Name='Detection ID'>") + id + L"</Data><Data Name='Detection Time'>2026-12-10T13:31:22Z</Data>"
+            L"<Data Name='Threat Name'>Trojan:A&amp;B</Data><Data Name='Action ID'>" + action_id + L"</Data><Data Name='Action Name'>" + action
+            + L"</Data><Data Name='Path'>file:_C:\\x.dll; process:_pid:4</Data></EventData></Event>";
+    };
+    const std::wstring events[] = {event(L"1", L"Quarantine", L"2"), event(L"1", L"Not Applicable", L"9"), event(L"2", L"Remove", L"3"), L"", L"<Event>broken", L"<Data Name='Detection ID'>"};
+    const auto got = threats_from(events);
+    REQUIRE(got.size() == 2);
+    CHECK(got[0] == Threat{L"Trojan:A&B", L"2026-12-10", L"Quarantine", L"C:\\x.dll", true});
+    CHECK_FALSE(got[1].quarantined);
+    CHECK(threats_from({}).empty());
+    std::vector<std::wstring> many;
+    for (int i = 0; i < 30; ++i) {
+        many.push_back(event(std::to_wstring(i).c_str(), L"Remove", L"3"));
+    }
+    CHECK(threats_from(many).size() == 8);
+}
+
+TEST_CASE("settings: what the Security Center's answers mean") {
+    CHECK(health_of(0, 0) == Health::ok);
+    CHECK(health_of(0, 1) == Health::attention);
+    CHECK(health_of(-1, 0) == Health::unknown); // a failed call never reads as "OK"
+    CHECK(smartscreen_on(std::nullopt, std::nullopt));
+    CHECK(smartscreen_on(std::wstring(L"Warn"), std::nullopt));
+    CHECK_FALSE(smartscreen_on(std::wstring(L"Off"), std::nullopt));
+    CHECK_FALSE(smartscreen_on(std::nullopt, 0U));
+    CHECK(smartscreen_on(std::nullopt, 1U));
+}
+
+TEST_CASE("settings: optional updates are installed only when picked") {
+    const Update found[] = {{L"a", L"Security update"}, {L"b", L"Driver", true, true}, {L"c", L"Preview", true}};
+    CHECK(available(found) == 1);
+    std::vector<std::wstring> picks;
+    toggle_pick(picks, L"b");
+    toggle_pick(picks, L"gone");
+    CHECK(wanted(found[0], false, picks));
+    CHECK_FALSE(wanted(found[1], false, picks)); // never with the automatic ones
+    CHECK(wanted(found[1], true, picks));
+    CHECK_FALSE(wanted(found[2], true, picks));
+    CHECK_FALSE(wanted(found[0], true, picks));
+    keep_picks(picks, found);
+    CHECK(picks == std::vector<std::wstring>{L"b"});
+    toggle_pick(picks, L"b");
+    CHECK(picks.empty());
+    picks = {L"a"}; // not optional: such a pick does not survive
+    keep_picks(picks, found);
+    CHECK(picks.empty());
+}
+
+TEST_CASE("settings: a menu handler's class id is the value or the key's name") {
+    const std::wstring id = L"{23170F69-40C1-278A-1000-000100020000}";
+    CHECK(clsid_of(L"7-Zip", id) == std::optional(id));
+    CHECK(clsid_of(L"{23170f69-40c1-278a-1000-000100020000}", std::nullopt) == std::optional(id));
+    CHECK(clsid_of(L"Name", L"  " + id + L" ") == std::optional(id));
+    CHECK_FALSE(clsid_of(L"Broken", L"not a clsid").has_value());
+    CHECK_FALSE(clsid_of(L"{23170F69-40C1-278A-1000-00010002000Z}", std::nullopt).has_value());
+    CHECK_FALSE(clsid_of(L"{23170F69x40C1-278A-1000-000100020000}", std::nullopt).has_value());
+    CHECK_FALSE(clsid_of(L"{2317\\F69-40C1-278A-1000-000100020000}", std::nullopt).has_value()); // nothing that could name another key
+    CHECK_FALSE(clsid_of(L"", std::nullopt).has_value());
+    CHECK(page_for(L"menu") == Page::menu);
+    std::vector<MenuEntry> entries = {{L"zip", L"a"}, {L"Antivirus", L"b"}, {L"cloud", L"c"}};
+    sort_entries(entries);
+    CHECK(entries[0].name == L"Antivirus");
+    CHECK(entries[2].name == L"zip");
 }

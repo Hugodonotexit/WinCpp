@@ -21,7 +21,9 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 | `apps/player/` | `wincpp-player`: audio and video with the codecs Windows has, playlists, `.srt` subtitles |
 | `apps/disks/` | `wincpp-disks`: disks, partitions and volumes; never changes the system drive, and asks for the letter to be typed before it destroys anything |
 | `apps/taskmgr/` | `wincpp-taskmgr`: task manager; so far the Processes, Performance, App history, Startup, Users, Details, Services, Rules and "What is slow" pages, and a tray icon |
-| `apps/settings/` | `wincpp-settings`: settings; so far the Personalization, Apps and About pages |
+| `apps/settings/` | `wincpp-settings`: settings, twelve pages |
+| `apps/launcher/` | `wincpp-launcher`: the Alt+Space search card (programs, sums, files from the index servers) |
+| `apps/search/` | `wincpp-search`: file search by name; `--serve X:` runs the index server of a drive (MFT scan, then the change journal) |
 | `apps/purge/` | `wincpp-purge`: removes bundled Store apps and telemetry tasks for good (no undo, by design) |
 | `tests/` | Catch2 tests; `tests/fuzz/` has libFuzzer targets for the MFT and journal parsers |
 | `scripts/` | `build.ps1` (configure, build, test), `gen-texts.ps1` (language files to a header) |

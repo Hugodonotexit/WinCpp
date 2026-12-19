@@ -1,10 +1,11 @@
 // wincpp-settings [page]: settings without Explorer or the Store's Settings app. Pages so far: Display (resolution,
 // refresh rate, orientation, scale, HDR; a new mode is kept only after a question, else undone after 15 seconds),
 // Network (the cards and their addresses, read-only), Wi-Fi (networks in range: connect, disconnect, forget; the radio switch), Bluetooth (the radio switch, airplane mode,
-// paired devices, pairing a nearby one, removing one), Sound (volume and
+// paired devices, pairing a nearby one, removing one), Windows Update (check, install; installing needs administrator
+// rights), Security (state, Defender scans and definition updates, threat history), Sound (volume and
 // mute of the default speakers and microphone), Power and storage (battery, power plan, screen-off and sleep times,
 // drives, Recycle Bin, temporary files), Personalization (the WinCpp style and language, Windows' dark mode and
-// transparency), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
+// transparency), Right-click menu (the extensions programs add to Explorer's menu, switched off and on), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
 // Windows' ms-settings: addresses.
 // Changed are only: the WinCpp settings file, the three HKCU numbers of the Personalization page, the volume and
 // mute of the two default devices, the active power plan and its two times, Windows' saved Wi-Fi profiles (one is
@@ -28,14 +29,19 @@
 #include <wil/com.h>
 
 #include "audio.h"
+#include "homeview.h"
+#include "btaudio.h"
+#include "ctxmenu.h"
 #include "display.h"
 #include "net.h"
 #include "power.h"
 #include "radios.h"
 #include "rowsview.h"
+#include "security.h"
 #include "setapps.h"
 #include "setmodel.h"
 #include "sysinfo.h"
+#include "updates.h"
 #include "wifi.h"
 
 using namespace wincpp;
@@ -44,15 +50,18 @@ namespace st = wincpp::settings;
 
 namespace {
 
-constexpr UINT kNavFirst = 10;
+constexpr UINT kNavFirst = 10, kHomeButton = 9;
 enum RowId : unsigned {
     kStyle = 1, kLanguage, kDarkApps, kDarkSystem, kTransparency,
     kOutVolume, kOutMute, kInVolume, kInMute, kPlan, kScreenOff, kSleepAfter, kRecycle, kTemp,
     kMonitor, kResolution, kRate, kOrientation, kScale, kHdr, kWifiScan,
     kWifiSwitch, kBtSwitch, kAirplane, kBtScan,
+    kUpdCheck, kUpdInstall, kUpdInstallPicked, kQuickScan, kFullScan, kDefinitions, kWindowsSecurity,
+    kMenuFirst = 200, kMenuLast = 299, kUpdOptionalFirst = 300, kUpdOptionalLast = 399,
     kWifiFirst = 500, kWifiLast = 899, kBtPairedFirst = 900, kBtPairedLast = 949, kBtNearFirst = 950, kBtNearLast = 999,
     kAppFirst = 1000
 };
+constexpr UINT kUpdateDone = WM_APP + 33, kSecurityDone = WM_APP + 34; // from their workers
 constexpr UINT kRadioDone = WM_APP + 32; // from the radio worker: the state was read again
 constexpr UINT kWifiEvent = WM_APP + 31; // see wifi_watch
 constexpr UINT kTempDone = WM_APP + 30; // from the worker: wParam says whether it deleted
@@ -83,17 +92,40 @@ struct PageInfo {
     st::Page page;
     Text title;
 };
-constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::apps, Text::set_apps}, {st::Page::about, Text::set_about}};
+/// The home grid's tiles, in the order of kPageInfo: an icon-font glyph and a line about the page.
+struct TileInfo {
+    const wchar_t* glyph;
+    Text hint;
+};
+constexpr TileInfo kTileInfo[] = {{L"\xE7F4", Text::set_home_display}, {L"\xE767", Text::set_home_sound}, {L"\xE774", Text::set_home_network}, {L"\xE701", Text::set_home_wifi},
+    {L"\xE702", Text::set_home_bluetooth}, {L"\xE7E8", Text::set_home_power}, {L"\xE771", Text::set_home_personalization}, {L"\xE8FD", Text::set_home_menu},
+    {L"\xE71D", Text::set_home_apps}, {L"\xE895", Text::set_home_update}, {L"\xEA18", Text::set_home_security}, {L"\xE946", Text::set_home_about}};
+constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::menu, Text::set_menu}, {st::Page::apps, Text::set_apps}, {st::Page::update, Text::set_update}, {st::Page::security, Text::set_security}, {st::Page::about, Text::set_about}};
 
 struct State {
     HWND main = nullptr, rows = nullptr;
     HWND nav[std::size(kPageInfo)] = {};
+    HWND home_button = nullptr, home = nullptr; // the way back to the grid, and the grid
+    bool at_home = false;
     st::Page page = st::Page::personalization;
     std::vector<st::App> apps; // of the Apps page, in the order of its rows
     HMENU styles = nullptr, languages = nullptr;
     wchar_t point = L'.';
     std::vector<st::Network> wifi; // of the Wi-Fi page, in the order of its rows
     std::wstring wifi_new;         // the profile just made for a new network: forgotten again if connecting fails
+    // Windows Update: the list and the picks belong to the window's thread, the worker hands over through `lock`
+    std::optional<std::vector<st::Update>> updates; // nothing: not looked yet
+    std::vector<std::wstring> update_picks;         // the optional updates picked to install, by id
+    std::wstring update_note;                       // how the last action ended
+    Text update_doing = Text::set_upd_checking;     // while update_busy
+    bool update_busy = false;
+    std::function<void()> update_result;            // under `lock`: applies what the worker found, on the window's thread
+    // Security
+    std::optional<std::vector<st::Threat>> threats; // nothing: not read yet
+    bool threats_busy = false, defender_busy = false;
+    std::vector<st::Threat> threats_result;         // under `lock`
+    std::wstring security_note;                     // under `lock`: how a scan or an update of the definitions ended
+    std::vector<st::MenuEntry> menu; // of the Right-click menu page, in the order of its rows
     std::optional<st::Radios> radios; // nothing until read for the first time
     std::vector<st::BtDevice> nearby; // found by the last search
     bool radio_busy = false, bt_searching = false;
@@ -406,6 +438,249 @@ bool radio_job(std::function<void()> work) {
     return true;
 }
 
+/// Runs `work` off the window's thread and posts `message` when it is done. One at a time per `busy` flag.
+bool background(bool& busy, UINT message, std::function<void()> work) {
+    if (busy) {
+        return false;
+    }
+    busy = true;
+    // detached, as the radio worker: a search for updates or a scan cannot be interrupted (see wWinMain)
+    std::thread([main = g.main, message, work = std::move(work)] {
+        work();
+        PostMessageW(main, message, 0, 0);
+    }).detach();
+    return true;
+}
+
+// ---- right-click menu ----
+
+std::vector<st::Row> menu_rows() {
+    std::vector<st::Row> rows;
+    g.menu = st::menu_entries();
+    if (g.menu.size() > kMenuLast - kMenuFirst + 1) {
+        g.menu.resize(kMenuLast - kMenuFirst + 1);
+    }
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_menu)), L"", false, true, 0});
+    rows.push_back({st::RowKind::info, std::wstring(t(g.menu.empty() ? Text::set_menu_none : Text::set_menu_hint)), L"", false, true, 0});
+    for (std::size_t i = 0; i < g.menu.size(); ++i) {
+        rows.push_back({st::RowKind::toggle, g.menu[i].name, L"", g.menu[i].on, true, kMenuFirst + static_cast<unsigned>(i)});
+    }
+    return rows;
+}
+
+void menu_clicked(std::size_t index) {
+    if (index >= g.menu.size()) {
+        return;
+    }
+    if (const unsigned long code = st::set_menu_entry(g.menu[index].clsid, !g.menu[index].on); code != ERROR_SUCCESS) {
+        os_error(g.main, g.menu[index].name, code);
+    }
+}
+
+// ---- Windows Update ----
+
+std::vector<st::Row> update_rows() {
+    std::vector<st::Row> rows;
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_update)), L"", false, true, 0});
+    const std::wstring state = g.update_busy ? std::wstring(t(g.update_doing)) : !g.update_note.empty() ? g.update_note : std::wstring(t(Text::set_upd_not_checked));
+    rows.push_back({st::RowKind::info, state, L"", false, true, 0});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_check)), L"", false, !g.update_busy, kUpdCheck});
+    if (!g.updates) {
+        return rows;
+    }
+    const std::size_t count = st::available(*g.updates);
+    if (count != 0) {
+        rows.push_back({st::RowKind::header, tf<Text::set_upd_available>(std::to_wstring(count)), L"", false, true, 0});
+        for (const st::Update& u : *g.updates) {
+            if (!u.optional) {
+                rows.push_back({st::RowKind::info, u.title, L"", false, true, 0});
+            }
+        }
+        rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_install)), L"", false, !g.update_busy, kUpdInstall});
+    }
+    if (count != g.updates->size()) {
+        rows.push_back({st::RowKind::header, tf<Text::set_upd_optional>(std::to_wstring(g.updates->size() - count)), L"", false, true, 0});
+        unsigned id = kUpdOptionalFirst;
+        for (const st::Update& u : *g.updates) {
+            if (u.optional && id <= kUpdOptionalLast) {
+                const bool picked = std::find(g.update_picks.begin(), g.update_picks.end(), u.id) != g.update_picks.end();
+                rows.push_back({st::RowKind::toggle, u.title, L"", picked, !g.update_busy, id++});
+            }
+        }
+        rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_install_picked)), L"", false, !g.update_busy && !g.update_picks.empty(), kUpdInstallPicked});
+    }
+    return rows;
+}
+
+std::wstring update_error(Text what, bool denied, const std::wstring& code) {
+    return tf<Text::set_upd_failed>(std::wstring(t(what)), denied ? std::wstring(t(Text::set_upd_admin)) : code);
+}
+
+void check_for_updates() {
+    g.update_doing = Text::set_upd_checking;
+    background(g.update_busy, kUpdateDone, [] {
+        st::UpdateCheck check = st::check_updates();
+        const std::lock_guard guard(g.lock);
+        g.update_result = [check = std::move(check)] {
+            if (!check.ok) {
+                g.update_note = update_error(Text::set_upd_check, check.denied, check.error);
+                return;
+            }
+            const std::size_t count = st::available(check.found);
+            g.update_note = check.found.empty() ? std::wstring(t(Text::set_upd_none)) : tf<Text::set_upd_found>(std::to_wstring(count), std::to_wstring(check.found.size() - count));
+            st::keep_picks(g.update_picks, check.found); // a pick survives a new search
+            g.updates = check.found;
+        };
+    });
+}
+
+void install_updates(bool picked) {
+    if (!confirm(g.main, t(picked ? Text::set_upd_install_picked_ask : Text::set_upd_install_ask))) {
+        return;
+    }
+    g.update_doing = Text::set_upd_installing;
+    background(g.update_busy, kUpdateDone, [picked, picks = g.update_picks] {
+        st::InstallRun run = st::install_updates(picked, picks);
+        const std::lock_guard guard(g.lock);
+        g.update_result = [run = std::move(run)] {
+            switch (run.outcome) {
+            case st::Installed::done: g.update_note = t(Text::set_upd_installed); break;
+            case st::Installed::restart_needed: g.update_note = t(Text::set_upd_restart); break;
+            case st::Installed::nothing_to_do: g.update_note = t(Text::set_upd_nothing); break;
+            case st::Installed::failed: g.update_note = update_error(Text::set_upd_install, run.denied, run.error); break;
+            }
+            const auto installed = [&run](const std::wstring& id) { return std::find(run.ids.begin(), run.ids.end(), id) != run.ids.end(); };
+            if (g.updates) {
+                std::erase_if(*g.updates, [&](const st::Update& u) { return installed(u.id); });
+            }
+            std::erase_if(g.update_picks, installed);
+        };
+    });
+}
+
+void update_clicked(unsigned id) {
+    if (g.update_busy) {
+        return;
+    }
+    if (id == kUpdCheck) {
+        check_for_updates();
+    } else if (id == kUpdInstall || id == kUpdInstallPicked) {
+        install_updates(id == kUpdInstallPicked);
+    } else if (g.updates) {
+        unsigned row = kUpdOptionalFirst;
+        for (const st::Update& u : *g.updates) {
+            if (u.optional && row++ == id) {
+                st::toggle_pick(g.update_picks, u.id);
+                break;
+            }
+        }
+    }
+}
+
+// ---- Security ----
+
+std::wstring health_text(st::Health health) {
+    return std::wstring(t(health == st::Health::ok ? Text::set_sec_ok : health == st::Health::attention ? Text::set_sec_attention : Text::set_sec_unknown));
+}
+
+void read_threat_history() {
+    background(g.threats_busy, kSecurityDone, [] {
+        std::vector<st::Threat> found = st::read_threats();
+        const std::lock_guard guard(g.lock);
+        g.threats_result = std::move(found);
+    });
+}
+
+std::vector<st::Row> security_rows() {
+    std::vector<st::Row> rows;
+    const auto fact = [&rows](std::wstring label, std::wstring value) { rows.push_back({st::RowKind::info, std::move(label), std::move(value), false, true, 0}); };
+    const auto on = [](bool is) { return std::wstring(t(is ? Text::set_sec_on : Text::set_sec_off)); };
+    const st::Protection p = st::protection();
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_sec_protection)), L"", false, true, 0});
+    fact(std::wstring(t(Text::set_sec_antivirus)), health_text(p.antivirus));
+    fact(std::wstring(t(Text::set_sec_firewall)), health_text(p.firewall));
+    fact(std::wstring(t(Text::set_sec_realtime)), on(p.realtime));
+    fact(std::wstring(t(Text::set_sec_definitions)), p.definitions.empty() ? std::wstring(t(Text::set_sec_unknown)) : p.definitions);
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_sec_actions)), L"", false, true, 0});
+    const std::wstring working = g.defender_busy ? std::wstring(t(Text::set_sec_working)) : L"";
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_quick)), working, false, !g.defender_busy, kQuickScan});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_full)), g.defender_busy ? working : std::wstring(t(Text::set_sec_hours)), false, !g.defender_busy, kFullScan});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_update)), working, false, !g.defender_busy, kDefinitions});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_windows)), std::wstring(t(Text::set_sec_windows_hint)), false, true, kWindowsSecurity});
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_sec_device)), L"", false, true, 0});
+    fact(L"SmartScreen", on(p.smartscreen));
+    fact(std::wstring(t(Text::set_sec_memory)), on(p.memory_integrity));
+    fact(std::wstring(t(Text::set_sec_boot)), on(p.secure_boot));
+    fact(L"TPM", p.tpm ? *p.tpm : std::wstring(t(Text::set_sec_none)));
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_sec_history)), L"", false, true, 0});
+    if (!g.threats) {
+        fact(std::wstring(t(Text::set_sec_reading)), L"");
+    } else if (g.threats->empty()) {
+        fact(std::wstring(t(Text::set_sec_no_threats)), L"");
+    } else {
+        for (const st::Threat& threat : *g.threats) {
+            fact(threat.name, threat.date + L" \xB7 " + threat.action);
+            // the end of a long path says the most
+            fact(threat.path.size() > 70 ? L"\x2026" + threat.path.substr(threat.path.size() - 70) : threat.path, L"");
+        }
+    }
+    return rows;
+}
+
+void security_clicked(unsigned id) {
+    if (id == kWindowsSecurity) {
+        st::open_windows_security();
+        return;
+    }
+    const st::DefenderJob job = id == kQuickScan ? st::DefenderJob::quick_scan : id == kFullScan ? st::DefenderJob::full_scan : st::DefenderJob::update_definitions;
+    background(g.defender_busy, kSecurityDone, [job] {
+        const bool ok = st::run_defender(job);
+        std::wstring note(t(!ok ? Text::set_sec_failed : job == st::DefenderJob::update_definitions ? Text::set_sec_updated : Text::set_sec_clean));
+        std::vector<st::Threat> found = st::read_threats(); // a scan may have added to the history
+        const std::lock_guard guard(g.lock);
+        g.security_note = std::move(note);
+        g.threats_result = std::move(found);
+    });
+}
+
+/// A security worker has finished: the history, and how a scan ended. Two may run at once (the first reading and
+/// a scan); each message finds what is there.
+void security_done() {
+    std::wstring note;
+    {
+        const std::lock_guard guard(g.lock);
+        g.threats = g.threats_result;
+        note = std::move(g.security_note);
+        g.security_note.clear();
+    }
+    g.threats_busy = false;
+    if (!note.empty()) {
+        g.defender_busy = false;
+    }
+    if (g.page == st::Page::security) {
+        show(true);
+    }
+    if (!note.empty()) {
+        info(g.main, note);
+    }
+}
+
+void update_done() {
+    std::function<void()> apply;
+    {
+        const std::lock_guard guard(g.lock);
+        apply = std::move(g.update_result);
+        g.update_result = nullptr;
+    }
+    g.update_busy = false;
+    if (apply) {
+        apply();
+    }
+    if (g.page == st::Page::update) {
+        show(true);
+    }
+}
+
 void radio_note(std::wstring text) {
     const std::lock_guard guard(g.lock);
     g.radio_note = std::move(text);
@@ -480,8 +755,14 @@ void bluetooth_clicked(unsigned id, POINT at) {
         });
     } else if (id >= kBtPairedFirst && id <= kBtPairedLast && id - kBtPairedFirst < g.radios->paired.size()) {
         const st::BtDevice device = g.radios->paired[id - kBtPairedFirst];
-        const std::wstring names[] = {std::wstring(t(Text::set_bt_remove))};
-        if (pick(g.main, names, std::nullopt, at.x, at.y) && confirm(g.main, tf<Text::set_bt_remove_ask>(device.name))) {
+        const std::wstring names[] = {std::wstring(t(Text::set_bt_connect)), std::wstring(t(Text::set_bt_remove))};
+        const auto picked = pick(g.main, names, std::nullopt, at.x, at.y);
+        if (picked == 0) {
+            radio_job([device] {
+                const std::size_t asked = st::connect_bt_audio(device.id);
+                radio_note(asked != 0 ? tf<Text::set_bt_connect_sent>(device.name) : tf<Text::set_bt_connect_none>(device.name));
+            });
+        } else if (picked == 1 && confirm(g.main, tf<Text::set_bt_remove_ask>(device.name))) {
             radio_job([device] {
                 const st::UnpairResult result = st::unpair_device(device.id);
                 radio_note(result.removed ? std::wstring(t(Text::set_bt_removed)) : tf<Text::set_bt_not_removed>(result.error.empty() ? device.name : result.error));
@@ -571,11 +852,11 @@ void wifi_join(const st::Network& network) {
     }
     std::wstring key;
     if (st::needs_key(*network.security)) {
-        auto typed = prompt(g.main, tf<Text::set_wifi_password>(network.name), L"");
-        if (!typed) {
+        Field password[] = {{Field::Kind::secret, std::wstring(t(Text::set_wifi_password_field)), {}, {}, 0}};
+        if (!form(g.main, tf<Text::set_wifi_password>(network.name), password)) {
             return;
         }
-        key = std::move(*typed);
+        key = std::move(password[0].value);
     }
     const st::WifiAddResult result = st::wifi_add_and_connect(network, std::move(key));
     switch (result.outcome) {
@@ -730,6 +1011,9 @@ void show(bool keep_place) {
     case st::Page::network: rows = network_rows(); break;
     case st::Page::wifi: rows = wifi_rows(); break;
     case st::Page::bluetooth: rows = bluetooth_rows(); break;
+    case st::Page::menu: rows = menu_rows(); break;
+    case st::Page::update: rows = update_rows(); break;
+    case st::Page::security: rows = security_rows(); break;
     case st::Page::sound: rows = sound_rows(); break;
     case st::Page::power: rows = power_rows(); break;
     case st::Page::personalization: rows = personalization_rows(); break;
@@ -739,7 +1023,34 @@ void show(bool keep_place) {
     st::set_rows(g.rows, std::move(rows), keep_place);
 }
 
+void fill_home() {
+    std::vector<st::Tile> tiles;
+    for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
+        tiles.push_back({kTileInfo[i].glyph, std::wstring(t(kPageInfo[i].title)), std::wstring(t(kTileInfo[i].hint)), static_cast<unsigned>(i)});
+    }
+    st::set_tiles(g.home, std::wstring(t(Text::set_title)), std::move(tiles));
+}
+
+/// The grid over everything, or the page list and the rows.
+void show_home_grid(bool on) {
+    g.at_home = on;
+    const int pages = on ? SW_HIDE : SW_SHOW;
+    for (const HWND nav : g.nav) {
+        ShowWindow(nav, pages);
+    }
+    ShowWindow(g.home_button, pages);
+    ShowWindow(g.rows, pages);
+    st::show_home(g.home, on);
+    if (on) {
+        KillTimer(g.main, kSoundTimer);
+        SetFocus(g.home);
+    }
+}
+
 void open_page(st::Page page) {
+    if (g.at_home) {
+        show_home_grid(false);
+    }
     g.page = page;
     for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
         set_active(g.nav[i], kPageInfo[i].page == page);
@@ -758,6 +1069,9 @@ void open_page(st::Page page) {
     if (page == st::Page::bluetooth) {
         radio_job({}); // a fresh reading
     }
+    if (page == st::Page::security) {
+        read_threat_history();
+    }
     show(false);
 }
 
@@ -767,6 +1081,8 @@ void retitle() {
     for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
         set_text(g.nav[i], t(kPageInfo[i].title));
     }
+    set_text(g.home_button, t(Text::set_home));
+    fill_home();
     show(true);
 }
 
@@ -805,6 +1121,21 @@ void row_clicked(unsigned id) {
         popup(g.styles, g.main, at.x, at.y);
     } else if (id == kLanguage) {
         popup(g.languages, g.main, at.x, at.y);
+    } else if (id == kUpdCheck || id == kUpdInstall || id == kUpdInstallPicked || (id >= kUpdOptionalFirst && id <= kUpdOptionalLast)) {
+        if (g.page == st::Page::update) {
+            update_clicked(id);
+            show(true);
+        }
+    } else if (id >= kMenuFirst && id <= kMenuLast) {
+        if (g.page == st::Page::menu) {
+            menu_clicked(id - kMenuFirst);
+            show(true);
+        }
+    } else if (id >= kQuickScan && id <= kWindowsSecurity) {
+        if (g.page == st::Page::security) {
+            security_clicked(id);
+            show(true);
+        }
     } else if (id == kWifiSwitch) {
         if (const auto radio = st::wifi_radio(); g.page == st::Page::wifi && radio && radio->hardware_on) {
             if (!radio_job([on = !radio->software_on] { st::set_radio(st::RadioKind::wifi, on); })) {
@@ -881,7 +1212,11 @@ void create(HWND h) {
         g.nav[i] = ctl(h, L"BUTTON", t(kPageInfo[i].title), WS_TABSTOP, 0, kNavFirst + static_cast<UINT>(i));
         set_kind(g.nav[i], Kind::page);
     }
+    g.home_button = ctl(h, L"BUTTON", t(Text::set_home), WS_TABSTOP, 0, kHomeButton);
+    set_kind(g.home_button, Kind::page);
     g.rows = st::create_rows_view(h);
+    g.home = st::create_home_view(h);
+    fill_home();
     std::vector<MenuItem> styles, languages;
     for (std::size_t i = 0; i < all_styles().size(); ++i) {
         styles.push_back({kStyleFirst + static_cast<UINT>(i), to_wide(style_name(all_styles()[i]))});
@@ -896,7 +1231,9 @@ void create(HWND h) {
 
 void command(UINT id, UINT code, bool from_control) {
     if (from_control) {
-        if (id >= kNavFirst && id < kNavFirst + std::size(kPageInfo) && code == BN_CLICKED) {
+        if (id == kHomeButton && code == BN_CLICKED) {
+            show_home_grid(true);
+        } else if (id >= kNavFirst && id < kNavFirst + std::size(kPageInfo) && code == BN_CLICKED) {
             open_page(kPageInfo[id - kNavFirst].page);
             SetFocus(g.rows);
         }
@@ -916,9 +1253,11 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE: {
         const SIZE c = client(h);
         const int nav = px(220), line = px(40);
+        place(g.home_button, px(8), px(8), nav - px(16), line - px(4));
         for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
-            place(g.nav[i], px(8), px(8) + static_cast<int>(i) * line, nav - px(16), line - px(4));
+            place(g.nav[i], px(8), px(8) + static_cast<int>(i + 1) * line, nav - px(16), line - px(4));
         }
+        place(g.home, 0, 0, static_cast<int>(c.cx), static_cast<int>(c.cy));
         place(g.rows, nav, 0, std::max(static_cast<int>(c.cx) - nav, 0), static_cast<int>(c.cy));
         return 0;
     }
@@ -952,6 +1291,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return DefWindowProcW(h, msg, wp, lp);
     case kRadioDone:
         radio_done();
+        return 0;
+    case kUpdateDone:
+        update_done();
+        return 0;
+    case kSecurityDone:
+        security_done();
         return 0;
     case kWifiEvent:
         wifi_event(static_cast<unsigned>(wp), static_cast<unsigned long>(lp));
@@ -996,15 +1341,22 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     if (main == nullptr) {
         return 1;
     }
-    open_page(st::page_for(arguments != nullptr ? arguments : L""));
+    const std::wstring_view wanted = arguments != nullptr ? arguments : L"";
+    if (st::wants_home(wanted)) {
+        g.page = st::Page::personalization; // nothing reads Windows until a tile is picked
+        show(false);
+        show_home_grid(true);
+    } else {
+        open_page(st::page_for(wanted));
+    }
     const int code = run(main);
     g.worker.request_stop();
     if (g.worker.joinable()) {
         g.worker.join();
     }
-    if (g.radio_busy) {
-        // the radio worker still waits for Windows (a Bluetooth search takes ten seconds) and reads `g` when it
-        // is done: the process ends here, before the globals are taken apart under it
+    if (g.radio_busy || g.update_busy || g.threats_busy || g.defender_busy) {
+        // a worker still waits for Windows (a Bluetooth search, a search for updates, a scan) and reads `g` when
+        // it is done: the process ends here, before the globals are taken apart under it
         ExitProcess(static_cast<UINT>(code));
     }
     return code;

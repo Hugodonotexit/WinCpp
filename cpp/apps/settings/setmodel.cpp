@@ -23,6 +23,54 @@ constexpr int kGap = 4; // between two rows
 
 } // namespace
 
+bool wants_home(std::wstring_view argument) noexcept {
+    return std::all_of(argument.begin(), argument.end(), [](wchar_t c) { return c == L' ' || c == L'\t' || c == L'"'; });
+}
+
+std::size_t home_columns(int width) noexcept {
+    const int fit = (width - 2 * kHomeMargin + kHomeGap) / (190 + kHomeGap); // a tile is at least 190 wide
+    return static_cast<std::size_t>(std::clamp(fit, 1, 4));
+}
+
+std::vector<TileBox> home_layout(std::size_t count, int width) {
+    const auto columns = static_cast<int>(home_columns(width));
+    const int tile = std::max((width - 2 * kHomeMargin - (columns - 1) * kHomeGap) / columns, 40);
+    std::vector<TileBox> out;
+    out.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const int column = static_cast<int>(i) % columns, row = static_cast<int>(i) / columns;
+        out.push_back({kHomeMargin + column * (tile + kHomeGap), kHomeTop + row * (kHomeTileHeight + kHomeGap), tile, kHomeTileHeight});
+    }
+    return out;
+}
+
+std::optional<std::size_t> home_at(std::span<const TileBox> boxes, int x, int y) noexcept {
+    for (std::size_t i = 0; i < boxes.size(); ++i) {
+        const TileBox& b = boxes[i];
+        if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::size_t> home_move(std::optional<std::size_t> from, HomeKey key, std::size_t columns, std::size_t count) noexcept {
+    if (count == 0 || columns == 0) {
+        return std::nullopt;
+    }
+    if (!from || *from >= count) {
+        return std::size_t{0};
+    }
+    const std::size_t at = *from;
+    switch (key) {
+    case HomeKey::left: return at % columns != 0 ? at - 1 : at;
+    case HomeKey::right: return at % columns != columns - 1 && at + 1 < count ? at + 1 : at;
+    case HomeKey::up: return at >= columns ? at - columns : at;
+    case HomeKey::down: return at + columns < count ? at + columns : at;
+    }
+    return at;
+}
+
 Page page_for(std::wstring_view argument) {
     std::wstring a = lower_ascii(argument);
     while (!a.empty() && (a.front() == L' ' || a.front() == L'"' || a.front() == L'-' || a.front() == L'/')) {
@@ -36,7 +84,7 @@ Page page_for(std::wstring_view argument) {
         a.erase(0, kScheme.size());
     }
     // the start of the name decides: Windows has dozens of addresses per area ("personalization-colors", "appsfeatures-app")
-    static constexpr std::pair<std::wstring_view, Page> kNames[] = {{L"display", Page::display}, {L"screenrotation", Page::display}, {L"bluetooth", Page::bluetooth}, {L"connecteddevices", Page::bluetooth}, {L"network-airplanemode", Page::bluetooth}, {L"network-wifi", Page::wifi}, {L"wifi", Page::wifi}, {L"wi-fi", Page::wifi}, {L"network", Page::network}, {L"sound", Page::sound}, {L"apps-volume", Page::sound}, {L"audio", Page::sound},
+    static constexpr std::pair<std::wstring_view, Page> kNames[] = {{L"menu", Page::menu}, {L"contextmenu", Page::menu}, {L"windowsupdate", Page::update}, {L"update", Page::update}, {L"windowsdefender", Page::security}, {L"security", Page::security}, {L"display", Page::display}, {L"screenrotation", Page::display}, {L"bluetooth", Page::bluetooth}, {L"connecteddevices", Page::bluetooth}, {L"network-airplanemode", Page::bluetooth}, {L"network-wifi", Page::wifi}, {L"wifi", Page::wifi}, {L"wi-fi", Page::wifi}, {L"network", Page::network}, {L"sound", Page::sound}, {L"apps-volume", Page::sound}, {L"audio", Page::sound},
         {L"power", Page::power}, {L"battery", Page::power}, {L"storage", Page::power}, {L"disksandvolumes", Page::power}, {L"personalization", Page::personalization}, {L"colors", Page::personalization},
         {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::apps},
         {L"about", Page::about}, {L"system", Page::about}};

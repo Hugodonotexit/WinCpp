@@ -28,6 +28,7 @@ struct Layout {
     std::filesystem::path root; // %ProgramFiles%\WinCpp
     std::wstring app_paths; // the registry key under which Windows looks exe names up (Win+R, `start`)
     std::wstring exe_options; // "Image File Execution Options": a Debugger value there starts another exe in a program's place
+    std::wstring blocked_menu; // the user's list of right-click menu extensions Windows skips; wincpp-settings adds to it
     bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit

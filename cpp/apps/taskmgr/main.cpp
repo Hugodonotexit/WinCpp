@@ -453,8 +453,7 @@ HMENU page_menu(tmg::Page page) {
         add(kStart, Text::tm_start);
         add(kStop, Text::tm_stop);
     } else if (page == tmg::Page::rules) {
-        add(kRuleLower, Text::tm_rule_new_lower);
-        add(kRuleNotify, Text::tm_rule_new_notify);
+        add(kRuleLower, Text::tm_rule_new);
         items.push_back({0, L""});
         add(kRuleToggle, Text::tm_rule_toggle);
         add(kRuleRemove, Text::tm_rule_remove);
@@ -640,25 +639,44 @@ void rules_changed() {
     }
 }
 
-/// Asks for a program and a limit and adds the rule.
+/// The "New rule" dialog: program, what to do, the limit, and the priority to keep.
 void new_rule(tmg::RuleAction action) {
     if (g.rules.size() >= tmg::kMaxRules) {
         return;
     }
-    const auto typed = prompt(g.main, t(Text::tm_rule_ask_name), L"");
-    if (!typed) {
+    using F = Field;
+    const tmg::Row* row = process_page() ? current() : nullptr;
+    const tmg::Proc* selected = row != nullptr && !row->pids.empty() ? proc_of(row->pids[0]) : nullptr;
+    std::vector<std::wstring> priorities;
+    for (const Priority& priority : kPriorities) {
+        priorities.emplace_back(t(priority.name));
+    }
+    Field fields[] = {
+        {F::Kind::text, std::wstring(t(Text::tm_rule_f_program)), selected != nullptr ? selected->name : std::wstring(), {}, 0},
+        {F::Kind::choice, std::wstring(t(Text::tm_rule_f_action)), {},
+            {std::wstring(t(Text::tm_rule_lower)), std::wstring(t(Text::tm_rule_notify)), std::wstring(t(Text::tm_rule_f_keep))}, static_cast<std::size_t>(action)},
+        {F::Kind::text, std::wstring(t(Text::tm_rule_f_cpu)), L"25", {}, 0},
+        {F::Kind::text, std::wstring(t(Text::tm_rule_f_seconds)), L"60", {}, 0},
+        {F::Kind::choice, std::wstring(t(Text::tm_rule_f_priority)), {}, priorities, 1},
+    };
+    if (!form(g.main, t(Text::tm_rule_title), fields)) {
         return;
     }
-    const auto name = tmg::rule_process(*typed, true);
+    const auto chosen = static_cast<tmg::RuleAction>(std::min<std::size_t>(fields[1].chosen, 2));
+    const auto name = tmg::rule_process(fields[0].value, chosen != tmg::RuleAction::priority);
     if (!name || tmg::is_critical(*name, 1)) {
         info(g.main, t(Text::tm_rule_bad_name));
         return;
     }
-    const auto limit_text = prompt(g.main, t(Text::tm_rule_ask_limit), L"25 60");
-    if (!limit_text) {
+    if (chosen == tmg::RuleAction::priority) {
+        if (!tmg::keep_priority(g.rules, *name, tmg::kPriorityClasses[std::min<std::size_t>(fields[4].chosen, 4)])) {
+            info(g.main, t(Text::tm_rule_cannot));
+            return;
+        }
+        rules_changed();
         return;
     }
-    const auto limit = tmg::parse_limit(*limit_text);
+    const auto limit = tmg::parse_limit(fields[2].value + L" " + fields[3].value);
     if (!limit) {
         info(g.main, t(Text::tm_rule_bad_limit));
         return;
@@ -667,7 +685,7 @@ void new_rule(tmg::RuleAction action) {
     rule.process = *name;
     rule.cpu = limit->first;
     rule.seconds = limit->second;
-    rule.action = action;
+    rule.action = chosen;
     g.rules.push_back(std::move(rule));
     rules_changed();
 }
@@ -782,7 +800,7 @@ void command(HWND h, UINT id, UINT code, bool from_control) {
     case kRuleLower:
     case kRuleNotify:
         if (g.page == tmg::Page::rules) {
-            new_rule(id == kRuleLower ? tmg::RuleAction::lower : tmg::RuleAction::notify);
+            new_rule(tmg::RuleAction::lower);
         }
         break;
     case kRuleToggle:

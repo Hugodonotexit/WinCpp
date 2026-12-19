@@ -16,9 +16,11 @@ add_library(wincpp-common STATIC
     src/config.cpp
     src/defender.cpp
     src/files.cpp
+    src/index.cpp
     src/journal.cpp
     src/mft.cpp
     src/mft_scan.cpp
+    src/pipe.cpp
     src/processes.cpp
     src/registry.cpp
     src/services.cpp

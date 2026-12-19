@@ -27,5 +27,7 @@ std::wstring resize_command(wchar_t letter, std::uint64_t bytes);
 std::wstring create_command(unsigned disk, std::optional<std::uint64_t> bytes);
 /// The arguments for powershell.exe that run one of the commands above; the exit code is 1 when it failed.
 std::wstring powershell_arguments(std::wstring_view command);
+/// What a failed command printed, as one line to show: Windows' own reason. Empty when it printed nothing.
+std::wstring failure_reason(std::wstring_view printed);
 
 } // namespace wincpp::disks

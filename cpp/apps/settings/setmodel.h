@@ -32,12 +32,14 @@ inline bool clickable(const Row& row) noexcept {
     return row.enabled && row.id != 0 && (row.kind == RowKind::toggle || row.kind == RowKind::choice || row.kind == RowKind::action || row.kind == RowKind::slider);
 }
 
-enum class Page { display, sound, network, wifi, bluetooth, power, personalization, apps, about };
-inline constexpr Page kPages[] = {Page::display, Page::sound, Page::network, Page::wifi, Page::bluetooth, Page::power, Page::personalization, Page::apps, Page::about};
+enum class Page { display, sound, network, wifi, bluetooth, power, personalization, menu, apps, update, security, about };
+inline constexpr Page kPages[] = {Page::display, Page::sound, Page::network, Page::wifi, Page::bluetooth, Page::power, Page::personalization, Page::menu, Page::apps, Page::update, Page::security, Page::about};
 
 /// The page a command-line argument means: a page's name ("apps") or one of Windows' ms-settings: addresses.
 /// Anything unknown, and nothing at all, is the Personalization page.
 Page page_for(std::wstring_view argument);
+/// Whether the program was started without naming a page: it then opens on the home grid.
+bool wants_home(std::wstring_view argument) noexcept;
 
 /// A switch kept as a registry number: on when the number equals `on_when`; a missing value counts as `fallback`.
 bool toggle_on(std::optional<std::uint32_t> stored, std::uint32_t on_when, std::uint32_t fallback) noexcept;
@@ -89,5 +91,21 @@ int row_top(std::span<const Row> rows, std::size_t index) noexcept;
 std::optional<std::size_t> row_at(std::span<const Row> rows, int y) noexcept;
 /// The next clickable row from `from` in direction +1 or -1, for the arrow keys; `from` itself when there is none.
 std::optional<std::size_t> next_clickable(std::span<const Row> rows, std::optional<std::size_t> from, int direction) noexcept;
+
+// ---- the home grid, in logical pixels ----
+
+inline constexpr int kHomeMargin = 24, kHomeGap = 12, kHomeTop = 72, kHomeTileHeight = 124;
+struct TileBox {
+    int x = 0, y = 0, w = 0, h = 0;
+    bool operator==(const TileBox&) const = default;
+};
+/// One to four columns, by the room there is.
+std::size_t home_columns(int width) noexcept;
+/// Where each of `count` tiles lies in a view of that width, row by row.
+std::vector<TileBox> home_layout(std::size_t count, int width);
+std::optional<std::size_t> home_at(std::span<const TileBox> boxes, int x, int y) noexcept;
+enum class HomeKey { left, right, up, down };
+/// The tile an arrow key leads to; the first one when none is picked yet. Stays put at an edge.
+std::optional<std::size_t> home_move(std::optional<std::size_t> from, HomeKey key, std::size_t columns, std::size_t count) noexcept;
 
 } // namespace wincpp::settings

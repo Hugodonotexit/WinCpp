@@ -82,6 +82,18 @@ TEST_CASE("the running processes are listed", "[processes][system]") {
     CHECK(found);
 }
 
+TEST_CASE("a program's output and exit code are captured", "[processes][system]") {
+    wchar_t system[MAX_PATH] = {};
+    REQUIRE(GetSystemDirectoryW(system, MAX_PATH) != 0);
+    const std::filesystem::path cmd = std::filesystem::path(system) / L"cmd.exe";
+    const auto ran = run_captured(cmd, L"/d /c \"echo out& echo err 1>&2& exit 7\"");
+    REQUIRE(ran);
+    CHECK(ran.value().code == 7);
+    CHECK(ran.value().output.find("out") != std::string::npos);
+    CHECK(ran.value().output.find("err") != std::string::npos);
+    CHECK(!run_captured(std::filesystem::path(system) / L"wincpp-no-such-program.exe", L""));
+}
+
 TEST_CASE("the folders WinCpp uses are known", "[files][system]") {
     CHECK(install_root().filename() == L"WinCpp");
     CHECK(install_root().is_absolute());

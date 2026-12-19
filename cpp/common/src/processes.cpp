@@ -71,6 +71,41 @@ Result<unsigned long> run_and_wait(const std::filesystem::path& exe, std::wstrin
     return static_cast<unsigned long>(code);
 }
 
+Result<Captured> run_captured(const std::filesystem::path& exe, std::wstring_view args) {
+    SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
+    wil::unique_handle read, write;
+    if (!CreatePipe(&read, &write, &inherit, 0) || !SetHandleInformation(read.get(), HANDLE_FLAG_INHERIT, 0)) {
+        return io_error(exe.native(), GetLastError());
+    }
+    const wil::unique_hfile nothing(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr));
+    std::wstring command = L"\"" + exe.native() + L"\" " + std::wstring(args);
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = nothing.get();
+    startup.hStdOutput = write.get();
+    startup.hStdError = write.get();
+    wil::unique_process_information process;
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+        return io_error(exe.native(), GetLastError());
+    }
+    write.reset(); // ours; the pipe ends when the program closes its own
+    Captured out;
+    char buffer[4096];
+    DWORD got = 0;
+    while (ReadFile(read.get(), buffer, sizeof(buffer), &got, nullptr) && got != 0) {
+        if (out.output.size() < (64U << 10)) {
+            out.output.append(buffer, got); // the rest is read and dropped, so the program never waits on a full pipe
+        }
+    }
+    DWORD code = 0;
+    if (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.hProcess, &code)) {
+        return io_error(exe.native(), GetLastError());
+    }
+    out.code = code;
+    return out;
+}
+
 std::size_t kill_processes(std::wstring_view exe_name) {
     std::size_t ended = 0;
     for (const ProcessInfo& process : list_processes()) {

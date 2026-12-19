@@ -101,7 +101,30 @@ std::wstring create_command(unsigned disk, std::optional<std::uint64_t> bytes) {
 }
 
 std::wstring powershell_arguments(std::wstring_view command) {
-    return L"-NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; try { " + std::wstring(command) + L" | Out-Null } catch { exit 1 }\"";
+    // the reason Windows gives is printed as UTF-8 for failure_reason()
+    return L"-NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; try { " + std::wstring(command) +
+           L" | Out-Null } catch { [Console]::Out.Write($_.Exception.Message); exit 1 }\"";
+}
+
+std::wstring failure_reason(std::wstring_view printed) {
+    std::wstring out;
+    for (const wchar_t c : trim(printed)) {
+        const bool space = c == L'\r' || c == L'\n' || c == L'\t' || c == L' ';
+        if (space && (out.empty() || out.back() == L' ')) {
+            continue; // line breaks and runs of spaces become one space
+        }
+        if (!space && c < 0x20) {
+            continue;
+        }
+        out += space ? L' ' : c;
+        if (out.size() >= 400) {
+            return out + L"\x2026";
+        }
+    }
+    while (!out.empty() && out.back() == L' ') {
+        out.pop_back();
+    }
+    return out;
 }
 
 } // namespace wincpp::disks

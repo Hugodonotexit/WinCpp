@@ -128,6 +128,16 @@ std::optional<std::filesystem::path> open_file(HWND owner, std::wstring_view fil
 std::optional<std::filesystem::path> save_file(HWND owner, const std::filesystem::path& initial, std::wstring_view filter);
 /// A modal one-line input box. No value when cancelled.
 std::optional<std::wstring> prompt(HWND owner, std::wstring_view title, std::wstring_view initial);
+/// One line of a form.
+struct Field {
+    enum class Kind { text, secret, choice } kind = Kind::text;
+    std::wstring label;
+    std::wstring value;                // text, secret (shown as dots)
+    std::vector<std::wstring> options; // choice
+    std::size_t chosen = 0;            // choice
+};
+/// A modal dialog of labelled fields with OK and Cancel. True on OK, with the fields as the user left them.
+bool form(HWND owner, std::wstring_view title, std::span<Field> fields);
 /// Restores a minimized window and brings it to the front.
 void bring_forward(HWND h);
 

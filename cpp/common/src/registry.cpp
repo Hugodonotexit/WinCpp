@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include <sddl.h>
+
 #include <wil/resource.h>
 
 #include <wincpp/text.h>
@@ -37,6 +39,17 @@ std::optional<Split> split(std::wstring_view key) {
         out.sub = key.substr(slash + 1);
     }
     return out;
+}
+
+/// A token's user; `storage` keeps the SID alive.
+PSID user_of(HANDLE token, std::vector<std::uint8_t>& storage) {
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    storage.resize(size);
+    if (size < sizeof(TOKEN_USER) || !GetTokenInformation(token, TokenUser, storage.data(), size, &size)) {
+        return nullptr;
+    }
+    return reinterpret_cast<const TOKEN_USER*>(storage.data())->User.Sid;
 }
 
 Error bad_key(std::wstring_view key) {
@@ -215,6 +228,89 @@ Result<void> reg_delete_tree(std::wstring_view key) {
         return failed(key, L"", status);
     }
     return {};
+}
+
+} // namespace wincpp
+
+namespace wincpp {
+
+namespace {
+
+/// The names of a key's values (`values`) or subkeys. A key that changes while it is read gives what was seen.
+Result<std::vector<std::wstring>> names_of(std::wstring_view key, bool values) {
+    const auto where = split(key);
+    if (!where) {
+        return bad_key(key);
+    }
+    std::vector<std::wstring> out;
+    wil::unique_hkey handle;
+    const LSTATUS opened = RegOpenKeyExW(where->root, where->sub.c_str(), 0, (values ? KEY_QUERY_VALUE : KEY_ENUMERATE_SUB_KEYS) | KEY_WOW64_64KEY, &handle);
+    if (missing(opened)) {
+        return out;
+    }
+    if (opened != ERROR_SUCCESS) {
+        return failed(key, L"", opened);
+    }
+    std::wstring name(16384, L'\0'); // the longest value name Windows allows
+    for (DWORD index = 0; index < 100000; ++index) {
+        DWORD size = static_cast<DWORD>(name.size());
+        const LSTATUS status = values ? RegEnumValueW(handle.get(), index, name.data(), &size, nullptr, nullptr, nullptr, nullptr)
+                                      : RegEnumKeyExW(handle.get(), index, name.data(), &size, nullptr, nullptr, nullptr, nullptr);
+        if (status != ERROR_SUCCESS) {
+            break;
+        }
+        out.emplace_back(name.data(), size);
+    }
+    return out;
+}
+
+} // namespace
+
+Result<std::vector<std::wstring>> reg_value_names(std::wstring_view key) {
+    return names_of(key, true);
+}
+
+std::wstring user_key(std::wstring_view key, std::wstring_view sid) {
+    const std::size_t slash = key.find(L'\\');
+    const std::wstring_view head = key.substr(0, slash);
+    if (sid.empty() || (!iequals(head, L"HKCU") && !iequals(head, L"HKEY_CURRENT_USER"))) {
+        return std::wstring(key);
+    }
+    return L"HKU\\" + std::wstring(sid) + (slash == std::wstring_view::npos ? std::wstring() : std::wstring(key.substr(slash)));
+}
+
+std::wstring desktop_user_sid() {
+    DWORD shell_process = 0;
+    const HWND shell = GetShellWindow(); // the desktop: it belongs to the user who signed in
+    if (shell == nullptr || GetWindowThreadProcessId(shell, &shell_process) == 0) {
+        return {};
+    }
+    const wil::unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell_process));
+    wil::unique_handle theirs, mine;
+    if (!process || !OpenProcessToken(process.get(), TOKEN_QUERY, &theirs) || !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mine)) {
+        return {};
+    }
+    std::vector<std::uint8_t> their_storage, my_storage;
+    const PSID their_sid = user_of(theirs.get(), their_storage), my_sid = user_of(mine.get(), my_storage);
+    if (their_sid == nullptr || my_sid == nullptr || EqualSid(their_sid, my_sid)) {
+        return {};
+    }
+    wil::unique_hlocal_string text;
+    if (!ConvertSidToStringSidW(their_sid, &text)) {
+        return {};
+    }
+    // only when that user's registry is loaded; it is while they are signed in
+    const std::wstring sid = text.get();
+    HKEY probe = nullptr;
+    if (RegOpenKeyExW(HKEY_USERS, sid.c_str(), 0, KEY_QUERY_VALUE, &probe) != ERROR_SUCCESS) {
+        return {};
+    }
+    RegCloseKey(probe);
+    return sid;
+}
+
+Result<std::vector<std::wstring>> reg_subkeys(std::wstring_view key) {
+    return names_of(key, false);
 }
 
 } // namespace wincpp

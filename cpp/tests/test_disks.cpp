@@ -50,7 +50,12 @@ TEST_CASE("the storage commands hold only a letter and numbers", "[disks]") {
     CHECK(create_command(2, std::nullopt) == L"New-Partition -DiskNumber 2 -UseMaximumSize -AssignDriveLetter | Format-Volume -FileSystem NTFS -Confirm:$false");
     CHECK(create_command(0, 5) == L"New-Partition -DiskNumber 0 -Size 5 -AssignDriveLetter | Format-Volume -FileSystem NTFS -Confirm:$false");
     const std::wstring args = powershell_arguments(L"X");
-    CHECK(args == L"-NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; try { X | Out-Null } catch { exit 1 }\"");
+    CHECK(args == L"-NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; try { X | Out-Null } catch "
+                  L"{ [Console]::Out.Write($_.Exception.Message); exit 1 }\"");
+    CHECK(failure_reason(L"  The size is not\r\nsupported.\t \n") == L"The size is not supported.");
+    CHECK(failure_reason(L" \r\n").empty());
+    CHECK(failure_reason(std::wstring(1000, L'x')).size() == 401);
+    CHECK(failure_reason(L"a\x01" L"b") == L"ab");
     // none of the commands brings a quote of its own, so the quoting above holds
     for (const std::wstring& c : {remove_command(L'D'), resize_command(L'D', 1), create_command(1, 1)}) {
         CHECK(c.find(L'"') == std::wstring::npos);

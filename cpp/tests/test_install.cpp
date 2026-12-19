@@ -16,7 +16,7 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
@@ -33,7 +33,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 15);
+    CHECK(components().size() == 17);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -163,4 +163,45 @@ TEST_CASE("another replacement of Task Manager comes back on uninstall", "[insta
     REQUIRE(uninstall(tm, layout));
     CHECK(reg_as_string(*reg_read(layout.task_manager_key(), L"Debugger").value()) == other);
     CHECK(reg_as_string(*reg_read(layout.task_manager_key(), L"Other").value()) == L"kept");
+}
+
+TEST_CASE("uninstalling settings gives back the menu entries it switched off, and only those", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& settings = *find_component(L"settings");
+    REQUIRE(install(settings, layout));
+    const std::wstring ours = L"{11111111-1111-1111-1111-111111111111}", theirs = L"{22222222-2222-2222-2222-222222222222}";
+    REQUIRE(reg_write(layout.blocked_menu, ours, reg_sz(L"WinCpp")));
+    REQUIRE(reg_write(layout.blocked_menu, theirs, reg_sz(L"")));
+    REQUIRE(reg_write(layout.blocked_menu, L"number", reg_dword(1)));
+    CHECK(reg_value_names(layout.blocked_menu).value().size() == 3);
+
+    REQUIRE(uninstall(settings, layout));
+    CHECK_FALSE(reg_read(layout.blocked_menu, ours).value().has_value());
+    CHECK(reg_read(layout.blocked_menu, theirs).value().has_value()); // the user's own block stays
+    CHECK(reg_read(layout.blocked_menu, L"number").value().has_value());
+    REQUIRE(reg_delete_tree(layout.blocked_menu));
+}
+
+TEST_CASE("a per-user key is aimed at a named user's registry", "[registry]") {
+    CHECK(user_key(LR"(HKCU\Software\X)", L"S-1-5-21-1-2-3-1001") == LR"(HKU\S-1-5-21-1-2-3-1001\Software\X)");
+    CHECK(user_key(L"hkey_current_user", L"S-1-5-18") == LR"(HKU\S-1-5-18)");
+    CHECK(user_key(LR"(HKCU\Software\X)", L"") == LR"(HKCU\Software\X)");
+    CHECK(user_key(LR"(HKLM\Software\X)", L"S-1-5-18") == LR"(HKLM\Software\X)");
+    CHECK(user_key(LR"(HKCUX\Software)", L"S-1-5-18") == LR"(HKCUX\Software)");
+    CHECK(desktop_user_sid().empty()); // the tests run as the user at the desktop, or with no desktop at all
+}
+
+TEST_CASE("a key's values and subkeys are listed; a missing key has none", "[registry][system]") {
+    const Sandbox box;
+    const std::wstring key = box.layout.app_paths + L"\\Listing";
+    CHECK(reg_value_names(key).value().empty());
+    CHECK(reg_subkeys(key).value().empty());
+    REQUIRE(reg_write(key, L"one", reg_dword(1)));
+    REQUIRE(reg_write(key, L"", reg_sz(L"default")));
+    REQUIRE(reg_write(key + L"\\Child", L"x", reg_dword(1)));
+    CHECK(reg_value_names(key).value().size() == 2);
+    CHECK(reg_subkeys(key).value() == std::vector<std::wstring>{L"Child"});
+    CHECK_FALSE(reg_value_names(L"HKXX\\nowhere"));
+    REQUIRE(reg_delete_tree(key));
 }
