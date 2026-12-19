@@ -1,5 +1,6 @@
 // wincpp-taskmgr: what runs and what it costs. Processes (one line per program), Details (one per process),
-// Performance (a minute of graphs), App history (a line a minute), Startup, Users, Services. The process pages refresh every second; search and sorting work on every page.
+// Performance (a minute of graphs), App history (a line a minute), Startup, Users, Services, Rules, and "What is slow" in plain words. It sits in the
+// tray, where it goes on recording the history and applying the rules when its window is closed. The process pages refresh every second; search and sorting work on every page.
 #include <algorithm>
 #include <filesystem>
 #include <memory>
@@ -18,8 +19,10 @@
 
 #include "appinfo.h"
 #include "autostart.h"
+#include "hints.h"
 #include "perfview.h"
 #include "procs.h"
+#include "procrules.h"
 #include "sampler.h"
 #include "system.h"
 #include "tables.h"
@@ -32,8 +35,13 @@ namespace tmg = wincpp::taskmgr;
 namespace {
 
 constexpr UINT kListId = 1, kSearchId = 2, kStatusId = 3, kTabFirst = 10;
-enum Command : UINT { kEnd = 1001, kLocation, kElevate, kRefresh, kStart, kStop, kEnable, kDisable, kPriorityFirst = 1100 };
+enum Command : UINT {
+    kEnd = 1001, kLocation, kElevate, kRefresh, kStart, kStop, kEnable, kDisable, kKeep, kRuleLower, kRuleNotify, kRuleToggle, kRuleRemove,
+    kOpen, kQuit, kTrayOn, kTrayOff, kPriorityFirst = 1100
+};
 constexpr UINT_PTR kTimer = 1;
+constexpr UINT kTrayMessage = WM_APP + 2; // the mouse on the tray icon
+constexpr wchar_t kClass[] = L"WinCppTaskManager";
 constexpr UINT kInfoMessage = WM_APP + 1; // the worker has read descriptions and icons
 
 struct Priority {
@@ -47,7 +55,8 @@ struct PageTab {
     Text name;
 };
 constexpr PageTab kPages[] = {{tmg::Page::processes, Text::tm_processes}, {tmg::Page::performance, Text::tm_performance}, {tmg::Page::history, Text::tm_history},
-    {tmg::Page::startup, Text::tm_startup}, {tmg::Page::users, Text::tm_users}, {tmg::Page::details, Text::tm_details}, {tmg::Page::services, Text::tm_services}};
+    {tmg::Page::startup, Text::tm_startup}, {tmg::Page::users, Text::tm_users}, {tmg::Page::details, Text::tm_details}, {tmg::Page::services, Text::tm_services},
+    {tmg::Page::rules, Text::tm_rules}, {tmg::Page::slow, Text::tm_slow}};
 
 struct State {
     HWND main = nullptr, list = nullptr, search = nullptr, status = nullptr, perf = nullptr;
@@ -68,6 +77,16 @@ struct State {
     tmg::MinuteMeter meter;
     std::optional<std::filesystem::path> log; // no value: the log is not written (no folder, or a file of a newer version)
     bool log_foreign = false;
+    tmg::HintInput hint_input; // of the last second
+    std::vector<tmg::Rule> rules;
+    tmg::RuleEngine engine;
+    std::optional<std::filesystem::path> rules_file; // no value: the rules are not saved (a file of a newer version)
+    bool rules_dirty = false;                        // the counts of a rule changed since the file was written
+    tmg::RuleWords rule_words;
+    std::optional<bool> to_tray; // closing hides the window; no value: the user has not been asked yet
+    HMENU tray_menus[2] = {};    // [1]: closing goes to the tray
+    bool tray_icon = false;
+    UINT show_message = 0, taskbar_message = 0;
     std::vector<tmg::Row> rows; // what the list shows; it asks for the cells
     tmg::Words words;
     wchar_t point = L'.';
@@ -83,13 +102,15 @@ std::wstring column_title(std::wstring_view name) {
     static constexpr std::pair<std::wstring_view, Text> kNames[] = {{L"Name", Text::tm_col_name}, {L"CPU", Text::tm_col_cpu}, {L"Memory", Text::tm_col_memory},
         {L"Disk", Text::tm_col_disk}, {L"Commit", Text::tm_col_commit}, {L"Threads", Text::tm_col_threads}, {L"Handles", Text::tm_col_handles},
         {L"Description", Text::tm_col_description}, {L"Status", Text::tm_col_status}, {L"Command", Text::tm_col_command}, {L"Source", Text::tm_col_source},
-        {L"User", Text::tm_col_user}, {L"Processes", Text::tm_processes}, {L"Time", Text::tm_col_time}, {L"Busiest program", Text::tm_col_busiest}};
+        {L"User", Text::tm_col_user}, {L"Processes", Text::tm_processes}, {L"Time", Text::tm_col_time}, {L"Busiest program", Text::tm_col_busiest},
+        {L"Program", Text::tm_col_program}, {L"Condition", Text::tm_col_condition}, {L"Action", Text::tm_action}, {L"Times acted", Text::tm_col_acted},
+        {L"Finding", Text::tm_col_finding}};
     for (const auto& [english, key] : kNames) {
         if (english == name) {
             return std::wstring(t(key));
         }
     }
-    return std::wstring(name); // PID
+    return std::wstring(name); // PID, GPU
 }
 
 std::wstring selected_key() {
@@ -114,6 +135,37 @@ void keep_selection(const std::wstring& key) {
     }
 }
 
+/// A hint as a sentence.
+std::wstring hint_text(const tmg::Hint& hint) {
+    const auto arg = [&](std::size_t i) { return i < hint.args.size() ? hint.args[i] : std::wstring(); };
+    switch (hint.kind) {
+    case tmg::Hint::Kind::cpu: return tf<Text::tm_hint_cpu>(arg(0), arg(1), arg(2));
+    case tmg::Hint::Kind::cpu_full: return std::wstring(t(Text::tm_hint_cpu_full));
+    case tmg::Hint::Kind::memory: return tf<Text::tm_hint_memory>(arg(0), arg(1));
+    case tmg::Hint::Kind::disk: return tf<Text::tm_hint_disk>(arg(0), arg(1), arg(2));
+    case tmg::Hint::Kind::disk_slow: return tf<Text::tm_hint_disk_slow>(arg(0), arg(1), arg(2));
+    case tmg::Hint::Kind::gpu: return tf<Text::tm_hint_gpu>(arg(0), arg(1));
+    case tmg::Hint::Kind::hung: return tf<Text::tm_hint_hung>(arg(0), arg(1));
+    case tmg::Hint::Kind::fine: break;
+    }
+    return std::wstring(t(Text::tm_hint_fine));
+}
+
+std::vector<tmg::Row> hint_rows() {
+    tmg::HintInput input = g.hint_input;
+    input.hung = tmg::hung_windows();
+    std::vector<tmg::Row> rows;
+    std::size_t index = 0;
+    for (const tmg::Hint& hint : tmg::hints(g.procs, input, g.point)) {
+        tmg::Row row;
+        row.key = std::to_wstring(index);
+        row.cells = {hint_text(hint)};
+        row.sort = {static_cast<double>(index++)}; // the order the findings come in
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 std::vector<tmg::Row> build_rows() {
     switch (g.page) {
     case tmg::Page::processes: return tmg::process_rows(g.procs, g.point);
@@ -122,6 +174,8 @@ std::vector<tmg::Row> build_rows() {
     case tmg::Page::startup: return tmg::startup_rows(g.startup, g.words);
     case tmg::Page::users: return tmg::user_rows(g.procs, t(Text::tm_system_user), g.point);
     case tmg::Page::history: return tmg::history_rows(g.minutes, tmg::local_time_text, g.point);
+    case tmg::Page::rules: return tmg::rule_rows(g.rules, g.rule_words);
+    case tmg::Page::slow: return hint_rows();
     case tmg::Page::performance: break;
     }
     return {};
@@ -157,6 +211,130 @@ void load_log() {
 
 void show();
 
+// ---- tray ----
+
+NOTIFYICONDATAW tray_data() {
+    NOTIFYICONDATAW data = {};
+    data.cbSize = sizeof(data);
+    data.hWnd = g.main;
+    data.uID = 1;
+    return data;
+}
+
+void add_tray_icon() {
+    NOTIFYICONDATAW data = tray_data();
+    data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    data.uCallbackMessage = kTrayMessage;
+    data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wcsncpy_s(data.szTip, std::wstring(t(Text::tm_title)).c_str(), _TRUNCATE);
+    g.tray_icon = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+}
+
+/// A balloon from the tray icon: what a rule has done.
+void tell(const std::wstring& text) {
+    if (!g.tray_icon) {
+        return;
+    }
+    NOTIFYICONDATAW data = tray_data();
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_INFO;
+    wcsncpy_s(data.szInfoTitle, std::wstring(t(Text::tm_title)).c_str(), _TRUNCATE);
+    wcsncpy_s(data.szInfo, text.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
+void open_window() {
+    ShowWindow(g.main, SW_SHOW);
+    bring_forward(g.main);
+}
+
+void set_to_tray(bool on) {
+    g.to_tray = on;
+    auto config = load_config(config_path());
+    if (config) { // a settings file of another version is left alone; the choice then holds until the program ends
+        config.value().set("taskmgr", "tray", on ? "1" : "0");
+        (void)save_config(config_path(), config.value());
+    }
+}
+
+/// Closing the window: to the tray or out. The first time the user is asked which.
+void close_window(HWND h) {
+    if (!g.to_tray && g.tray_icon) {
+        set_to_tray(confirm(h, t(Text::tm_tray_ask)));
+    }
+    if (g.to_tray.value_or(false) && g.tray_icon) {
+        ShowWindow(h, SW_HIDE);
+    } else {
+        DestroyWindow(h);
+    }
+}
+
+// ---- rules ----
+
+void save_rules() {
+    if (g.rules_file) {
+        (void)write_file_atomic(*g.rules_file, tmg::write_rules(g.rules));
+    }
+    g.rules_dirty = false;
+}
+
+/// Reads the rules. A file of a version this program does not know is left alone: no rules, and none are saved.
+void load_rules() {
+    const std::filesystem::path file = config_path().parent_path() / L"taskmgr-rules.tsv";
+    const auto bytes = read_file(file);
+    if (!bytes) {
+        return;
+    }
+    auto rules = tmg::read_rules(bytes.value().value_or(std::string()));
+    if (rules) {
+        g.rules = std::move(*rules);
+        g.rules_file = file;
+    }
+}
+
+/// Does what the rules ask for this second.
+void apply_rules() {
+    if (g.rules.empty()) {
+        return;
+    }
+    bool acted = false;
+    for (const tmg::Deed& deed : g.engine.step(g.rules, g.procs)) {
+        if (deed.rule >= g.rules.size()) {
+            continue;
+        }
+        tmg::Rule& rule = g.rules[deed.rule];
+        const auto now = tmg::priority_of(deed.pid);
+        switch (deed.kind) {
+        case tmg::Deed::Kind::keep:
+            if (now && *now != deed.priority && tmg::set_priority(deed.pid, deed.priority) == ERROR_SUCCESS) {
+                ++rule.hits;
+                acted = true;
+            }
+            break;
+        case tmg::Deed::Kind::lower:
+            // only downwards: a program already below normal or idle stays as it is
+            if (now && (*now == NORMAL_PRIORITY_CLASS || *now == ABOVE_NORMAL_PRIORITY_CLASS || *now == HIGH_PRIORITY_CLASS) &&
+                tmg::set_priority(deed.pid, deed.priority) == ERROR_SUCCESS) {
+                ++rule.hits;
+                acted = true;
+                tell(tf<Text::tm_rule_lowered>(deed.name, std::to_wstring(deed.pid), std::to_wstring(static_cast<int>(rule.cpu))));
+            }
+            break;
+        case tmg::Deed::Kind::notify:
+            ++rule.hits;
+            acted = true;
+            tell(tf<Text::tm_rule_busy>(deed.name, std::to_wstring(deed.pid), std::to_wstring(static_cast<int>(rule.cpu)), std::to_wstring(rule.seconds)));
+            break;
+        }
+    }
+    if (acted) {
+        g.rules_dirty = true;
+        if (g.page == tmg::Page::rules) {
+            show();
+        }
+    }
+}
+
 /// A second more for the App history; every sixtieth makes a line.
 void count_minute(float cpu) {
     auto minute = g.meter.add(cpu, static_cast<float>(tmg::memory_percent()), g.procs, tmg::unix_now());
@@ -165,6 +343,9 @@ void count_minute(float cpu) {
     }
     if (g.log) {
         (void)tmg::append_text(*g.log, tmg::log_line(*minute));
+    }
+    if (g.rules_dirty) {
+        save_rules(); // the counts, once a minute at most
     }
     g.minutes.push_back(std::move(*minute));
     if (g.minutes.size() > tmg::kLogLimit) {
@@ -190,22 +371,31 @@ void show() {
 void refresh(bool all) {
     const std::uint64_t now = tmg::now_ticks();
     const std::vector<tmg::Sample> samples = tmg::snapshot();
+    const tmg::PerfSample sample = g.sampler ? g.sampler->sample() : tmg::PerfSample();
     if (!samples.empty()) {
         g.procs = g.tracker.update(samples, g.last_ticks == 0 ? 0 : now - g.last_ticks, tmg::core_count());
         if (g.infos) {
             g.infos->fill(g.procs);
         }
+        for (tmg::Proc& p : g.procs) {
+            if (const auto gpu = sample.gpu_by_process.find(p.pid); gpu != sample.gpu_by_process.end()) {
+                p.gpu = gpu->second;
+            }
+        }
         g.last_ticks = now;
     }
-    // the processor load of the whole machine, as the Performance page shows it; the processes' sum only without it
-    float cpu = 0;
-    if (g.sampler) {
-        const tmg::PerfSample sample = g.sampler->sample();
-        cpu = sample.cpu;
-        tmg::perf_view_add(g.perf, sample); // every second on every page: the graphs open with a full minute
-    } else {
-        for (const tmg::Proc& p : g.procs) {
-            cpu += p.cpu;
+    // the processor load of the whole machine, as the Performance page shows it
+    const float cpu = sample.cpu;
+    tmg::perf_view_add(g.perf, sample); // every second on every page: the graphs open with a full minute
+    g.hint_input = {};
+    g.hint_input.cpu = cpu;
+    g.hint_input.memory = static_cast<float>(tmg::memory_percent());
+    for (const tmg::DiskUse& disk : sample.disks) {
+        if (g.hint_input.disk.empty() || disk.active > g.hint_input.disk_active) {
+            g.hint_input.disk = tf<Text::tm_perf_disk>(std::to_wstring(disk.number)) + (disk.letters.empty() ? std::wstring() : L" (" + disk.letters + L")");
+            g.hint_input.disk_active = disk.active;
+            g.hint_input.disk_bytes = disk.read + disk.write;
+            g.hint_input.disk_response = disk.response_ms;
         }
     }
     const std::wstring status = tf<Text::tm_status>(std::to_wstring(g.procs.size()), tmg::format_cpu(std::min(cpu, 100.0F), g.point), std::to_wstring(tmg::memory_percent()));
@@ -215,6 +405,7 @@ void refresh(bool all) {
     }
     if (!samples.empty()) {
         count_minute(cpu);
+        apply_rules();
     }
     if (g.page == tmg::Page::performance) {
         return;
@@ -224,7 +415,7 @@ void refresh(bool all) {
     } else if (g.page == tmg::Page::startup && all) {
         g.startup = tmg::startup_items(); // only on request: it walks the registry and two folders
     }
-    if (process_page() || g.page == tmg::Page::services || g.page == tmg::Page::users || all) {
+    if (process_page() || g.page == tmg::Page::services || g.page == tmg::Page::users || g.page == tmg::Page::slow || all) {
         show();
     }
 }
@@ -257,9 +448,16 @@ HMENU page_menu(tmg::Page page) {
         for (std::size_t i = 0; i < std::size(kPriorities); ++i) {
             items.push_back({kPriorityFirst + static_cast<UINT>(i), tf<Text::tm_priority>(std::wstring(t(kPriorities[i].name)))});
         }
+        add(kKeep, Text::tm_keep);
     } else if (page == tmg::Page::services) {
         add(kStart, Text::tm_start);
         add(kStop, Text::tm_stop);
+    } else if (page == tmg::Page::rules) {
+        add(kRuleLower, Text::tm_rule_new_lower);
+        add(kRuleNotify, Text::tm_rule_new_notify);
+        items.push_back({0, L""});
+        add(kRuleToggle, Text::tm_rule_toggle);
+        add(kRuleRemove, Text::tm_rule_remove);
     } else if (page == tmg::Page::startup) {
         add(kEnable, Text::tm_enable);
         add(kDisable, Text::tm_disable);
@@ -418,6 +616,79 @@ void set_startup(bool enabled) {
     refresh(true);
 }
 
+/// The rule of the selected row on the Rules page.
+std::optional<std::size_t> current_rule() {
+    const tmg::Row* row = current();
+    if (row == nullptr) {
+        return std::nullopt;
+    }
+    std::size_t index = 0;
+    for (const wchar_t c : row->key) {
+        if (c < L'0' || c > L'9' || index > tmg::kMaxRules) {
+            return std::nullopt;
+        }
+        index = index * 10 + static_cast<std::size_t>(c - L'0');
+    }
+    return index < g.rules.size() ? std::optional<std::size_t>(index) : std::nullopt;
+}
+
+void rules_changed() {
+    g.engine.reset();
+    save_rules();
+    if (g.page == tmg::Page::rules) {
+        show();
+    }
+}
+
+/// Asks for a program and a limit and adds the rule.
+void new_rule(tmg::RuleAction action) {
+    if (g.rules.size() >= tmg::kMaxRules) {
+        return;
+    }
+    const auto typed = prompt(g.main, t(Text::tm_rule_ask_name), L"");
+    if (!typed) {
+        return;
+    }
+    const auto name = tmg::rule_process(*typed, true);
+    if (!name || tmg::is_critical(*name, 1)) {
+        info(g.main, t(Text::tm_rule_bad_name));
+        return;
+    }
+    const auto limit_text = prompt(g.main, t(Text::tm_rule_ask_limit), L"25 60");
+    if (!limit_text) {
+        return;
+    }
+    const auto limit = tmg::parse_limit(*limit_text);
+    if (!limit) {
+        info(g.main, t(Text::tm_rule_bad_limit));
+        return;
+    }
+    tmg::Rule rule;
+    rule.process = *name;
+    rule.cpu = limit->first;
+    rule.seconds = limit->second;
+    rule.action = action;
+    g.rules.push_back(std::move(rule));
+    rules_changed();
+}
+
+/// A rule that keeps the selected program at the priority it has now.
+void keep_rule() {
+    const tmg::Row* row = current();
+    if (row == nullptr || row->pids.empty()) {
+        return;
+    }
+    const tmg::Proc* p = proc_of(row->pids[0]);
+    const auto priority = p != nullptr ? tmg::priority_of(p->pid) : std::nullopt;
+    if (p == nullptr || !priority || !tmg::keep_priority(g.rules, p->name, *priority)) {
+        info(g.main, t(Text::tm_rule_cannot));
+        return;
+    }
+    const std::wstring name = p->name;
+    rules_changed();
+    info(g.main, tf<Text::tm_rule_kept>(name));
+}
+
 void create(HWND h) {
     g.main = h;
     g.point = tmg::decimal_point();
@@ -438,6 +709,26 @@ void create(HWND h) {
     g.infos = std::make_unique<tmg::AppInfos>(h, kInfoMessage);
     g.no_icons = ImageList_Create(1, 1, ILC_COLOR32, 1, 1);
     load_log();
+    load_rules();
+    g.rule_words = {std::wstring(t(Text::tm_rule_limit)), std::wstring(t(Text::tm_rule_lower)), std::wstring(t(Text::tm_rule_notify)), std::wstring(t(Text::tm_rule_keep)),
+        std::wstring(t(Text::tm_rule_every)), std::wstring(t(Text::tm_rule_off)), {}};
+    for (std::size_t i = 0; i < std::size(kPriorities); ++i) {
+        g.rule_words.priorities[i] = t(kPriorities[i].name); // the same order as tmg::kPriorityClasses
+    }
+    if (const auto config = load_config(config_path())) {
+        if (const auto tray = config.value().get("taskmgr", "tray")) {
+            g.to_tray = *tray == "1";
+        }
+    }
+    for (const bool on : {false, true}) {
+        const Menu menu[] = {{L"", {{kOpen, std::wstring(t(Text::tm_open))}, {on ? kTrayOff : kTrayOn, std::wstring(t(on ? Text::tm_tray_off : Text::tm_tray_on))}, {0, L""},
+            {kQuit, std::wstring(t(Text::tm_quit))}}}};
+        g.tray_menus[on ? 1 : 0] = GetSubMenu(make_menu(menu), 0); // the bar around it lives as long as the program
+    }
+    g.show_message = RegisterWindowMessageW(L"WinCppTaskManagerShow");
+    g.taskbar_message = RegisterWindowMessageW(L"TaskbarCreated");
+    ChangeWindowMessageFilterEx(h, g.show_message, MSGFLT_ALLOW, nullptr); // a second start without rights may wake an elevated window
+    add_tray_icon();
     open_page(tmg::Page::processes);
     SetTimer(h, kTimer, 1000, nullptr);
 }
@@ -483,9 +774,37 @@ void command(HWND h, UINT id, UINT code, bool from_control) {
             set_startup(id == kEnable);
         }
         break;
+    case kKeep:
+        if (process_page()) {
+            keep_rule();
+        }
+        break;
+    case kRuleLower:
+    case kRuleNotify:
+        if (g.page == tmg::Page::rules) {
+            new_rule(id == kRuleLower ? tmg::RuleAction::lower : tmg::RuleAction::notify);
+        }
+        break;
+    case kRuleToggle:
+    case kRuleRemove:
+        if (g.page == tmg::Page::rules) {
+            if (const auto index = current_rule()) {
+                if (id == kRuleToggle) {
+                    g.rules[*index].enabled = !g.rules[*index].enabled;
+                } else {
+                    g.rules.erase(g.rules.begin() + static_cast<std::ptrdiff_t>(*index));
+                }
+                rules_changed();
+            }
+        }
+        break;
+    case kOpen: open_window(); break;
+    case kQuit: DestroyWindow(h); break;
+    case kTrayOn:
+    case kTrayOff: set_to_tray(id == kTrayOn); break;
     case kRefresh: refresh(true); break;
     case kElevate:
-        if (relaunch_elevated(L"")) {
+        if (relaunch_elevated(L"--replace")) { // the new one must not find this window and leave
             DestroyWindow(h);
         }
         break;
@@ -524,14 +843,35 @@ LRESULT notify(LPARAM lp) {
 }
 
 LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == g.show_message && msg != 0) { // the program was started again
+        open_window();
+        return 0;
+    }
+    if (msg == g.taskbar_message && msg != 0) { // the shell restarted and lost the icons
+        add_tray_icon();
+        return 0;
+    }
     switch (msg) {
+    case WM_CLOSE:
+        close_window(h);
+        return 0;
+    case kTrayMessage:
+        if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_LBUTTONDBLCLK) {
+            open_window();
+        } else if (LOWORD(lp) == WM_RBUTTONUP) {
+            POINT at = {};
+            GetCursorPos(&at);
+            SetForegroundWindow(h); // or the menu would not close on a click elsewhere
+            popup(g.tray_menus[g.to_tray.value_or(false) ? 1 : 0], h, at.x, at.y);
+        }
+        return 0;
     case WM_CREATE:
         create(h);
         return 0;
     case WM_SIZE: {
         const SIZE c = client(h);
         const int width = static_cast<int>(c.cx), height = static_cast<int>(c.cy);
-        const int top = px(36), bottom = px(26), tab = px(112);
+        const int top = px(36), bottom = px(26), tab = px(108);
         for (std::size_t i = 0; i < std::size(kPages); ++i) {
             place(g.tabs[i], px(4) + static_cast<int>(i) * tab, px(2), tab - px(4), top - px(4));
         }
@@ -562,6 +902,13 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         command(h, LOWORD(wp), HIWORD(wp), lp != 0);
         return 0;
     case WM_DESTROY:
+        if (g.tray_icon) {
+            NOTIFYICONDATAW data = tray_data();
+            Shell_NotifyIconW(NIM_DELETE, &data);
+        }
+        if (g.rules_dirty) {
+            save_rules();
+        }
         g.infos.reset(); // stops the worker before the window it posts to is gone
         for (const HMENU menu : g.menus) {
             if (menu != GetMenu(h)) {
@@ -579,7 +926,17 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     apply_configured_language();
-    const HWND main = window(L"WinCppTaskManager", t(Text::tm_title), 1040, 640, window_proc);
+    // one task manager: a second start shows the window of the first, which may be hidden in the tray
+    if (std::wstring_view(GetCommandLineW()).find(L"--replace") == std::wstring_view::npos) {
+        if (const HWND other = FindWindowW(kClass, nullptr)) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(other, &pid);
+            AllowSetForegroundWindow(pid);
+            PostMessageW(other, RegisterWindowMessageW(L"WinCppTaskManagerShow"), 0, 0);
+            return 0;
+        }
+    }
+    const HWND main = window(kClass, t(Text::tm_title), 1160, 640, window_proc);
     const Key keys[] = {{false, VK_F5, kRefresh}};
     return run(main, keys);
 }

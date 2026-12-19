@@ -188,6 +188,7 @@ PerfSample Sampler::sample() {
     const Values engines = Counters::all(c.gpu_engine), dedicated = Counters::all(c.gpu_dedicated), shared = Counters::all(c.gpu_shared);
     s.has_gpu = !dedicated.empty() || !engines.empty();
     s.gpu = gpu_load(engines);
+    s.gpu_by_process = gpu_by_process(engines);
     for (const auto& [name, value] : dedicated) {
         s.gpu_dedicated += whole(value);
     }

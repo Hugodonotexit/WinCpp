@@ -32,6 +32,8 @@ struct Proc {
     std::uint32_t pid = 0, parent = 0;
     std::wstring name;
     float cpu = 0;   // percent of all cores
+    float average = 0; // the same over about the last half minute
+    float gpu = 0;   // percent of the graphics card; the window fills it in
     double disk = 0; // bytes per second, read + written
     std::uint64_t memory = 0, commit = 0;
     std::uint32_t threads = 0, handles = 0;
@@ -49,6 +51,8 @@ public:
 private:
     struct Last {
         std::uint64_t cpu_time, io_bytes;
+        float average;
+        std::uint32_t seen;
     };
     std::unordered_map<std::uint32_t, Last> last_;
 };
@@ -77,7 +81,7 @@ struct Row {
 };
 
 /// `performance` is no table: it has no columns and no rows.
-enum class Page { processes, performance, history, startup, users, details, services };
+enum class Page { processes, performance, history, startup, users, details, services, rules, slow };
 struct ColumnInfo {
     const wchar_t* name; // English; the window translates the ones that need it
     int width;

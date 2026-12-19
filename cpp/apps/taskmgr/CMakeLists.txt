@@ -1,4 +1,4 @@
-add_library(wincpp-taskmgr-core STATIC procs.cpp tables.cpp perf.cpp usage.cpp)
+add_library(wincpp-taskmgr-core STATIC procs.cpp tables.cpp perf.cpp usage.cpp procrules.cpp hints.cpp)
 wincpp_target_defaults(wincpp-taskmgr-core)
 target_include_directories(wincpp-taskmgr-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(wincpp-taskmgr-core PUBLIC wincpp-common PRIVATE user32)

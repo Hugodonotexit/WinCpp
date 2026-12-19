@@ -124,7 +124,11 @@ std::vector<Proc> Tracker::update(std::span<const Sample> samples, std::uint64_t
             p.cpu = static_cast<float>(std::min(100.0, used * 100.0 / (static_cast<double>(elapsed) * std::max(cores, 1U))));
             p.disk = static_cast<double>(s.io_bytes - before->second.io_bytes) * 1e7 / static_cast<double>(elapsed);
         }
-        now[s.pid] = {s.cpu_time, s.io_bytes};
+        // a plain mean for the first half minute, then each second counts for a thirtieth
+        const bool same = before != last_.end() && s.cpu_time >= before->second.cpu_time;
+        const std::uint32_t seen = same ? std::min<std::uint32_t>(before->second.seen + 1, 30) : 1;
+        p.average = same ? before->second.average + (p.cpu - before->second.average) / static_cast<float>(seen) : p.cpu;
+        now[s.pid] = {s.cpu_time, s.io_bytes, p.average, seen};
         out.push_back(std::move(p));
     }
     last_ = std::move(now);
@@ -153,12 +157,14 @@ std::wstring_view without_exe(std::wstring_view name) noexcept {
 }
 
 std::span<const ColumnInfo> columns(Page page) noexcept {
-    static constexpr ColumnInfo kProcesses[] = {{L"Name", 300, false}, {L"CPU", 84, true}, {L"Memory", 110, true}, {L"Disk", 100, true}};
+    static constexpr ColumnInfo kProcesses[] = {{L"Name", 300, false}, {L"CPU", 84, true}, {L"Memory", 110, true}, {L"Disk", 100, true}, {L"GPU", 80, true}};
     static constexpr ColumnInfo kDetails[] = {{L"Name", 240, false}, {L"PID", 70, true}, {L"CPU", 70, true}, {L"Memory", 110, true}, {L"Commit", 110, true},
-        {L"Disk", 100, true}, {L"Threads", 80, true}, {L"Handles", 80, true}, {L"Description", 280, false}};
+        {L"Disk", 100, true}, {L"Threads", 80, true}, {L"Handles", 80, true}, {L"GPU", 70, true}, {L"Description", 280, false}};
     static constexpr ColumnInfo kServices[] = {{L"Name", 220, false}, {L"PID", 70, true}, {L"Description", 380, false}, {L"Status", 110, false}};
     static constexpr ColumnInfo kUsers[] = {{L"User", 280, false}, {L"Processes", 110, true}, {L"CPU", 84, true}, {L"Memory", 110, true}, {L"Disk", 100, true}};
     static constexpr ColumnInfo kHistory[] = {{L"Time", 170, false}, {L"CPU", 84, true}, {L"Memory", 100, true}, {L"Disk", 110, true}, {L"Busiest program", 320, false}};
+    static constexpr ColumnInfo kRules[] = {{L"Program", 240, false}, {L"Condition", 260, false}, {L"Action", 300, false}, {L"Times acted", 120, true}};
+    static constexpr ColumnInfo kSlow[] = {{L"Finding", 1080, false}};
     static constexpr ColumnInfo kStartup[] = {{L"Name", 220, false}, {L"Status", 100, false}, {L"Command", 340, false}, {L"Source", 220, false}};
     switch (page) {
     case Page::processes: return kProcesses;
@@ -167,6 +173,8 @@ std::span<const ColumnInfo> columns(Page page) noexcept {
     case Page::startup: return kStartup;
     case Page::users: return kUsers;
     case Page::history: return kHistory;
+    case Page::rules: return kRules;
+    case Page::slow: return kSlow;
     case Page::performance: break;
     }
     return {};
@@ -208,9 +216,9 @@ std::vector<Row> detail_rows(std::span<const Proc> procs, wchar_t point) {
         Row r;
         r.key = std::to_wstring(p.pid);
         r.cells = {p.name, std::to_wstring(p.pid), format_cpu(p.cpu, point), format_memory(p.memory, point), format_memory(p.commit, point), format_rate(p.disk, point),
-            std::to_wstring(p.threads), std::to_wstring(p.handles), p.description};
+            std::to_wstring(p.threads), std::to_wstring(p.handles), format_cpu(p.gpu, point), p.description};
         r.sort = {kNoNumber, static_cast<double>(p.pid), p.cpu, static_cast<double>(p.memory), static_cast<double>(p.commit), p.disk, static_cast<double>(p.threads),
-            static_cast<double>(p.handles), kNoNumber};
+            static_cast<double>(p.handles), p.gpu, kNoNumber};
         r.pids = {p.pid};
         r.icon = p.path;
         rows.push_back(std::move(r));
@@ -222,7 +230,7 @@ std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
     struct Group {
         std::wstring name; // as the first process spells it
         std::wstring description, path; // of the first process that has them
-        float cpu = 0;
+        float cpu = 0, gpu = 0;
         std::uint64_t memory = 0;
         double disk = 0;
         std::vector<std::uint32_t> pids;
@@ -240,6 +248,7 @@ std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
             g.path = p.path;
         }
         g.cpu += p.cpu;
+        g.gpu += p.gpu;
         g.memory += p.memory;
         g.disk += p.disk;
         g.pids.push_back(p.pid);
@@ -249,11 +258,12 @@ std::vector<Row> process_rows(std::span<const Proc> procs, wchar_t point) {
     for (auto& [key, g] : groups) {
         Row r;
         r.key = key;
+        const float gpu = std::min(g.gpu, 100.0F);
         const float cpu = std::min(g.cpu, 100.0F);
         const std::wstring& title = g.description.empty() ? g.name : g.description;
         r.cells = {g.pids.size() > 1 ? title + L" (" + std::to_wstring(g.pids.size()) + L")" : title, format_cpu(cpu, point), format_memory(g.memory, point),
-            format_rate(g.disk, point)};
-        r.sort = {kNoNumber, cpu, static_cast<double>(g.memory), g.disk};
+            format_rate(g.disk, point), format_cpu(gpu, point)};
+        r.sort = {kNoNumber, cpu, static_cast<double>(g.memory), g.disk, gpu};
         r.pids = std::move(g.pids);
         r.alias = key;
         r.icon = std::move(g.path);

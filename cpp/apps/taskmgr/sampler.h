@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace wincpp::taskmgr {
@@ -31,6 +32,7 @@ struct PerfSample {
     bool has_gpu = false;
     float gpu = 0;
     std::uint64_t gpu_dedicated = 0, gpu_shared = 0;
+    std::unordered_map<std::uint32_t, float> gpu_by_process; // percent, by pid
     std::uint64_t uptime = 0; // seconds
 };
 

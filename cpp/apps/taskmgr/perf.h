@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -45,6 +46,9 @@ std::wstring_view engine_type(std::wstring_view instance) noexcept;
 /// The load of the graphics card as Windows' Task Manager shows it: the engines of one type add up, and the
 /// busiest type counts. 0..100.
 float gpu_load(std::span<const std::pair<std::wstring, double>> engines);
+
+/// The same per process ("pid_4_..." names): each process's busiest engine type.
+std::unordered_map<std::uint32_t, float> gpu_by_process(std::span<const std::pair<std::wstring, double>> engines);
 
 /// Loopback and tunnel adapters, which are not network cards.
 bool is_virtual_adapter(std::wstring_view name);

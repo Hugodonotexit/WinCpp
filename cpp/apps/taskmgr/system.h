@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "procs.h"
@@ -23,6 +24,9 @@ wchar_t decimal_point() noexcept;
 
 /// The full path of a process's exe; nothing for a protected process.
 std::optional<std::wstring> exe_path(std::uint32_t pid);
+/// Top-level windows that have stopped answering: the pid and the title of each.
+std::vector<std::pair<std::uint32_t, std::wstring>> hung_windows();
+
 /// The account a process runs as ("PC\\name"); nothing for a process Windows does not let us look into.
 std::optional<std::wstring> process_user(std::uint32_t pid);
 
@@ -37,6 +41,8 @@ std::wstring local_time_text(std::int64_t unix_seconds);
 
 /// Ends the process. The value is the Windows error code, 0 on success.
 unsigned long end_process(std::uint32_t pid) noexcept;
+/// The priority class of a process now; nothing when Windows does not let us ask.
+std::optional<unsigned long> priority_of(std::uint32_t pid) noexcept;
 /// `priority_class` is one of Windows' *_PRIORITY_CLASS values.
 unsigned long set_priority(std::uint32_t pid, unsigned long priority_class) noexcept;
 

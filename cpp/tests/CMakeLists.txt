@@ -16,6 +16,8 @@ add_executable(wincpp-tests
     test_taskmgr_tables.cpp
     test_taskmgr_perf.cpp
     test_taskmgr_usage.cpp
+    test_taskmgr_rules.cpp
+    test_taskmgr_hints.cpp
     test_tools.cpp
     test_system.cpp
     test_text.cpp

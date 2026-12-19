@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <map>
 #include <unordered_map>
 
 namespace wincpp::taskmgr {
@@ -92,6 +93,31 @@ float gpu_load(std::span<const std::pair<std::wstring, double>> engines) {
         top = std::max(top, value);
     }
     return static_cast<float>(std::min(top, 100.0));
+}
+
+std::unordered_map<std::uint32_t, float> gpu_by_process(std::span<const std::pair<std::wstring, double>> engines) {
+    std::map<std::pair<std::uint32_t, std::wstring_view>, double> by_type;
+    for (const auto& [name, value] : engines) {
+        constexpr std::wstring_view kMark = L"pid_";
+        if (!std::isfinite(value) || value <= 0 || !std::wstring_view(name).starts_with(kMark)) {
+            continue;
+        }
+        std::uint32_t pid = 0;
+        std::size_t digits = 0;
+        for (std::size_t i = kMark.size(); i < name.size() && name[i] >= L'0' && name[i] <= L'9' && digits < 10; ++i, ++digits) {
+            pid = pid * 10 + static_cast<std::uint32_t>(name[i] - L'0');
+        }
+        if (digits == 0 || digits > 9) {
+            continue;
+        }
+        by_type[{pid, engine_type(name)}] += value;
+    }
+    std::unordered_map<std::uint32_t, float> out;
+    for (const auto& [key, value] : by_type) {
+        float& top = out[key.first];
+        top = std::max(top, static_cast<float>(std::min(value, 100.0)));
+    }
+    return out;
 }
 
 bool is_virtual_adapter(std::wstring_view name) {

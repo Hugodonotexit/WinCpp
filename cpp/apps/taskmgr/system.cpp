@@ -62,6 +62,26 @@ std::optional<std::wstring> exe_path(std::uint32_t pid) {
     return path;
 }
 
+std::vector<std::pair<std::uint32_t, std::wstring>> hung_windows() {
+    std::vector<std::pair<std::uint32_t, std::wstring>> out;
+    EnumWindows(
+        [](HWND window, LPARAM param) -> BOOL {
+            auto& found = *reinterpret_cast<std::vector<std::pair<std::uint32_t, std::wstring>>*>(param);
+            if (IsWindowVisible(window) && GetWindow(window, GW_OWNER) == nullptr && IsHungAppWindow(window)) {
+                wchar_t title[200] = {};
+                InternalGetWindowText(window, title, 200); // does not ask the window, which would not answer
+                DWORD pid = 0;
+                GetWindowThreadProcessId(window, &pid);
+                if (title[0] != L'\0' && pid != 0) {
+                    found.emplace_back(pid, title);
+                }
+            }
+            return found.size() < 20;
+        },
+        reinterpret_cast<LPARAM>(&out));
+    return out;
+}
+
 std::optional<std::wstring> process_user(std::uint32_t pid) {
     const wil::unique_process_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
     wil::unique_handle token;
@@ -128,6 +148,12 @@ unsigned long end_process(std::uint32_t pid) noexcept {
         return GetLastError();
     }
     return TerminateProcess(process.get(), 1) ? ERROR_SUCCESS : GetLastError();
+}
+
+std::optional<unsigned long> priority_of(std::uint32_t pid) noexcept {
+    const wil::unique_process_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    const DWORD priority = process ? GetPriorityClass(process.get()) : 0;
+    return priority != 0 ? std::optional<unsigned long>(priority) : std::nullopt;
 }
 
 unsigned long set_priority(std::uint32_t pid, unsigned long priority_class) noexcept {
