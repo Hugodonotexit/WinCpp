@@ -1,4 +1,6 @@
-// wincpp-settings [page]: settings without Explorer or the Store's Settings app. Pages so far: Sound (volume and
+// wincpp-settings [page]: settings without Explorer or the Store's Settings app. Pages so far: Display (resolution,
+// refresh rate, orientation, scale, HDR; a new mode is kept only after a question, else undone after 15 seconds),
+// Network (the cards and their addresses, read-only), Sound (volume and
 // mute of the default speakers and microphone), Power and storage (battery, power plan, screen-off and sleep times,
 // drives, Recycle Bin, temporary files), Personalization (the WinCpp style and language, Windows' dark mode and
 // transparency), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
@@ -8,6 +10,7 @@
 // the Recycle Bin's contents (Windows asks) and files in the user's temporary folder older than a day. Started is
 // only: a program's own uninstaller, after a question.
 #include <algorithm>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -23,6 +26,8 @@
 #include <wil/com.h>
 
 #include "audio.h"
+#include "display.h"
+#include "net.h"
 #include "power.h"
 #include "rowsview.h"
 #include "setapps.h"
@@ -39,10 +44,12 @@ constexpr UINT kNavFirst = 10;
 enum RowId : unsigned {
     kStyle = 1, kLanguage, kDarkApps, kDarkSystem, kTransparency,
     kOutVolume, kOutMute, kInVolume, kInMute, kPlan, kScreenOff, kSleepAfter, kRecycle, kTemp,
+    kMonitor, kResolution, kRate, kOrientation, kScale, kHdr,
     kAppFirst = 1000
 };
 constexpr UINT kTempDone = WM_APP + 30; // from the worker: wParam says whether it deleted
-constexpr UINT_PTR kSoundTimer = 1;
+constexpr UINT_PTR kSoundTimer = 1, kRevertTimer = 2;
+constexpr UINT kRevertAfter = 15000; // ms: a mode that shows nothing must go away by itself
 constexpr UINT kStyleFirst = 2001, kLanguageFirst = 2101; // menu commands
 
 constexpr wchar_t kPersonalize[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
@@ -68,7 +75,7 @@ struct PageInfo {
     st::Page page;
     Text title;
 };
-constexpr PageInfo kPageInfo[] = {{st::Page::sound, Text::set_sound}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::apps, Text::set_apps}, {st::Page::about, Text::set_about}};
+constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::apps, Text::set_apps}, {st::Page::about, Text::set_about}};
 
 struct State {
     HWND main = nullptr, rows = nullptr;
@@ -77,6 +84,8 @@ struct State {
     std::vector<st::App> apps; // of the Apps page, in the order of its rows
     HMENU styles = nullptr, languages = nullptr;
     wchar_t point = L'.';
+    std::size_t monitor = 0; // which display the Display page acts on
+    bool reverted = false;   // the 15 seconds ran out while the question was open
     std::optional<st::TempUse> temp; // what cleaning would free; nothing while it is measured
     bool temp_busy = false;
     std::mutex lock;
@@ -155,6 +164,204 @@ std::vector<st::Row> power_rows() {
     rows.push_back({st::RowKind::action, std::wstring(t(Text::set_temp)),
         g.temp ? tf<Text::set_temp_value>(std::to_wstring(g.temp->files), st::format_size(g.temp->bytes, g.point)) : std::wstring(t(Text::set_measuring)), false,
         g.temp && g.temp->files != 0, kTemp});
+    return rows;
+}
+
+constexpr Text kOrientations[] = {Text::set_landscape, Text::set_portrait, Text::set_landscape_flipped, Text::set_portrait_flipped};
+
+/// The display the page acts on; the first one when the picked one was unplugged.
+std::optional<st::Display> picked_display() {
+    const std::vector<st::Display> all = st::displays();
+    if (all.empty()) {
+        return std::nullopt;
+    }
+    if (g.monitor >= all.size()) {
+        g.monitor = 0;
+    }
+    return all[g.monitor];
+}
+
+std::wstring display_label(const st::Display& display, std::size_t index) {
+    return std::to_wstring(index + 1) + L" \xB7 " + (display.name.empty() ? std::wstring(t(Text::set_display)) : display.name);
+}
+
+std::wstring resolution_text(std::uint32_t width, std::uint32_t height) {
+    return std::to_wstring(width) + L" \xD7 " + std::to_wstring(height);
+}
+
+std::vector<st::Row> display_rows() {
+    std::vector<st::Row> rows;
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_display)), L"", false, true, 0});
+    const std::vector<st::Display> all = st::displays();
+    const auto display = picked_display();
+    if (!display) {
+        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_display)), L"?", false, false, 0});
+        return rows;
+    }
+    rows.push_back({all.size() > 1 ? st::RowKind::choice : st::RowKind::info, std::wstring(t(Text::set_display)), display_label(*display, g.monitor), false, true, kMonitor});
+    const auto mode = st::current_mode(display->device);
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_resolution)), mode ? resolution_text(mode->width, mode->height) : L"?", false, mode.has_value(), kResolution});
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_rate)), mode ? tf<Text::set_hz>(std::to_wstring(mode->hz)) : L"?", false, mode.has_value(), kRate});
+    const auto turn = st::orientation(display->device);
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_orientation)), turn ? std::wstring(t(kOrientations[*turn % 4])) : L"?", false, turn.has_value(), kOrientation});
+    if (const auto scales = st::scales(display->device)) {
+        rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_scale)), std::to_wstring(scales->percents[scales->current]) + L"%", false, true, kScale});
+    }
+    if (const auto hdr = st::hdr(display->device)) {
+        rows.push_back({st::RowKind::toggle, L"HDR", L"", *hdr, true, kHdr});
+    }
+    return rows;
+}
+
+/// After a mode was set for this run only: keeps it when the user says so within 15 seconds, else goes back.
+void keep_or_revert(const std::function<bool()>& save) {
+    g.reverted = false;
+    SetTimer(g.main, kRevertTimer, kRevertAfter, nullptr);
+    const bool keep = confirm(g.main, t(Text::set_keep_ask));
+    KillTimer(g.main, kRevertTimer);
+    if (g.reverted) {
+        return; // the time ran out: already back
+    }
+    if (!keep || !save()) {
+        st::revert();
+    }
+}
+
+/// The 15 seconds are over while the question is still open.
+void revert_now(HWND main) {
+    KillTimer(main, kRevertTimer);
+    st::revert();
+    g.reverted = true;
+    if (const HWND box = GetLastActivePopup(main); box != nullptr && box != main) {
+        EndDialog(box, IDNO);
+    }
+}
+
+void display_clicked(unsigned id, POINT at) {
+    const std::vector<st::Display> all = st::displays();
+    const auto display = picked_display();
+    if (!display) {
+        return;
+    }
+    const std::wstring device = display->device;
+    if (id == kMonitor) {
+        std::vector<std::wstring> names;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            names.push_back(display_label(all[i], i));
+        }
+        if (const auto picked = pick(g.main, names, g.monitor, at.x, at.y)) {
+            g.monitor = *picked;
+        }
+    } else if (id == kResolution || id == kRate) {
+        const auto now = st::current_mode(device);
+        const std::vector<st::Mode> modes = st::modes(device);
+        if (!now) {
+            return;
+        }
+        std::vector<st::Mode> offered;
+        std::vector<std::wstring> names;
+        if (id == kResolution) {
+            for (const auto& [width, height] : st::resolutions(modes)) {
+                offered.push_back(st::with_resolution(modes, *now, width, height));
+                names.push_back(resolution_text(width, height));
+            }
+        } else {
+            for (const std::uint32_t hz : st::rates_at(modes, now->width, now->height)) {
+                offered.push_back({now->width, now->height, hz});
+                names.push_back(tf<Text::set_hz>(std::to_wstring(hz)));
+            }
+        }
+        std::optional<std::size_t> current;
+        for (std::size_t i = 0; i < offered.size(); ++i) {
+            if (id == kResolution ? offered[i].width == now->width && offered[i].height == now->height : offered[i] == *now) {
+                current = i;
+            }
+        }
+        const auto picked = pick(g.main, names, current, at.x, at.y);
+        if (picked && picked != current) {
+            const st::Mode mode = offered[*picked];
+            if (!st::apply_mode(device, mode, false)) {
+                info(g.main, t(Text::set_display_refused));
+            } else {
+                keep_or_revert([&] { return st::apply_mode(device, mode, true); });
+            }
+        }
+    } else if (id == kOrientation) {
+        std::vector<std::wstring> names;
+        for (const Text name : kOrientations) {
+            names.emplace_back(t(name));
+        }
+        const auto now = st::orientation(device);
+        const auto picked = pick(g.main, names, now ? std::optional<std::size_t>(*now) : std::nullopt, at.x, at.y);
+        if (picked && now && *picked != *now) {
+            const auto to = static_cast<unsigned>(*picked);
+            if (!st::set_orientation(device, to, false)) {
+                info(g.main, t(Text::set_display_refused));
+            } else {
+                keep_or_revert([&] { return st::set_orientation(device, to, true); });
+            }
+        }
+    } else if (id == kScale) {
+        if (const auto scales = st::scales(device)) {
+            std::vector<std::wstring> names;
+            for (const std::uint32_t percent : scales->percents) {
+                names.push_back(std::to_wstring(percent) + L"%");
+            }
+            const auto picked = pick(g.main, names, scales->current, at.x, at.y);
+            if (picked && *picked != scales->current && !st::set_scale(device, *picked)) {
+                info(g.main, t(Text::set_display_refused));
+            }
+        }
+    } else if (id == kHdr) {
+        if (const auto hdr = st::hdr(device); hdr && !st::set_hdr(device, !*hdr)) {
+            info(g.main, t(Text::set_display_refused));
+        }
+    }
+}
+
+std::wstring status_text(st::NetStatus status) {
+    switch (status) {
+    case st::NetStatus::not_connected: return std::wstring(t(Text::set_net_off));
+    case st::NetStatus::internet: return std::wstring(t(Text::set_net_internet));
+    case st::NetStatus::no_address: return std::wstring(t(Text::set_net_no_address));
+    case st::NetStatus::no_internet: return std::wstring(t(Text::set_net_no_internet));
+    case st::NetStatus::connected: break;
+    }
+    return std::wstring(t(Text::set_net_connected));
+}
+
+std::vector<st::Row> network_rows() {
+    std::vector<st::Row> rows;
+    const auto fact = [&rows](std::wstring label, std::wstring value) { rows.push_back({st::RowKind::info, std::move(label), std::move(value), false, true, 0}); };
+    const std::vector<st::Adapter> all = st::adapters();
+    if (all.empty()) {
+        rows.push_back({st::RowKind::header, std::wstring(t(Text::set_network)), L"", false, true, 0});
+        fact(std::wstring(t(Text::set_net_status)), std::wstring(t(Text::set_net_none)));
+    }
+    for (const st::Adapter& a : all) {
+        rows.push_back({st::RowKind::header, a.name, L"", false, true, 0});
+        std::wstring kind = a.wifi ? L"Wi-Fi" : L"Ethernet";
+        if (const auto speed = a.up ? st::link_speed(a.bits_per_second, g.point) : std::nullopt) {
+            kind += L" \xB7 " + (speed->second ? tf<Text::set_gbps>(speed->first) : tf<Text::set_mbps>(speed->first));
+        }
+        fact(std::wstring(t(Text::set_net_status)), status_text(st::status(a)) + L" \xB7 " + kind);
+        fact(std::wstring(t(Text::set_net_description)), a.description);
+        if (a.up) { // an unplugged card keeps a link-local address and placeholder DNS: noise
+            std::vector<std::wstring> v4;
+            for (const st::Ipv4& ip : a.ipv4) {
+                v4.push_back(st::ipv4_text(ip));
+            }
+            fact(L"IPv4", st::joined(v4));
+            if (!a.ipv6.empty()) {
+                fact(L"IPv6", st::joined(a.ipv6));
+            }
+            fact(std::wstring(t(Text::set_net_gateway)), st::joined(a.gateways));
+            fact(L"DNS", st::joined(a.dns));
+        }
+        fact(std::wstring(t(Text::set_net_assignment)), std::wstring(t(a.dhcp ? Text::set_net_dhcp : Text::set_net_manual)));
+        fact(L"MAC", a.mac);
+        fact(std::wstring(t(Text::set_net_traffic)), st::format_size(a.received, g.point) + L" / " + st::format_size(a.sent, g.point));
+    }
     return rows;
 }
 
@@ -237,6 +444,8 @@ std::vector<st::Row> about_rows() {
 void show(bool keep_place) {
     std::vector<st::Row> rows;
     switch (g.page) {
+    case st::Page::display: rows = display_rows(); break;
+    case st::Page::network: rows = network_rows(); break;
     case st::Page::sound: rows = sound_rows(); break;
     case st::Page::power: rows = power_rows(); break;
     case st::Page::personalization: rows = personalization_rows(); break;
@@ -306,6 +515,11 @@ void row_clicked(unsigned id) {
         popup(g.styles, g.main, at.x, at.y);
     } else if (id == kLanguage) {
         popup(g.languages, g.main, at.x, at.y);
+    } else if (id >= kMonitor && id <= kHdr) {
+        if (g.page == st::Page::display) {
+            display_clicked(id, at);
+            show(true);
+        }
     } else if (id == kOutMute || id == kInMute) {
         if (const auto device = st::endpoint(id == kInMute)) {
             st::set_muted(id == kInMute, !device->muted);
@@ -416,8 +630,15 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kSoundTimer && g.page == st::Page::sound && !st::sliding()) {
             show(true);
+        } else if (wp == kRevertTimer) {
+            revert_now(h);
         }
         return 0;
+    case WM_DISPLAYCHANGE:
+        if (g.rows != nullptr && g.page == st::Page::display) {
+            show(true);
+        }
+        return DefWindowProcW(h, msg, wp, lp);
     case kTempDone: {
         st::TempUse use;
         {

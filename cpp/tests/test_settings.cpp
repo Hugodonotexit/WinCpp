@@ -1,6 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <climits>
+#include <iterator>
+#include <optional>
+
 #include "setapps.h"
+#include "setdisplay.h"
 #include "setmodel.h"
 
 using namespace wincpp::settings;
@@ -169,4 +174,84 @@ TEST_CASE("settings: only temporary files older than a day are cleaned") {
     CHECK_FALSE(temp_file_is_old(kNow, kNow));
     CHECK_FALSE(temp_file_is_old(kNow + 100 * kHour, kNow)); // a file from the future is left alone
     CHECK_FALSE(temp_file_is_old(0, 0));
+}
+
+TEST_CASE("settings: display and network addresses open their pages") {
+    CHECK(page_for(L"ms-settings:display") == Page::display);
+    CHECK(page_for(L"ms-settings:display-advanced") == Page::display);
+    CHECK(page_for(L"ms-settings:screenrotation") == Page::display);
+    CHECK(page_for(L"ms-settings:network-status") == Page::network);
+    CHECK(page_for(L"network") == Page::network);
+}
+
+TEST_CASE("settings: resolutions largest first, keeping the refresh rate where it exists") {
+    const Mode all[] = {{1920, 1080, 60}, {1920, 1080, 144}, {1280, 720, 60}, {2560, 1440, 60}, {2560, 1440, 120}, {1920, 1080, 60}};
+    const auto found = resolutions(all);
+    REQUIRE(found.size() == 3);
+    CHECK(found[0] == std::pair<std::uint32_t, std::uint32_t>(2560, 1440));
+    CHECK(found[2] == std::pair<std::uint32_t, std::uint32_t>(1280, 720));
+    CHECK(with_resolution(all, {2560, 1440, 120}, 1920, 1080) == Mode{1920, 1080, 144}); // no 120 Hz there: its highest
+    CHECK(with_resolution(all, {1920, 1080, 60}, 2560, 1440) == Mode{2560, 1440, 60});
+    CHECK(rates_at(all, 1920, 1080) == std::vector<std::uint32_t>{60, 144});
+    CHECK(rates_at(all, 800, 600).empty());
+    CHECK(resolutions({}).empty());
+    CHECK(with_resolution({}, {1920, 1080, 60}, 800, 600) == Mode{800, 600, 60});
+}
+
+TEST_CASE("settings: a quarter turn swaps width and height") {
+    CHECK(turned({1920, 1080, 60}, 0, 1) == Mode{1080, 1920, 60});
+    CHECK(turned({1920, 1080, 60}, 0, 2) == Mode{1920, 1080, 60});
+    CHECK(turned({1080, 1920, 60}, 3, 0) == Mode{1920, 1080, 60});
+    CHECK(turned({1080, 1920, 60}, 1, 3) == Mode{1080, 1920, 60});
+}
+
+TEST_CASE("settings: scale steps count from the recommended one") {
+    CHECK(scale_percent(-1, -1) == std::optional<std::uint32_t>(100)); // a 1080p laptop: 125% recommended
+    CHECK(scale_percent(-1, 0) == std::optional<std::uint32_t>(125));
+    CHECK(scale_percent(-1, 3) == std::optional<std::uint32_t>(200));
+    CHECK_FALSE(scale_percent(-1, 99).has_value());
+    CHECK_FALSE(scale_percent(0, -1).has_value());
+    CHECK_FALSE(scale_percent(INT_MIN, INT_MAX).has_value());
+}
+
+TEST_CASE("settings: HDR needs support and no forced-off bit") {
+    CHECK_FALSE(hdr_state(0).has_value());
+    CHECK(hdr_state(1) == std::optional<bool>(false));
+    CHECK(hdr_state(3) == std::optional<bool>(true));
+    CHECK_FALSE(hdr_state(1 | 8).has_value());
+}
+
+TEST_CASE("settings: a network card's status") {
+    Adapter a;
+    a.ipv4 = {{{192, 168, 1, 5}, 24}};
+    CHECK(status(a) == NetStatus::not_connected);
+    a.up = true;
+    CHECK(status(a) == NetStatus::connected);
+    a.internet = true;
+    CHECK(status(a) == NetStatus::internet);
+    a.internet = false;
+    CHECK(status(a) == NetStatus::no_internet);
+    a.ipv4 = {{{169, 254, 3, 4}, 16}};
+    CHECK(status(a) == NetStatus::no_address);
+    a.ipv6 = {L"2001:db8::1"};
+    CHECK(status(a) == NetStatus::no_internet); // it has an address after all
+    a.ipv4.clear();
+    a.ipv6.clear();
+    CHECK(status(a) == NetStatus::no_internet);
+}
+
+TEST_CASE("settings: addresses, speeds and lists as text") {
+    CHECK(ipv4_text({{192, 168, 1, 5}, 24}) == L"192.168.1.5/24");
+    const std::uint8_t mac[] = {0xA4, 0x5E, 0x60, 0x01, 0x02, 0x0F, 1, 2, 3, 4};
+    CHECK(mac_text({mac, 6}) == L"A4:5E:60:01:02:0F");
+    CHECK(mac_text(mac).size() == 23); // eight bytes at most
+    CHECK(mac_text({}).empty());
+    CHECK_FALSE(link_speed(0, L'.').has_value());
+    CHECK_FALSE(link_speed(999'999, L'.').has_value());
+    CHECK(link_speed(866'000'000, L'.') == std::optional(std::pair<std::wstring, bool>(L"866", false)));
+    CHECK(link_speed(2'500'000'000, L',') == std::optional(std::pair<std::wstring, bool>(L"2,5", true)));
+    CHECK(link_speed(1'000'000'000, L'.') == std::optional(std::pair<std::wstring, bool>(L"1", true)));
+    const std::wstring two[] = {L"1.1.1.1", L"8.8.8.8"};
+    CHECK(joined(two) == L"1.1.1.1, 8.8.8.8");
+    CHECK(joined({}) == L"\x2014");
 }
