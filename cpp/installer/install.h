@@ -27,12 +27,16 @@ struct Layout {
     std::filesystem::path source; // where the exes to install lie: the installer's own folder
     std::filesystem::path root; // %ProgramFiles%\WinCpp
     std::wstring app_paths; // the registry key under which Windows looks exe names up (Win+R, `start`)
+    std::wstring exe_options; // "Image File Execution Options": a Debugger value there starts another exe in a program's place
+    bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
     /// would be a way to write any HKLM value.
     std::filesystem::path journal(const Component& c) const;
     std::filesystem::path target(const Component& c) const;
     std::wstring app_path_key(const Component& c) const;
+    /// The key through which Windows' own Task Manager (Ctrl+Shift+Esc) is handed to ours.
+    std::wstring task_manager_key() const;
 };
 Layout system_layout();
 

@@ -16,7 +16,7 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
@@ -126,4 +126,41 @@ TEST_CASE("uninstalling debloat first puts back what debloat changed", "[install
     REQUIRE(uninstall(*debloat, f.layout));
     CHECK_FALSE(reg_key_exists(tweak).value());
     CHECK_FALSE(std::filesystem::exists(f.layout.root));
+}
+
+TEST_CASE("the task manager takes Windows' place and gives it back", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& tm = *find_component(L"taskmgr");
+    CHECK_FALSE(layout.live); // a test never ends running programs
+    CHECK(plan(tm, layout).size() == 5);
+
+    REQUIRE(install(tm, layout));
+    // quoted: the path has a space, and Windows puts taskmgr.exe's own path behind it
+    CHECK(reg_as_string(*reg_read(layout.task_manager_key(), L"Debugger").value()) == L"\"" + layout.target(tm).native() + L"\"");
+    REQUIRE(install(tm, layout)); // an update
+    REQUIRE(uninstall(tm, layout));
+    CHECK_FALSE(reg_key_exists(layout.exe_options).value()); // no trace
+    CHECK_FALSE(std::filesystem::exists(layout.root));
+
+    // no other component touches that key
+    REQUIRE(install(du(), layout));
+    CHECK_FALSE(reg_key_exists(layout.exe_options).value());
+    REQUIRE(uninstall(du(), layout));
+}
+
+TEST_CASE("another replacement of Task Manager comes back on uninstall", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& tm = *find_component(L"taskmgr");
+    const std::wstring other = L"\"C:\\Tools\\procexp64.exe\"";
+    REQUIRE(reg_write(layout.task_manager_key(), L"Debugger", reg_sz(other)));
+    REQUIRE(reg_write(layout.task_manager_key(), L"Other", reg_sz(L"kept")));
+
+    REQUIRE(install(tm, layout));
+    CHECK(reg_as_string(*reg_read(layout.task_manager_key(), L"Debugger").value()) != other);
+    REQUIRE(install(tm, layout)); // an update must not forget whose value it was
+    REQUIRE(uninstall(tm, layout));
+    CHECK(reg_as_string(*reg_read(layout.task_manager_key(), L"Debugger").value()) == other);
+    CHECK(reg_as_string(*reg_read(layout.task_manager_key(), L"Other").value()) == L"kept");
 }

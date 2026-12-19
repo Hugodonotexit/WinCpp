@@ -4,6 +4,7 @@
 
 #include <wincpp/files.h>
 #include <wincpp/journal.h>
+#include <wincpp/processes.h>
 #include <wincpp/registry.h>
 
 namespace wincpp::installer {
@@ -36,7 +37,23 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         return r;
     }
     // the key's default value: Win+R and `start` find the exe by its name
-    return journal.set_reg(layout.app_path_key(c), L"", reg_sz(target.native()));
+    if (const auto r = journal.set_reg(layout.app_path_key(c), L"", reg_sz(target.native())); !r) {
+        return r;
+    }
+    if (c.id == L"taskmgr") {
+        // Windows starts the "debugger" in place of taskmgr.exe and leaves the system file alone. The journal
+        // keeps what was there, so another replacement's value (Process Explorer writes the same one) comes back
+        // on uninstall. Last, after the file: with the value set and no exe, Ctrl+Shift+Esc would start nothing.
+        return journal.set_reg(layout.task_manager_key(), L"Debugger", reg_sz(L"\"" + target.native() + L"\""));
+    }
+    return {};
+}
+
+/// On the real system a running copy holds its file: end it first. The task manager stays in the tray.
+void stop_running(const Component& c, const Layout& layout) {
+    if (layout.live && c.id == L"taskmgr") {
+        kill_processes(c.exe);
+    }
 }
 
 
@@ -89,17 +106,27 @@ std::wstring Layout::app_path_key(const Component& c) const {
     return app_paths + L'\\' + std::wstring(c.exe);
 }
 
+std::wstring Layout::task_manager_key() const {
+    return exe_options + L"\\taskmgr.exe";
+}
+
 Layout system_layout() {
-    return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)"};
+    return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
+        LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)", true};
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
     const std::filesystem::path target = layout.target(c);
-    return {
+    std::vector<std::wstring> steps = {
         tf<Text::inst_step_dir>(target.parent_path().native()),
         tf<Text::inst_step_file>((layout.source / c.exe).native(), target.native()),
         tf<Text::inst_step_reg>(layout.app_path_key(c)),
     };
+    if (c.id == L"taskmgr") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.task_manager_key() + L"\\Debugger"));
+        steps.emplace_back(t(Text::inst_step_taskmgr));
+    }
+    return steps;
 }
 
 bool is_installed(const Component& c, const Layout& layout) {
@@ -118,6 +145,7 @@ Result<void> install(const Component& c, const Layout& layout) {
     if (!journal) {
         return journal.error();
     }
+    stop_running(c, layout);
     const auto done = apply(journal.value(), c, layout);
     if (!done && first) {
         (void)uninstall(c, layout); // put back what was changed before the failure; the first error is the one to report
@@ -139,6 +167,7 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
     if (!journal) {
         return journal.error();
     }
+    stop_running(c, layout);
     if (const auto r = journal.value().undo(); !r) {
         return r;
     }

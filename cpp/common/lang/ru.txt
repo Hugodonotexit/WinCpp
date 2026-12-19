@@ -48,6 +48,7 @@ inst_plan = Установка {0}:
 inst_step_dir = создать папку {0}
 inst_step_file = скопировать {0} в {1}
 inst_step_reg = записать значение реестра {0}
+inst_step_taskmgr = передать Ctrl+Shift+Esc и любой другой запуск диспетчера задач Windows этой программе (удаление возвращает как было)
 inst_restore_point_name = Установка WinCpp
 inst_restore_point_failed = Точка восстановления не создана ({0}); установка продолжается.
 inst_state_yes = установлено

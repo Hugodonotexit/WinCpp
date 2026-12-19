@@ -58,6 +58,7 @@ inst_plan = Installing {0} would:
 inst_step_dir = create the folder {0}
 inst_step_file = copy {0} to {1}
 inst_step_reg = set the registry value {0}
+inst_step_taskmgr = hand Ctrl+Shift+Esc and every other start of Windows' Task Manager to this program (uninstall gives it back)
 inst_restore_point_name = WinCpp install
 inst_restore_point_failed = No restore point was created ({0}); installing anyway.
 inst_state_yes = installed
