@@ -8,6 +8,7 @@
 #include "setapps.h"
 #include "setdisplay.h"
 #include "setmodel.h"
+#include "setradio.h"
 #include "setwifi.h"
 
 using namespace wincpp::settings;
@@ -339,4 +340,37 @@ TEST_CASE("settings: the Wi-Fi list has one entry per network, the connected one
     CHECK(out[1].adapter[0] == 2);     // the adapter with the better signal
     CHECK(out[2].name == L"c");
     CHECK(tidy({}).empty());
+}
+
+TEST_CASE("settings: Bluetooth addresses open the Bluetooth page") {
+    CHECK(page_for(L"ms-settings:bluetooth") == Page::bluetooth);
+    CHECK(page_for(L"ms-settings:connecteddevices") == Page::bluetooth);
+    CHECK(page_for(L"ms-settings:network-airplanemode") == Page::bluetooth);
+}
+
+TEST_CASE("settings: Bluetooth devices, connected first, then by name") {
+    const auto out = sorted_devices({{L"1", L"zeta"}, {L"2", L"Alpha"}, {L"3", L"  "}, {L"4", L"mouse", true}, {L"5", L"beta"}, {L"6", L""}});
+    REQUIRE(out.size() == 4);
+    CHECK(out[0].name == L"mouse");
+    CHECK(out[1].name == L"Alpha");
+    CHECK(out[2].name == L"beta");
+    CHECK(out[3].name == L"zeta");
+    CHECK(sorted_devices({}).empty());
+}
+
+TEST_CASE("settings: airplane mode is every radio off") {
+    CHECK_FALSE(airplane_of({}).has_value());
+    CHECK(airplane_of({false, false}) == std::optional<bool>(true));
+    CHECK(airplane_of({false, true}) == std::optional<bool>(false));
+}
+
+TEST_CASE("settings: what a pairing result means") {
+    CHECK(pair_outcome(0) == PairOutcome::paired);
+    CHECK(pair_outcome(3) == PairOutcome::already_paired);
+    CHECK(pair_outcome(9) == PairOutcome::refused);
+    CHECK(pair_outcome(17) == PairOutcome::needs_typed_pin);
+    CHECK(pair_outcome(14) == PairOutcome::cancelled);
+    CHECK(pair_outcome(19) == PairOutcome::failed);
+    CHECK(pair_outcome(-1) == PairOutcome::failed); // an unknown number is never "paired"
+    CHECK(pair_outcome(INT_MAX) == PairOutcome::failed);
 }

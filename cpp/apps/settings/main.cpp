@@ -1,6 +1,7 @@
 // wincpp-settings [page]: settings without Explorer or the Store's Settings app. Pages so far: Display (resolution,
 // refresh rate, orientation, scale, HDR; a new mode is kept only after a question, else undone after 15 seconds),
-// Network (the cards and their addresses, read-only), Wi-Fi (networks in range: connect, disconnect, forget), Sound (volume and
+// Network (the cards and their addresses, read-only), Wi-Fi (networks in range: connect, disconnect, forget; the radio switch), Bluetooth (the radio switch, airplane mode,
+// paired devices, pairing a nearby one, removing one), Sound (volume and
 // mute of the default speakers and microphone), Power and storage (battery, power plan, screen-off and sleep times,
 // drives, Recycle Bin, temporary files), Personalization (the WinCpp style and language, Windows' dark mode and
 // transparency), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
@@ -30,6 +31,7 @@
 #include "display.h"
 #include "net.h"
 #include "power.h"
+#include "radios.h"
 #include "rowsview.h"
 #include "setapps.h"
 #include "setmodel.h"
@@ -47,9 +49,11 @@ enum RowId : unsigned {
     kStyle = 1, kLanguage, kDarkApps, kDarkSystem, kTransparency,
     kOutVolume, kOutMute, kInVolume, kInMute, kPlan, kScreenOff, kSleepAfter, kRecycle, kTemp,
     kMonitor, kResolution, kRate, kOrientation, kScale, kHdr, kWifiScan,
-    kWifiFirst = 500, kWifiLast = 899,
+    kWifiSwitch, kBtSwitch, kAirplane, kBtScan,
+    kWifiFirst = 500, kWifiLast = 899, kBtPairedFirst = 900, kBtPairedLast = 949, kBtNearFirst = 950, kBtNearLast = 999,
     kAppFirst = 1000
 };
+constexpr UINT kRadioDone = WM_APP + 32; // from the radio worker: the state was read again
 constexpr UINT kWifiEvent = WM_APP + 31; // see wifi_watch
 constexpr UINT kTempDone = WM_APP + 30; // from the worker: wParam says whether it deleted
 constexpr UINT_PTR kSoundTimer = 1, kRevertTimer = 2;
@@ -79,7 +83,7 @@ struct PageInfo {
     st::Page page;
     Text title;
 };
-constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::apps, Text::set_apps}, {st::Page::about, Text::set_about}};
+constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::apps, Text::set_apps}, {st::Page::about, Text::set_about}};
 
 struct State {
     HWND main = nullptr, rows = nullptr;
@@ -90,6 +94,12 @@ struct State {
     wchar_t point = L'.';
     std::vector<st::Network> wifi; // of the Wi-Fi page, in the order of its rows
     std::wstring wifi_new;         // the profile just made for a new network: forgotten again if connecting fails
+    std::optional<st::Radios> radios; // nothing until read for the first time
+    std::vector<st::BtDevice> nearby; // found by the last search
+    bool radio_busy = false, bt_searching = false;
+    st::Radios radios_result;             // under `lock`: what the radio worker read
+    std::vector<st::BtDevice> nearby_result; // under `lock`
+    std::wstring radio_note;              // under `lock`: the outcome of a pairing or removal, to show
     std::size_t monitor = 0; // which display the Display page acts on
     bool reverted = false;   // the 15 seconds ran out while the question was open
     std::optional<st::TempUse> temp; // what cleaning would free; nothing while it is measured
@@ -373,6 +383,149 @@ std::vector<st::Row> network_rows() {
 
 void show(bool keep_place);
 
+/// Runs `work` (may be empty) and then reads the radios again, off the window's thread: Windows' radio and
+/// Bluetooth calls wait. One at a time; kRadioDone says when. False when the worker is still busy.
+bool radio_job(std::function<void()> work) {
+    if (g.radio_busy) {
+        return false;
+    }
+    g.radio_busy = true;
+    // detached: a Bluetooth search cannot be interrupted, and the exit must not wait ten seconds for it (see wWinMain)
+    std::thread([main = g.main, work = std::move(work)] {
+        st::radio_thread_init();
+        if (work) {
+            work();
+        }
+        st::Radios read = st::read_radios();
+        {
+            const std::lock_guard guard(g.lock);
+            g.radios_result = std::move(read);
+        }
+        PostMessageW(main, kRadioDone, 0, 0);
+    }).detach();
+    return true;
+}
+
+void radio_note(std::wstring text) {
+    const std::lock_guard guard(g.lock);
+    g.radio_note = std::move(text);
+}
+
+std::vector<st::Row> bluetooth_rows() {
+    std::vector<st::Row> rows;
+    rows.push_back({st::RowKind::header, L"Bluetooth", L"", false, true, 0});
+    if (!g.radios) {
+        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_net_status)), std::wstring(t(Text::set_measuring)), false, true, 0});
+        return rows;
+    }
+    if (g.radios->bluetooth) {
+        rows.push_back({st::RowKind::toggle, L"Bluetooth", L"", *g.radios->bluetooth, !g.radio_busy, kBtSwitch});
+    } else {
+        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_net_status)), std::wstring(t(Text::set_bt_none)), false, false, 0});
+    }
+    if (g.radios->airplane) {
+        rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_airplane)), L"", *g.radios->airplane, !g.radio_busy, kAirplane});
+    }
+    if (g.radios->bluetooth != true) {
+        return rows;
+    }
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_bt_paired)), L"", false, true, 0});
+    const std::size_t paired = std::min<std::size_t>(g.radios->paired.size(), kBtPairedLast - kBtPairedFirst + 1);
+    for (std::size_t i = 0; i < paired; ++i) {
+        const st::BtDevice& d = g.radios->paired[i];
+        rows.push_back({st::RowKind::choice, d.name, std::wstring(t(d.connected ? Text::set_net_connected : Text::set_bt_is_paired)), false, true, kBtPairedFirst + static_cast<unsigned>(i)});
+    }
+    if (paired == 0) {
+        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_bt_no_devices)), L"", false, false, 0});
+    }
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_bt_nearby)), L"", false, true, 0});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_bt_search)), g.bt_searching ? std::wstring(t(Text::set_bt_searching)) : L"", false, !g.radio_busy, kBtScan});
+    const std::size_t close_by = std::min<std::size_t>(g.nearby.size(), kBtNearLast - kBtNearFirst + 1);
+    for (std::size_t i = 0; i < close_by; ++i) {
+        rows.push_back({st::RowKind::action, g.nearby[i].name, std::wstring(t(Text::set_bt_pair)), false, !g.radio_busy, kBtNearFirst + static_cast<unsigned>(i)});
+    }
+    return rows;
+}
+
+std::wstring pair_text(const st::PairResult& result) {
+    switch (result.outcome) {
+    case st::PairOutcome::paired: return std::wstring(t(Text::set_bt_done));
+    case st::PairOutcome::already_paired: return std::wstring(t(Text::set_bt_already));
+    case st::PairOutcome::refused: return std::wstring(t(Text::set_bt_refused));
+    case st::PairOutcome::needs_typed_pin: return std::wstring(t(Text::set_bt_needs_pin));
+    case st::PairOutcome::cancelled: return std::wstring(t(Text::set_bt_cancelled));
+    case st::PairOutcome::failed: break;
+    }
+    return tf<Text::set_bt_failed>(result.error.empty() ? std::to_wstring(result.code) : result.error);
+}
+
+void bluetooth_clicked(unsigned id, POINT at) {
+    if (!g.radios) {
+        return;
+    }
+    if (g.radio_busy) {
+        info(g.main, t(Text::set_bt_busy));
+        return;
+    }
+    if (id == kBtSwitch && g.radios->bluetooth) {
+        radio_job([on = !*g.radios->bluetooth] { st::set_radio(st::RadioKind::bluetooth, on); });
+    } else if (id == kAirplane && g.radios->airplane) {
+        radio_job([on = !*g.radios->airplane] { st::set_airplane(on); });
+    } else if (id == kBtScan) {
+        g.bt_searching = true;
+        radio_job([] {
+            std::vector<st::BtDevice> found = st::nearby_devices();
+            const std::lock_guard guard(g.lock);
+            g.nearby_result = std::move(found);
+        });
+    } else if (id >= kBtPairedFirst && id <= kBtPairedLast && id - kBtPairedFirst < g.radios->paired.size()) {
+        const st::BtDevice device = g.radios->paired[id - kBtPairedFirst];
+        const std::wstring names[] = {std::wstring(t(Text::set_bt_remove))};
+        if (pick(g.main, names, std::nullopt, at.x, at.y) && confirm(g.main, tf<Text::set_bt_remove_ask>(device.name))) {
+            radio_job([device] {
+                const st::UnpairResult result = st::unpair_device(device.id);
+                radio_note(result.removed ? std::wstring(t(Text::set_bt_removed)) : tf<Text::set_bt_not_removed>(result.error.empty() ? device.name : result.error));
+            });
+        }
+    } else if (id >= kBtNearFirst && id <= kBtNearLast && id - kBtNearFirst < g.nearby.size()) {
+        const st::BtDevice device = g.nearby[id - kBtNearFirst];
+        if (confirm(g.main, tf<Text::set_bt_pair_ask>(device.name))) {
+            radio_job([device, main = g.main, ask = std::wstring(t(Text::set_bt_pin_ask)), show_pin = std::wstring(t(Text::set_bt_pin_show))] {
+                radio_note(pair_text(st::pair_device(device.id, main, ask, show_pin)));
+            });
+        }
+    }
+}
+
+/// The radio worker has finished: its reading, and what it found or did.
+void radio_done() {
+    std::wstring note;
+    {
+        const std::lock_guard guard(g.lock);
+        g.radios = g.radios_result;
+        if (g.bt_searching) {
+            g.nearby = g.nearby_result;
+        }
+        note = std::move(g.radio_note);
+        g.radio_note.clear();
+    }
+    g.radio_busy = false;
+    g.bt_searching = false;
+    if (g.radios && g.radios->bluetooth != true) {
+        g.nearby.clear();
+    }
+    // a device that is paired now is no longer "nearby"
+    std::erase_if(g.nearby, [](const st::BtDevice& found) {
+        return g.radios && std::any_of(g.radios->paired.begin(), g.radios->paired.end(), [&found](const st::BtDevice& p) { return p.id == found.id; });
+    });
+    if (g.page == st::Page::bluetooth || g.page == st::Page::wifi) {
+        show(true);
+    }
+    if (!note.empty()) {
+        info(g.main, note);
+    }
+}
+
 std::vector<st::Row> wifi_rows() {
     std::vector<st::Row> rows;
     rows.push_back({st::RowKind::header, L"Wi-Fi", L"", false, true, 0});
@@ -383,8 +536,11 @@ std::vector<st::Row> wifi_rows() {
         return rows;
     }
     const bool on = radio->software_on && radio->hardware_on;
-    rows.push_back({st::RowKind::info, std::wstring(t(Text::set_net_status)),
-        std::wstring(t(on ? Text::set_wifi_on : radio->hardware_on ? Text::set_wifi_off : Text::set_wifi_switch_off)), false, true, 0});
+    if (radio->hardware_on) {
+        rows.push_back({st::RowKind::toggle, L"Wi-Fi", L"", on, !g.radio_busy, kWifiSwitch});
+    } else {
+        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_net_status)), std::wstring(t(Text::set_wifi_switch_off)), false, true, 0});
+    }
     if (!on) {
         return rows;
     }
@@ -573,6 +729,7 @@ void show(bool keep_place) {
     case st::Page::display: rows = display_rows(); break;
     case st::Page::network: rows = network_rows(); break;
     case st::Page::wifi: rows = wifi_rows(); break;
+    case st::Page::bluetooth: rows = bluetooth_rows(); break;
     case st::Page::sound: rows = sound_rows(); break;
     case st::Page::power: rows = power_rows(); break;
     case st::Page::personalization: rows = personalization_rows(); break;
@@ -597,6 +754,9 @@ void open_page(st::Page page) {
     }
     if (page == st::Page::wifi) {
         st::wifi_watch(g.main, kWifiEvent);
+    }
+    if (page == st::Page::bluetooth) {
+        radio_job({}); // a fresh reading
     }
     show(false);
 }
@@ -645,6 +805,18 @@ void row_clicked(unsigned id) {
         popup(g.styles, g.main, at.x, at.y);
     } else if (id == kLanguage) {
         popup(g.languages, g.main, at.x, at.y);
+    } else if (id == kWifiSwitch) {
+        if (const auto radio = st::wifi_radio(); g.page == st::Page::wifi && radio && radio->hardware_on) {
+            if (!radio_job([on = !radio->software_on] { st::set_radio(st::RadioKind::wifi, on); })) {
+                info(g.main, t(Text::set_bt_busy));
+            }
+            show(true);
+        }
+    } else if (id == kBtSwitch || id == kAirplane || id == kBtScan || (id >= kBtPairedFirst && id <= kBtNearLast)) {
+        if (g.page == st::Page::bluetooth) {
+            bluetooth_clicked(id, at);
+            show(true);
+        }
     } else if (id == kWifiScan || (id >= kWifiFirst && id <= kWifiLast)) {
         if (g.page == st::Page::wifi) {
             if (id == kWifiScan) {
@@ -778,6 +950,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             show(true);
         }
         return DefWindowProcW(h, msg, wp, lp);
+    case kRadioDone:
+        radio_done();
+        return 0;
     case kWifiEvent:
         wifi_event(static_cast<unsigned>(wp), static_cast<unsigned long>(lp));
         return 0;
@@ -822,5 +997,15 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         return 1;
     }
     open_page(st::page_for(arguments != nullptr ? arguments : L""));
-    return run(main);
+    const int code = run(main);
+    g.worker.request_stop();
+    if (g.worker.joinable()) {
+        g.worker.join();
+    }
+    if (g.radio_busy) {
+        // the radio worker still waits for Windows (a Bluetooth search takes ten seconds) and reads `g` when it
+        // is done: the process ends here, before the globals are taken apart under it
+        ExitProcess(static_cast<UINT>(code));
+    }
+    return code;
 }
