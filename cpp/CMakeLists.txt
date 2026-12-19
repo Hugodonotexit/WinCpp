@@ -34,6 +34,7 @@ add_subdirectory(apps/notify)
 add_subdirectory(apps/player)
 add_subdirectory(apps/disks)
 add_subdirectory(apps/taskmgr)
+add_subdirectory(apps/settings)
 add_subdirectory(apps/photo)
 
 if(WINCPP_TESTS)

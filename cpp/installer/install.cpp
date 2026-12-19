@@ -26,6 +26,7 @@ constexpr Component kComponents[] = {
     {L"player", L"wincpp-player.exe", Text::comp_player},
     {L"disks", L"wincpp-disks.exe", Text::comp_disks},
     {L"taskmgr", L"wincpp-taskmgr.exe", Text::comp_taskmgr},
+    {L"settings", L"wincpp-settings.exe", Text::comp_settings},
 };
 
 Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {

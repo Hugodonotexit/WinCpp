@@ -1,0 +1,172 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "setapps.h"
+#include "setmodel.h"
+
+using namespace wincpp::settings;
+
+TEST_CASE("a page is found by its name or by Windows' address", "[settings]") {
+    CHECK(page_for(L"") == Page::personalization);
+    CHECK(page_for(L"apps") == Page::apps);
+    CHECK(page_for(L"  About ") == Page::about);
+    CHECK(page_for(L"ms-settings:appsfeatures") == Page::apps);
+    CHECK(page_for(L"ms-settings:appsfeatures-app") == Page::apps);
+    CHECK(page_for(L"\"ms-settings:personalization-colors\"") == Page::personalization);
+    CHECK(page_for(L"MS-SETTINGS:ABOUT") == Page::about);
+    CHECK(page_for(L"--about") == Page::about);
+    CHECK(page_for(L"ms-settings:") == Page::personalization); // Win+I
+    CHECK(page_for(L"ms-settings:no-such-page") == Page::personalization);
+    CHECK(page_for(L"C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe") == Page::personalization);
+}
+
+TEST_CASE("a switch is a number with a meaning", "[settings]") {
+    // AppsUseLightTheme: dark mode is on when the number is 0; without the value Windows is light
+    CHECK(toggle_on(0U, 0, 1));
+    CHECK_FALSE(toggle_on(1U, 0, 1));
+    CHECK_FALSE(toggle_on(std::nullopt, 0, 1));
+    CHECK(toggle_on(std::nullopt, 1, 1)); // transparency: on by default
+    CHECK_FALSE(toggle_on(7U, 1, 1));
+    CHECK(toggle_value(true, 0) == 0);
+    CHECK(toggle_value(false, 0) == 1);
+    CHECK(toggle_value(true, 1) == 1);
+    CHECK(toggle_value(false, 1) == 0);
+}
+
+TEST_CASE("rows are found where they are drawn", "[settings]") {
+    const std::vector<Row> rows = {{RowKind::header, L"A", L"", false, true, 0}, {RowKind::toggle, L"B", L"", false, true, 5}, {RowKind::info, L"C", L"x", false, true, 0},
+        {RowKind::action, L"D", L"", false, false, 6}, {RowKind::choice, L"E", L"", false, true, 7}};
+    CHECK(content_height(rows) == 40 + 4 * 48 + 5 * 4);
+    CHECK(row_top(rows, 0) == 0);
+    CHECK(row_top(rows, 1) == 44);
+    CHECK(row_top(rows, 2) == 96);
+    CHECK(row_at(rows, 0) == 0U);
+    CHECK(row_at(rows, 39) == 0U);
+    CHECK_FALSE(row_at(rows, 41)); // the gap between two rows
+    CHECK(row_at(rows, 44) == 1U);
+    CHECK(row_at(rows, 91) == 1U);
+    CHECK_FALSE(row_at(rows, -1));
+    CHECK_FALSE(row_at(rows, 5000));
+    CHECK_FALSE(row_at({}, 10));
+
+    CHECK(clickable(rows[1]));
+    CHECK_FALSE(clickable(rows[0]));
+    CHECK_FALSE(clickable(rows[2]));
+    CHECK_FALSE(clickable(rows[3])); // switched off
+
+    // the arrow keys step over what cannot be clicked
+    CHECK(next_clickable(rows, std::nullopt, 1) == 1U);
+    CHECK(next_clickable(rows, 1U, 1) == 4U);
+    CHECK(next_clickable(rows, 4U, 1) == 4U);
+    CHECK(next_clickable(rows, 4U, -1) == 1U);
+    CHECK(next_clickable(rows, 1U, -1) == 1U);
+    CHECK(next_clickable(rows, std::nullopt, -1) == 4U);
+    CHECK_FALSE(next_clickable({}, std::nullopt, 1));
+
+    CHECK(clamp_scroll(-5, 1000, 300) == 0);
+    CHECK(clamp_scroll(900, 1000, 300) == 700);
+    CHECK(clamp_scroll(50, 200, 300) == 0); // everything fits
+}
+
+TEST_CASE("only programs a user can remove are listed, each once, by name", "[settings]") {
+    std::vector<RawApp> raw(8);
+    raw[0] = {L"k0", L"Zebra", L"Zoo Ltd", L"2.0", L"\"C:\\z\\un.exe\"", L"", 2048, false, false};
+    raw[1] = {L"k1", L"apple", L"", L"1.0", L"MsiExec.exe /X{1}", L"", 0, false, true};
+    raw[2] = {L"k2", L"", L"x", L"1", L"un.exe", L"", 0, false, false};                 // no name
+    raw[3] = {L"k3", L"No uninstaller", L"x", L"1", L"  ", L"", 0, false, false};
+    raw[4] = {L"k4", L"Driver part", L"x", L"1", L"un.exe", L"", 0, true, false};        // a system component
+    raw[5] = {L"k5", L"Update KB1", L"x", L"1", L"un.exe", L"Zebra", 0, false, false};   // belongs to another entry
+    raw[6] = {L"k6", L"ZEBRA", L"Zoo Ltd", L"2.0", L"\"C:\\z32\\un.exe\"", L"", 0, false, false}; // the 32-bit view of the same
+    raw[7] = {L"k7", L"Zebra", L"Zoo Ltd", L"3.0", L"un3.exe", L"", 0, false, false};    // another version is another program
+    const auto apps = installed_apps(raw);
+    REQUIRE(apps.size() == 3);
+    CHECK(apps[0].name == L"apple");
+    CHECK(apps[0].per_user);
+    CHECK(apps[1] == App{L"Zebra", L"Zoo Ltd", L"2.0", L"\"C:\\z\\un.exe\"", 2048, false});
+    CHECK(apps[2].version == L"3.0");
+    CHECK(installed_apps({}).empty());
+
+    CHECK(app_details(apps[1], L',') == L"2.0 \x00B7 Zoo Ltd \x00B7 2 MB");
+    CHECK(app_details(apps[0], L'.') == L"1.0");
+    CHECK(app_details({L"x", L"", L"", L"u", 3 * 1024 * 1024 / 2, false}, L',') == L"1,5 GB");
+    CHECK(app_details({L"x", L"", L"", L"u", 500, false}, L'.') == L"500 KB");
+    CHECK(app_details({L"x", L"", L"", L"u", 0, false}, L'.').empty());
+}
+
+TEST_CASE("an uninstall command is split into its program and the rest", "[settings]") {
+    CHECK(split_command(L"\"C:\\Program Files\\App\\un.exe\" /S /x") == Command{L"C:\\Program Files\\App\\un.exe", L"/S /x"});
+    CHECK(split_command(L"\"C:\\a\\un.exe\"") == Command{L"C:\\a\\un.exe", L""});
+    CHECK(split_command(L"MsiExec.exe /X{AAAA-BBBB}") == Command{L"MsiExec.exe", L"/X{AAAA-BBBB}"});
+    CHECK(split_command(L"C:\\Program Files\\App\\Uninstall.EXE --force") == Command{L"C:\\Program Files\\App\\Uninstall.EXE", L"--force"});
+    CHECK(split_command(L"  C:\\a\\un.exe  ") == Command{L"C:\\a\\un.exe", L""});
+    CHECK(split_command(L"C:\\a\\my.exe.config\\un.exe /S") == Command{L"C:\\a\\my.exe.config\\un.exe", L"/S"}); // ".exe" inside a name
+    CHECK(split_command(L"rundll32 shell32.dll,Control_RunDLL") == Command{L"rundll32", L"shell32.dll,Control_RunDLL"});
+    CHECK_FALSE(split_command(L""));
+    CHECK_FALSE(split_command(L"   "));
+    CHECK_FALSE(split_command(L"\"C:\\never closed"));
+    CHECK_FALSE(split_command(L"\"\" /S"));
+    CHECK_FALSE(split_command(std::wstring(9000, L'a')));
+}
+
+TEST_CASE("settings: sound and power addresses open their pages") {
+    CHECK(page_for(L"sound") == Page::sound);
+    CHECK(page_for(L"ms-settings:sound-devices") == Page::sound);
+    CHECK(page_for(L"ms-settings:apps-volume") == Page::sound); // not the Apps page
+    CHECK(page_for(L"ms-settings:powersleep") == Page::power);
+    CHECK(page_for(L"ms-settings:batterysaver") == Page::power);
+    CHECK(page_for(L"ms-settings:storagesense") == Page::power);
+    CHECK(page_for(L"power") == Page::power);
+}
+
+TEST_CASE("settings: a slider's level follows the pointer and stays in range") {
+    CHECK(slider_level(100, 100, 300) == 0.0F);
+    CHECK(slider_level(200, 100, 300) == 0.5F);
+    CHECK(slider_level(300, 100, 300) == 1.0F);
+    CHECK(slider_level(-5000, 100, 300) == 0.0F);
+    CHECK(slider_level(5000, 100, 300) == 1.0F);
+    CHECK(slider_level(50, 300, 300) == 0.0F); // no track at all
+    CHECK(slider_level(50, 300, 100) == 0.0F);
+    Row row{RowKind::slider, L"Volume", L"", false, true, 7, 0.4F};
+    CHECK(clickable(row));
+    row.enabled = false;
+    CHECK_FALSE(clickable(row));
+}
+
+TEST_CASE("settings: battery state from Windows' three bytes") {
+    CHECK(battery_info(1, 128, 255) == BatteryInfo{});                         // a desktop
+    CHECK(battery_info(1, 255, 50) == BatteryInfo{});                          // unknown
+    CHECK(battery_info(0, 0, 73) == BatteryInfo{Battery::on_battery, 73});
+    CHECK(battery_info(1, 8, 100) == BatteryInfo{Battery::plugged_in, 100});   // charging
+    CHECK(battery_info(255, 1, 40) == BatteryInfo{Battery::on_battery, 40});   // source unknown: not claimed as mains
+    CHECK(battery_info(0, 2, 255) == BatteryInfo{});                           // percentage unknown
+}
+
+TEST_CASE("settings: screen-off and sleep times") {
+    CHECK(duration_of(0) == Duration{});
+    CHECK(duration_of(300) == Duration{5, false});
+    CHECK(duration_of(3600) == Duration{1, true});
+    CHECK(duration_of(7200) == Duration{2, true});
+    CHECK(duration_of(20) == Duration{1, false}); // never shown as "0 min", which would read as never
+    CHECK(timeout_index(600) == std::optional<std::size_t>(4));
+    CHECK(timeout_index(0) == std::optional<std::size_t>(std::size(kTimeouts) - 1));
+    CHECK_FALSE(timeout_index(601).has_value());
+    for (const std::uint32_t seconds : kTimeouts) {
+        CHECK((seconds == 0 || seconds >= 60)); // nothing offered that blanks the screen at once
+    }
+}
+
+TEST_CASE("settings: sizes") {
+    CHECK(format_size(500ULL << 30, L'.') == L"500.0 GB");
+    CHECK(format_size(2ULL << 40, L',') == L"2,00 TB");
+    CHECK(format_size(300ULL << 20, L'.') == L"300 MB");
+    CHECK(format_size(0, L'.') == L"0 MB");
+    CHECK(format_size(~0ULL, L'.').ends_with(L" TB"));
+}
+
+TEST_CASE("settings: only temporary files older than a day are cleaned") {
+    constexpr std::uint64_t kHour = 3600ULL * 10'000'000, kNow = 1000 * kHour;
+    CHECK(temp_file_is_old(kNow - 25 * kHour, kNow));
+    CHECK_FALSE(temp_file_is_old(kNow - 23 * kHour, kNow));
+    CHECK_FALSE(temp_file_is_old(kNow, kNow));
+    CHECK_FALSE(temp_file_is_old(kNow + 100 * kHour, kNow)); // a file from the future is left alone
+    CHECK_FALSE(temp_file_is_old(0, 0));
+}

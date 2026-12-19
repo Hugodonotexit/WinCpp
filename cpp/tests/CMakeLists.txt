@@ -18,12 +18,13 @@ add_executable(wincpp-tests
     test_taskmgr_usage.cpp
     test_taskmgr_rules.cpp
     test_taskmgr_hints.cpp
+    test_settings.cpp
     test_tools.cpp
     test_system.cpp
     test_text.cpp
     test_ui.cpp)
 wincpp_target_defaults(wincpp-tests)
-target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-purge-rules wincpp-debloat-rules wincpp-photo-image wincpp-calc-core wincpp-notepad-core wincpp-regedit-core wincpp-events-core wincpp-devices-rules wincpp-notify-core wincpp-player-core wincpp-disks-rules wincpp-taskmgr-core wincpp-ui Catch2::Catch2WithMain)
+target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-purge-rules wincpp-debloat-rules wincpp-photo-image wincpp-calc-core wincpp-notepad-core wincpp-regedit-core wincpp-events-core wincpp-devices-rules wincpp-notify-core wincpp-player-core wincpp-disks-rules wincpp-taskmgr-core wincpp-settings-core wincpp-ui Catch2::Catch2WithMain)
 
 include(Catch)
 catch_discover_tests(wincpp-tests)

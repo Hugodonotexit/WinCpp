@@ -375,6 +375,24 @@ void popup(HMENU menu, HWND owner, int x, int y) {
     TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN, x, y, 0, owner, nullptr);
 }
 
+std::optional<std::size_t> pick(HWND owner, std::span<const std::wstring> items, std::optional<std::size_t> current, int x, int y) {
+    hook_theme(owner);
+    const std::size_t before = g_menu_labels.size();
+    const wil::unique_hmenu menu(CreatePopupMenu());
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        g_menu_labels.push_back((current == i ? L"\x2713  " : L"     ") + items[i]);
+        AppendMenuW(menu.get(), MF_OWNERDRAW, static_cast<UINT_PTR>(i + 1), reinterpret_cast<LPCWSTR>(g_menu_labels.size() - 1));
+    }
+    MENUINFO info = {};
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND;
+    info.hbrBack = brush();
+    SetMenuInfo(menu.get(), &info);
+    const int picked = TrackPopupMenu(menu.get(), TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, x, y, 0, owner, nullptr);
+    g_menu_labels.resize(before); // the menu is gone, and its labels with it
+    return picked > 0 ? std::optional<std::size_t>(static_cast<std::size_t>(picked - 1)) : std::nullopt;
+}
+
 HMENU make_menu(std::span<const Menu> menus) {
     const auto remember = [](const std::wstring& item) {
         g_menu_labels.push_back(item);

@@ -60,6 +60,9 @@ struct Menu {
 void set_menu(HWND h, std::span<const Menu> menus);
 /// Puts a ready menu of make_menu() into the window as its bar, in the style's colours. The bar it replaces is not destroyed.
 void show_menu(HWND h, HMENU menu);
+/// A list to pick one of, as a popup menu at a screen position; `current` is ticked. The value is the index
+/// picked, nothing when the menu was closed without a pick. For lists made when they are asked for.
+std::optional<std::size_t> pick(HWND owner, std::span<const std::wstring> items, std::optional<std::size_t> current, int x, int y);
 /// The same menu bar without a window: for menus that open from buttons. The owner must be hooked (hook_theme) first.
 HMENU make_menu(std::span<const Menu> menus);
 /// Opens a popup menu of make_menu() at a screen position; the commands go to `owner`.

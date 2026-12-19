@@ -1,0 +1,93 @@
+// The settings window without Windows: what a page is made of, which page an address means, and where each row
+// lies on screen.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace wincpp::settings {
+
+enum class RowKind {
+    header, // a title above a group of rows; not clickable
+    info,   // a name and its value
+    toggle, // a switch
+    choice, // a value that a click offers to change
+    action, // a click does something; the value is shown dim
+    slider, // a level from nothing to full, dragged
+};
+
+struct Row {
+    RowKind kind = RowKind::info;
+    std::wstring label, value;
+    bool on = false;      // toggle
+    bool enabled = true;  // a row that is off is drawn dim and takes no click
+    unsigned id = 0;      // what a click reports; 0 for rows without one
+    float level = 0;      // slider: 0..1
+};
+
+inline bool clickable(const Row& row) noexcept {
+    return row.enabled && row.id != 0 && (row.kind == RowKind::toggle || row.kind == RowKind::choice || row.kind == RowKind::action || row.kind == RowKind::slider);
+}
+
+enum class Page { sound, power, personalization, apps, about };
+inline constexpr Page kPages[] = {Page::sound, Page::power, Page::personalization, Page::apps, Page::about};
+
+/// The page a command-line argument means: a page's name ("apps") or one of Windows' ms-settings: addresses.
+/// Anything unknown, and nothing at all, is the Personalization page.
+Page page_for(std::wstring_view argument);
+
+/// A switch kept as a registry number: on when the number equals `on_when`; a missing value counts as `fallback`.
+bool toggle_on(std::optional<std::uint32_t> stored, std::uint32_t on_when, std::uint32_t fallback) noexcept;
+/// The number to store for the other position of a switch whose positions are 0 and 1.
+std::uint32_t toggle_value(bool on, std::uint32_t on_when) noexcept;
+
+/// The level of a slider whose track runs from `left` to `right` when the pointer is at `x`: 0..1.
+float slider_level(int x, int left, int right) noexcept;
+
+// ---- power and storage ----
+
+enum class Battery { none, plugged_in, on_battery };
+struct BatteryInfo {
+    Battery state = Battery::none;
+    int percent = 0;
+    bool operator==(const BatteryInfo&) const = default;
+};
+/// From the three bytes of Windows' SYSTEM_POWER_STATUS: ACLineStatus, BatteryFlag, BatteryLifePercent.
+BatteryInfo battery_info(unsigned ac_line, unsigned flag, unsigned percent) noexcept;
+
+/// The screen-off and sleep times offered, in seconds; 0 is never.
+inline constexpr std::uint32_t kTimeouts[] = {60, 120, 180, 300, 600, 900, 1200, 1800, 3600, 7200, 0};
+/// Which of kTimeouts a time is; nothing for a time set elsewhere to something else.
+std::optional<std::size_t> timeout_index(std::uint32_t seconds) noexcept;
+/// A time as a count and its unit: minutes below an hour, else hours. 0 seconds is {0, false}: never.
+struct Duration {
+    std::uint32_t count = 0;
+    bool hours = false;
+    bool operator==(const Duration&) const = default;
+};
+Duration duration_of(std::uint32_t seconds) noexcept;
+
+/// "512 MB", "120.5 GB", "1.82 TB".
+std::wstring format_size(std::uint64_t bytes, wchar_t point);
+
+/// Whether a temporary file may be cleaned up: last written more than a day ago. Times are FILETIME ticks (100 ns).
+bool temp_file_is_old(std::uint64_t written, std::uint64_t now) noexcept;
+
+// ---- layout, in logical pixels ----
+
+int row_height(RowKind kind) noexcept;
+/// The height of all rows together.
+int content_height(std::span<const Row> rows) noexcept;
+/// A scroll position that keeps the rows in view.
+int clamp_scroll(int scroll, int content, int view) noexcept;
+/// The top of row `index` from the top of the content.
+int row_top(std::span<const Row> rows, std::size_t index) noexcept;
+/// The row at `y` from the top of the content; nothing between rows or outside them.
+std::optional<std::size_t> row_at(std::span<const Row> rows, int y) noexcept;
+/// The next clickable row from `from` in direction +1 or -1, for the arrow keys; `from` itself when there is none.
+std::optional<std::size_t> next_clickable(std::span<const Row> rows, std::optional<std::size_t> from, int direction) noexcept;
+
+} // namespace wincpp::settings
