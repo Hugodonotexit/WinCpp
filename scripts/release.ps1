@@ -56,9 +56,11 @@ if ($LASTEXITCODE) { throw 'wincpp-sign sign failed.' }
 & $sign verify $PublicKey (Join-Path $Out 'manifest.txt')
 if ($LASTEXITCODE) { throw 'The signature just made does not verify: nothing to upload.' }
 
-# the one-file installer for new installs: beside the release, not in its manifest
-$setup = Join-Path $root 'build\release\setup\wincpp-setup.exe'
-if (Test-Path $setup) { Copy-Item $setup $Out }
+# the one-file installers for new installs: beside the release, not in its manifest
+foreach ($name in 'WinCpp.exe', 'wincpp-setup.exe') {
+    $setup = Join-Path $root "build\release\setup\$name"
+    if (Test-Path $setup) { Copy-Item $setup $Out }
+}
 
 "Release v$version is in $Out"
 "Upload every file in it to $address"

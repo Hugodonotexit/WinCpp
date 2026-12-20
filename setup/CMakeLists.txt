@@ -27,3 +27,11 @@ target_compile_definitions(wincpp-setup PRIVATE WINCPP_SETUP)
 target_include_directories(wincpp-setup PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(wincpp-setup PRIVATE wincpp-installer-core wincpp-update)
 add_dependencies(wincpp-setup ${payload_targets})
+
+# WinCpp.exe: the same programs behind a window, the file people download.
+wincpp_add_exe(WinCpp WIN32 gui.cpp "${rc}")
+set_property(TARGET WinCpp PROPERTY RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/setup")
+target_compile_definitions(WinCpp PRIVATE "WINCPP_SETUP_VERSION=\"v${PROJECT_VERSION}\"")
+target_include_directories(WinCpp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(WinCpp PRIVATE wincpp-installer-core wincpp-ui shell32)
+add_dependencies(WinCpp ${payload_targets})

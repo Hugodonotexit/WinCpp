@@ -18,4 +18,8 @@ struct Embedded {
 /// not have is an error: the installer would otherwise go on and miss the file later.
 Result<void> unpack(std::span<const Embedded> table, std::span<const std::wstring_view> names, const std::filesystem::path& dir);
 
+/// Whether the carried program `name` is another file than `installed`: an older or newer build, or no file at all.
+/// A name the table does not have differs from nothing: there is no file to put in its place.
+bool carried_differs(std::span<const Embedded> table, std::wstring_view name, const std::filesystem::path& installed);
+
 } // namespace wincpp::installer

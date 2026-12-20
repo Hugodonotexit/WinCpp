@@ -42,8 +42,18 @@ With no style chosen the windows take the Windows 11 look, light or dark as Wind
 
 ## Install
 
-Download `wincpp-setup.exe` from the [latest release](https://github.com/Hugodonotexit/WinCpp/releases/latest) and
-run it from a terminal opened as administrator:
+1. Download `WinCpp.exe` from the [latest release](https://github.com/Hugodonotexit/WinCpp/releases/latest) and
+   start it. Windows asks for administrator rights.
+2. Pick **Recommended** and press **Install**: the programs that replace and remove nothing in Windows. Or pick
+   **Choose yourself** for the rest: the list has four groups and is ticked as your PC is.
+3. The last page shows how each component went. The taskbar, the desktop and the search card change at the
+   next sign-in.
+
+To go back, start `WinCpp.exe` again and press **Remove WinCpp**: every component goes, what they changed in
+Windows is put back, and the Windows taskbar and desktop return. One component alone: **Choose yourself**, take
+its tick away, **Apply**.
+
+The same from a terminal opened as administrator, with `wincpp-setup.exe` from the same release:
 
 ```powershell
 .\wincpp-setup.exe list                                # the components and whether they are installed
@@ -52,8 +62,7 @@ run it from a terminal opened as administrator:
 .\wincpp-setup.exe uninstall files
 ```
 
-There is no installer window yet: the installer is a command-line program. [docs/install.md](docs/install.md) has
-the details: what each component changes, how to go back, and how to get Explorer back if the taskbar fails.
+[docs/install.md](docs/install.md) has the details: what each component changes, how to go back, and how to get Explorer back if the taskbar fails.
 
 ## Build it yourself
 

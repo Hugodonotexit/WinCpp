@@ -7,6 +7,7 @@
 #include <wincpp/utf16.h>
 
 #include "helpers.h"
+#include "choice.h"
 #include "install.h"
 #include "payload.h"
 
@@ -314,4 +315,44 @@ TEST_CASE("unpacking a carried program that is not there is an error, not a sile
     CHECK(!installer::unpack(table, known, dir.path / L"payload"));
     CHECK(!std::filesystem::exists(dir.path / L"payload" / L"wincpp-calc.exe"));
     CHECK(installer::unpack(table, std::span<const std::wstring_view>(), dir.path / L"payload"));
+}
+
+TEST_CASE("the installer's window: groups, ticks and what Apply does", "[install]") {
+    const std::span<const Component> all = components();
+    const auto at = [all](std::wstring_view id) { return static_cast<std::size_t>(find_component(id) - all.data()); };
+    CHECK(group_of(*find_component(L"shell")) == Group::shell);
+    CHECK(group_of(*find_component(L"taskmgr")) == Group::replacements);
+    CHECK(group_of(*find_component(L"calc")) == Group::programs);
+    CHECK(group_of(*find_component(L"purge")) == Group::cleanup);
+    for (const Component& c : all) { // what is recommended replaces and removes nothing
+        CHECK((!recommended(c) || group_of(c) == Group::programs || c.id == L"settings"));
+    }
+
+    std::vector<Mark> marks(all.size());
+    CHECK(choose(marks).install.empty());
+    CHECK(choose(marks).remove.empty());
+
+    tick(marks, at(L"shell"), true); // the shell brings what it needs
+    CHECK(marks[at(L"taskbar")].ticked);
+    CHECK(marks[at(L"desktop")].ticked);
+    Choice choice = choose(marks);
+    REQUIRE(choice.install.size() == 3);
+    CHECK(choice.install[0]->id == L"taskbar"); // in install order
+    CHECK(choice.install[2]->id == L"shell");
+    tick(marks, at(L"desktop"), false); // and goes when one of them goes
+    CHECK(!marks[at(L"shell")].ticked);
+    CHECK(marks[at(L"taskbar")].ticked);
+
+    marks.assign(all.size(), Mark{});
+    marks[at(L"du")] = {true, false, true}; // installed and ticked: left alone
+    marks[at(L"calc")] = {true, true, true}; // installed from another file: installed again
+    marks[at(L"taskbar")] = {true, false, false}; // installed, tick taken away: removed
+    marks[at(L"shell")] = {true, false, false};
+    choice = choose(marks);
+    REQUIRE(choice.install.size() == 1);
+    CHECK(choice.install[0]->id == L"calc");
+    REQUIRE(choice.remove.size() == 2);
+    CHECK(choice.remove[0]->id == L"shell"); // last installed first
+    CHECK(choice.remove[1]->id == L"taskbar");
+    tick(marks, all.size(), true); // no such component: nothing happens
 }

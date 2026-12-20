@@ -37,7 +37,8 @@ build\release\bin\wincpp-sign.exe keygen $env:USERPROFILE\.wincpp\update-secret.
    - builds the `release` preset and runs the tests;
    - copies every `wincpp-*.exe` except `wincpp-sign` and `wincpp-tests` to `build\release-out`;
    - writes `manifest.txt`, signs it, and checks the signature the way an install will;
-   - adds `wincpp-setup.exe`, the one-file installer for new installs (it is not in the manifest).
+   - adds `WinCpp.exe` (with a window) and `wincpp-setup.exe` (command line), the one-file installers for new
+     installs (they are not in the manifest).
 3. Upload every file of `build\release-out` to the address in `WINCPP_OWNER_UPDATE_URL`.
 
 With releases on GitHub the address is `https://github.com/<owner>/<repository>/releases/latest/download`: create a

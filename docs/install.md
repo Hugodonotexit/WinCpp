@@ -1,10 +1,35 @@
 # Installing WinCpp
 
-Windows 10 or 11, x64. Installing and uninstalling need a terminal opened as administrator.
+Windows 10 or 11, x64. Installing and uninstalling need administrator rights.
 
-## The installer
+## The installer with a window
 
-`wincpp-setup.exe` is one file with every program inside it. `wincpp-installer.exe` is the same installer for a
+`WinCpp.exe` is one file with every program inside it. It asks for administrator rights when it starts.
+
+It has four steps, named at its left: Options, Components, Installing, Finish.
+
+- **Recommended** on the first page installs `du diskmap photo calc notepad player settings updates`: nothing in
+  Windows is replaced or removed by them. What is installed already stays.
+- **Choose yourself** leads to the list of components in four groups: the shell (in place of Explorer),
+  programs that take the place of Windows ones, programs that stand beside Windows, and Windows clean-up. Each
+  is ticked when it is installed.
+- A tick installs a component; a tick taken away removes it. Nothing changes before **Apply**, which first asks
+  with the list of what it will install and remove.
+- **Remove WinCpp**, at the bottom left once something is installed, asks once and then removes every
+  component, last installed first. Each puts back what it changed in Windows; the taskbar and the shell bring
+  the Windows taskbar and Explorer back as they go. The settings file in `%APPDATA%\WinCpp` stays.
+- Ticking `shell` ticks `taskbar` and `desktop`, which it needs; unticking one of those unticks `shell`.
+- "installed, another version" means the file in place differs from the one this `WinCpp.exe` carries. With
+  its tick left on, **Apply** puts the carried one in its place: this is how a newer `WinCpp.exe` updates.
+- A Windows restore point is made first unless you take that tick away under **Options**.
+- The last page lists each component with its result, and the reason under one that failed.
+- The language box at the top right switches the window and every other WinCpp program.
+
+The window cannot be closed while it works. Removals run first, last installed first.
+
+## The installer on the command line
+
+`wincpp-setup.exe` carries the same programs as `WinCpp.exe`, without a window. `wincpp-installer.exe` is the same installer for a
 folder of exes that lie next to it (a build folder). Both take the same commands:
 
 ```

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
+#include <string>
 
 #include <wincpp/text.h>
 
@@ -45,6 +47,27 @@ Result<void> unpack(std::span<const Embedded> table, std::span<const std::wstrin
         }
     }
     return {};
+}
+
+bool carried_differs(std::span<const Embedded> table, std::wstring_view name, const std::filesystem::path& installed) {
+    const auto entry = std::find_if(table.begin(), table.end(), [name](const Embedded& e) { return e.name == name; });
+    if (entry == table.end()) {
+        return false;
+    }
+    const HRSRC found = FindResourceW(nullptr, MAKEINTRESOURCEW(entry->id), RT_RCDATA);
+    const HGLOBAL loaded = found != nullptr ? LoadResource(nullptr, found) : nullptr;
+    const void* bytes = loaded != nullptr ? LockResource(loaded) : nullptr;
+    if (bytes == nullptr) {
+        return false;
+    }
+    const std::string_view carried(static_cast<const char*>(bytes), SizeofResource(nullptr, found));
+    std::error_code ec;
+    if (std::filesystem::file_size(installed, ec) != carried.size() || ec) {
+        return true;
+    }
+    std::ifstream in(installed, std::ios::binary);
+    const std::string have((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return have != carried;
 }
 
 } // namespace wincpp::installer

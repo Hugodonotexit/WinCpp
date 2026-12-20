@@ -18,7 +18,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Preset fuzz -NoTest
 ```
 
 The script finds MSVC and vcpkg by itself; a plain terminal is enough. The exes land in `build\<preset>\bin`,
-the one-file installer in `build\release\setup\wincpp-setup.exe`. Warnings are errors (`/W4 /WX`). CI
+the one-file installers `WinCpp.exe` (with a window) and `wincpp-setup.exe` (command line) in `build\release\setup`. Warnings are errors (`/W4 /WX`). CI
 (`.github/workflows/wincpp.yml`) runs the `release`, `asan` and `analyze` presets.
 
 The tests write only to a temporary folder and to `HKCU\Software\WinCppTests`, and remove both.
@@ -31,6 +31,7 @@ cd build\release\bin
 .\wincpp-installer.exe install du diskmap --dry-run   # shows what would change, changes nothing
 .\wincpp-taskbar.exe                                  # a preview strip; the Windows taskbar stays
 .\wincpp-desktop.exe                                  # a preview in a window
+..\setup\WinCpp.exe --look                            # the installer's window without administrator rights; Apply changes nothing
 .\wincpp-settings.exe
 ```
 
@@ -57,7 +58,7 @@ For one process, without touching the settings file:
 | `common/res/icons/` | one icon per program (`<name>.ico` for `wincpp-<name>`); `cmake/wincpp.cmake` puts it into the exe, and every window shows it |
 | `ui/` | `wincpp-ui`: the style from the settings file, window and control helpers, the theme every window is painted in, and `gpu.h`: a canvas drawn by the graphics card (Direct2D on Direct3D 11), used by the desktop, the taskbar and the Start menu. In the Windows 11 styles title bars are Mica (`WINCPP_MICA=off` for one colour) and lists, trees and text boxes get thin scroll bars of our own (`WINCPP_SCROLL=windows` for Windows' bars). With no style named in the settings file the windows take the Windows 11 look (`win11-dark` or `win11-light`, as Windows' apps are set) with Windows' accent colour |
 | `installer/` | `wincpp-installer`: install and uninstall through the journal, WinRust detection, restore point. It installs the exes that lie next to it |
-| `setup/` | `wincpp-setup` (in `build\<preset>\setup`): the same installer with every program inside it, one file to hand out. It unpacks the chosen programs to `%ProgramFiles%\WinCpp\setup-payload`, installs them and removes that folder. Not built by the sanitizer and analysis presets |
+| `setup/` | `WinCpp.exe` (`gui.cpp`): the installer with a window, the file people download; what its ticks mean is the pure `installer/choice.*`. `wincpp-setup` (in `build\<preset>\setup`): the same installer with every program inside it, one file to hand out. It unpacks the chosen programs to `%ProgramFiles%\WinCpp\setup-payload`, installs them and removes that folder. Not built by the sanitizer and analysis presets |
 | `apps/du/` | `wincpp-du`: the biggest folders and files of an NTFS drive, on the command line |
 | `apps/diskmap/` | `wincpp-diskmap`: the same as a treemap window |
 | `apps/photo/` | `wincpp-photo`: picture viewer (WIC decoder, GDI window) |

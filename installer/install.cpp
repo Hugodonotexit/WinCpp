@@ -87,8 +87,9 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
     return {};
 }
 
-/// On the real system a running copy holds its file: end it first. The task manager stays in the tray, the search
-/// card waits for its hotkey, and the index server runs as a task.
+/// On the real system a running copy holds its file: end it first, whichever program it is. The task manager
+/// stays in the tray, the search card waits for its hotkey, the desktop covers the screen, and the index server
+/// runs as a task.
 void stop_running(const Component& c, const Layout& layout) {
     if (!layout.live) {
         return;
@@ -122,8 +123,8 @@ void stop_running(const Component& c, const Layout& layout) {
             (void)run_and_wait(exe.native(), L"--restore");
         }
     }
-    if (c.id == L"taskmgr" || c.id == L"launcher" || c.id == L"search") {
-        kill_processes(c.exe);
+    if (c.id != L"taskbar" && c.id != L"shell") {
+        kill_processes(c.exe); // never this process: the "updates" component is the installer's own exe
         for (int i = 0; i < 30 && process_running(c.exe); ++i) {
             Sleep(100); // the file is free only when the process is gone
         }

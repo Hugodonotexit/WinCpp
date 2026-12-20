@@ -22,6 +22,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -NoTest          # bu
 
 These change the live system:
 
+- `WinCpp.exe` without `--look` (it asks for administrator rights, and Apply installs and removes; with `--look`
+  it only shows its window and Apply changes nothing).
 - `wincpp-installer` or `wincpp-setup` with `install`, `uninstall` or `update` (`list`, `install ... --dry-run`
   and `update --check` change nothing and are fine).
 - `wincpp-taskbar --replace` (hides the Windows taskbar), `wincpp-desktop --desktop`, `wincpp-shell` in any mode
