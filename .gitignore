@@ -1,5 +1,5 @@
 target/
-/cpp/build/
+/build/
 /share
 /ripgrep
 /payload/*.exe

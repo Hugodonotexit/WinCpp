@@ -1,0 +1,91 @@
+# Installing WinCpp
+
+Windows 10 or 11, x64. Installing and uninstalling need a terminal opened as administrator.
+
+## The installer
+
+`wincpp-setup.exe` is one file with every program inside it. `wincpp-installer.exe` is the same installer for a
+folder of exes that lie next to it (a build folder). Both take the same commands:
+
+```
+wincpp-setup list
+wincpp-setup install <component>... [--dry-run] [--no-restore-point]
+wincpp-setup uninstall <component>...
+wincpp-setup update [--check]
+```
+
+- `list` shows every component and whether it is installed. The README has the table of what they are.
+- `install ... --dry-run` prints each step and changes nothing. Read it before the real thing.
+- `install` makes a Windows restore point first (`--no-restore-point` skips that), then installs each component.
+- You name the components; there is no "everything". A sensible first set that replaces nothing of Windows:
+  `files settings notepad calc photo player launcher search updates`.
+
+The installer refuses to install while `%ProgramFiles%\WinRust` exists: uninstall WinRust first.
+
+## What an install changes
+
+For every component:
+
+- its exe in `%ProgramFiles%\WinCpp\<component>\`;
+- an `App Paths` registry value, so that Win+R and `start` find the exe by name.
+
+Some add more, and `--dry-run` says so:
+
+| Component | Also |
+|---|---|
+| `taskmgr` | a registry value that hands Ctrl+Shift+Esc and every other start of Windows' Task Manager to `wincpp-taskmgr` |
+| `launcher` | a `Run` value: the Alt+Space card starts at sign-in |
+| `search` | the scheduled task `\WinCpp\Search index`: the index server, as SYSTEM, at sign-in |
+| `updates` | the scheduled task `\WinCpp\Update`: looks for a signed update, as SYSTEM, at sign-in |
+| `taskbar` | a `Run` value: from the next sign-in on the WinCpp taskbar stands in place of the Windows one |
+| `shell` | a `Run` value: at sign-in, once the WinCpp taskbar and desktop are on screen, Explorer's are ended |
+
+Each component's journal in `%ProgramFiles%\WinCpp\journal` records what was there before each change.
+`uninstall` plays it back in reverse: files, registry values and tasks return to what they were.
+
+Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninstalling leaves them.
+
+## Components to think about first
+
+- **`taskbar`** hides the Windows taskbar from the next sign-in on. A watchdog brings the Windows taskbar back
+  if ours dies. By hand: `wincpp-taskbar --restore`.
+- **`shell`** needs `taskbar` and `desktop`. It ends Explorer's taskbar and desktop once ours are up, and starts
+  Explorer again if either of ours goes away. By hand: `wincpp-shell --restore`, or Ctrl+Alt+Del, Task Manager,
+  Run new task, `explorer.exe`.
+- **`debloat`** installs a tool; nothing is switched off until you run it. What it switches off it writes down,
+  and `wincpp-debloat --undo` puts it back.
+- **`purge`** installs a tool that removes bundled Store apps and telemetry tasks for good. There is no undo.
+- **`disks`**, **`regedit`**, **`devices`** change real disks, registry keys and devices when you tell them to.
+  `disks` never changes the system drive and asks for the letter to be typed before it destroys anything;
+  `regedit` saves a `.reg` copy before every delete and rename.
+
+Try the taskbar and desktop without installing them: `wincpp-taskbar.exe` without options is a preview strip that
+leaves the Windows taskbar alone, and `wincpp-desktop.exe` without options is a preview in a window.
+
+## Going back
+
+```powershell
+wincpp-setup uninstall shell taskbar desktop      # any components, in any order
+```
+
+Then sign out and in. If the screen has no taskbar at all: Ctrl+Shift+Esc opens a task manager (ours, if `taskmgr`
+is installed), and "Run new task" with `explorer.exe` brings the Windows taskbar and desktop back. The restore point made before the install is
+the last resort.
+
+## Updates
+
+With the `updates` component installed, WinCpp looks for a newer release at every sign-in. A release is taken only
+if its list of files is signed with the key built into the installer, and only if it is newer than what is
+installed. By hand, from an administrator terminal:
+
+```powershell
+wincpp-installer update --check     # says what would change
+wincpp-installer update
+```
+
+A build you made yourself updates from the address and key in `update-source.cmake` (`docs/release.md`).
+
+## The look
+
+Settings, Personalization chooses the style, the language, glass and the dock. The same choices are in
+`%APPDATA%\WinCpp`'s settings file. Mods for the search card are described in `mods/README.md`.

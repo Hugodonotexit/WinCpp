@@ -1,125 +1,98 @@
-# WinRust mods
+# WinCpp mods
 
-Mods add your own features to WinRust: hotkeys, search commands, timers, reactions to what happens on the PC, widgets on the bar, text expansions.
+A mod is one Lua file that adds your own rows, commands, shortcuts and timers to the search card (Alt+Space).
 
-## The mod store
+## Installing a mod
 
-Open Start: **Mod store** is pinned at the top and opens the store window (typing `mods` in the search card, Alt+Space / Win+S, opens it too). Every mod in this folder is a card, checked ones first; the tabs show all, checked or installed mods, and typing searches names, descriptions and authors:
+Copy the `.lua` file into `%APPDATA%\WinCpp\mods\` (create the folder if it is not there). The card loads new and
+changed files the next time it opens. Delete the file to remove the mod.
 
-- **✓ Checked by a moderator**: a WinRust moderator reviewed this exact file and signed it. WinRust verifies the signature and the file's hash before installing; a file changed after the review loses the mark and is refused.
-- **Not checked**: in the catalog but not reviewed yet. You are warned before installing.
+Nobody has reviewed a mod for you: read a file before you copy it. What a mod can do is limited to the functions
+below, but a mod with the `clipboard` permission reads what you copy, one with the `windows` permission learns
+which window you work in, and one with the `typing` permission types text into the program you are in.
 
-**Install** shows what the mod is, who made it and which permissions it asks for, and asks first; **Remove** takes it away. An installed script mod has two small buttons: its **log** (what it printed, its errors) and its **settings**. Installed mods live in `%APPDATA%\WinRust\mods\`; the search card picks up changes the next time it opens.
-
-## Writing a mod
-
-**New mod** at the bottom of the store creates `my-mod.rhai` from a template and opens it in Notepad. Save, open the search card (Alt+Space), and the mod is loaded. Check a file from a terminal:
+Check a file without installing it:
 
 ```powershell
-& "C:\Program Files\rs-search\rs-launcher.exe" --check my-mod.rhai
+& "C:\Program Files\WinCpp\wincpp-launcher.exe" --check my-mod.lua
 ```
 
-### The language
+## A mod
 
-A script mod is a `.rhai` file: the WinRust mod language, [Rhai](https://rhai.rs) with block statements on top. Line ends need no `;`.
+```lua
+-- name: Copy date
+-- author: your-name
+-- description: puts today's date on the clipboard
+-- permissions: clipboard
 
-```rust
-// name: Battery guard
-// author: your-github-name
-// description: warns when the battery runs low, shows it on the bar
-// permissions: system
+command("Copy date", function()
+    copy(today())
+end)
 
-every 1.min {
-    if battery() < 15 { say(`Battery ${battery()}%`) }
-}
+search(function(q)
+    if q == "date" then
+        return { title = today(), subtitle = "Enter copies today's date", copy = today() }
+    end
+end)
 
-widget "Battery" 30.sec { `🔋 ${battery()}%` }
-
-hotkey "Win+Shift+B" {
-    say(`Battery ${battery()}%, CPU ${cpu()}%, memory ${ram()}%`)
-}
+hotkey("Win+Shift+D", function()
+    copy(today())
+end)
 ```
 
-The head comment (`name`, `author`, `description`, `permissions`) is shown in the store. The top level runs once when the mod loads and registers the blocks; the blocks run later.
+The comment lines at the top are the mod's head. The file's top level runs once when the mod loads and registers
+the blocks; the blocks run later.
 
-### Blocks
+## Blocks
 
 | Block | Runs |
 |---|---|
-| `hotkey "Win+Shift+D" { ... }` | on a global shortcut |
-| `command "Copy date" { ... }` | from a row in the search card (type part of the name) |
-| `every 5.min { ... }` | again and again (`30.sec`, `5.min`, `2.hours`; at least 1 second) |
-| `at "09:00" { ... }` | once a day at that time |
-| `on window_opened(w) { ... }` | when a window appears (`w` is the window) · needs `windows` |
-| `on window_focused(w) { ... }` | when another window comes to the front · needs `windows` |
-| `on battery(level) { ... }` | when the battery level changes · needs `system` |
-| `on clipboard(text) { ... }` | when the clipboard changes · needs `clipboard` |
-| `widget "Name" 30.sec { "text" }` | the block's text shows on the bar, refreshed at that interval (5 s if left out) |
-| `search q { [ ... ] }` | adds rows to the search card for the typed text `q`: return a string, an array of strings, or maps `#{title: "...", subtitle: "...", copy: "..."}` / `#{title: "...", open: "https://..."}` |
-| `expand ";mail" { "me@example.com" }` | typing the trigger replaces it with the block's text · needs `keyboard` |
+| `command("Name", function() ... end)` | from a row in the card: type part of the name |
+| `search(function(q) ... end)` | for every text typed into the card. Return nothing, a text, a row, or a list of up to 5 of them |
+| `hotkey("Win+Shift+D", function() ... end)` | on a global shortcut. It needs Ctrl, Alt or Win, and cannot be one Windows uses itself |
+| `every(60, function() ... end)` | again and again, that many seconds apart (1 to 86400) |
+| `on("clipboard", function(text) ... end)` | when text is copied anywhere (not by the mod itself). Needs the `clipboard` permission |
+| `on("window", function(title, program) ... end)` | when another window comes to the front: its title and its program's file name, as in `"notepad.exe"`. Needs the `windows` permission |
+| `on("battery", function(percent, charging) ... end)` | when the battery's charge or the power cable changes. No permission |
+| `expand(":sig", "Best regards")`, `expand(";date", function() return today() end)` | when the abbreviation is typed in any program: it is rubbed out and the text typed in its place. Needs the `typing` permission |
+| `widget(30, function() return "text" end)` | every that many seconds (1 to 3600): the text shows on the WinCpp taskbar, left of the tray. One line, up to 60 bytes. No permission |
 
-### Functions
+A row is a table: `{ title = "...", subtitle = "...", copy = "text" }` copies on Enter,
+`{ title = "...", open = "https://..." }` opens.
 
-| Function | | Permission |
+## Functions
+
+| Function | Does | Permission |
 |---|---|---|
-| `say(text)`, `say(title, text)` | a message box | |
-| `open(target)` | a web page (`https://...`), a Settings page (`ms-settings:...`), a shell folder (`shell:...`), a folder or a document. Never a program or a script: returns `false` | |
-| `now()`, `today()`, `time()` | `"2026-11-29 12:34:56"`, `"2026-11-29"`, `"12:34"` | |
-| `setting(key, default)` | a value the user can change: the store's settings button opens the mod's settings file | |
-| `save(key, value)`, `load(key, default)` | the mod's own memory, kept between restarts | |
-| `print(x)` | a line in the mod's log | |
-| `copy(text)`, `paste()` | the clipboard | `clipboard` |
-| `windows()`, `active()` | the open windows / the one in front: `w.title`, `w.app` (`"chrome"`), `w.pid` | `windows` |
-| `w.focus()`, `w.close()`, `w.minimize()`, `w.maximize()`, `w.restore()` | | `windows` |
-| `w.snap("left")` | `left`, `right`, `top`, `bottom`, `full` of its screen | `windows` |
-| `w.move(x, y, width, height)` | | `windows` |
-| `cpu()`, `ram()`, `battery()` | percent (battery `-1` without one) | `system` |
-| `play_pause()`, `next_track()`, `previous_track()`, `volume_up()`, `volume_down()`, `mute()` | | `system` |
-| `keys("Ctrl+V")` | presses a combo | `keyboard` |
-| `type(text)` | types text into the window in front | `keyboard` |
-| `fetch(url)` | the text of an https page, only from hosts in the permission; `parse_json(text)` turns JSON into a map | `net:host` |
+| `say(text)`, `say(title, text)` | shows a message box | |
+| `open(target)` | opens a web page (`https://...`), a Settings page (`ms-settings:...`), a shell folder (`shell:...`), a folder, or a document by its full path. Never a program, a script or a shortcut: it returns `false` | |
+| `now()`, `today()`, `time()` | `"2026-12-19 12:34:56"`, `"2026-12-19"`, `"12:34"` | |
+| `save(key, value)`, `load(key, default)` | the mod's own memory, kept between restarts: text, numbers, true/false | |
+| `setting(key, default)` | a value from `<mod>.settings` next to the mod, which the user edits: lines of `key = value` | |
+| `print(...)` | writes a line to `<mod>.log` next to the mod. Errors go there too | |
+| `clipboard()` | the text on the clipboard, or `nil` | `clipboard` |
+| `copy(text)` | puts text on the clipboard | `clipboard` |
 
-Everything else is plain Rhai: `let`, `if`, `for`, `while`, functions (`fn name(x) { ... }`), strings (`` `text ${expr}` ``), numbers, arrays, maps.
+## Limits
 
-### Permissions
-
-```rust
-// permissions: clipboard, windows, system, keyboard, net:api.open-meteo.com api.github.com
-```
-
-Without a permission its functions stop the block with a clear error. The store shows the permissions before installing, and moderators check that a mod uses them for what it says.
-
-What a script mod can never do: start programs, read or write files (beyond its own settings, memory and log), load other code, reach hosts it did not declare, run as administrator. A runaway loop is stopped.
-
-### Errors
-
-Errors name the line and, for a typo, the function you probably meant (`line 4: unknown function cpy — did you mean copy?`). They go to the mod's log (the store's log button), a failing hotkey or command also says so on screen.
-
-## Command mods (`.txt`)
-
-The simple older format, one line per feature:
-
-```text
-hotkey Win+Shift+T = wt.exe
-command Restart Explorer = taskkill /f /im explorer.exe
-startup Clipboard tool = ditto.exe
-```
-
-Commands run like the Run box (Win+R) with your normal rights: unlike scripts they can start any program, so they get a closer review.
-
-Key names (both formats): modifiers `Win`, `Ctrl`, `Alt`, `Shift` (at least one for a hotkey), then a letter, a digit, `F1`–`F24`, `Space`, `Enter`, `Tab`, `Esc`, arrows, `Home`, `End`, `Insert`, `Delete`. A combo another program already holds is skipped.
-
-## Publishing a mod
-
-1. Open a pull request that adds your file to this folder (`name.rhai` or `name.txt`: letters, digits, `-`, `_`) and one line to [`index.txt`](index.txt): `name.rhai | Name | What it does | your-github-name`. CI checks that the catalog and the files match and that every script loads.
-2. A moderator reviews the code. Accepted mods are merged and signed: they appear in everyone's store with **✓ Checked by a moderator**, no WinRust update needed.
-
-### For moderators
-
-After reviewing a mod (and its every later change):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\sign-mods.ps1 name.rhai
-```
-
-It writes the file's SHA-256 into `verified.txt` and signs the list into `verified.sig` with the project key (the same key as the update manifests). Commit both with the mod. Files in this folder keep LF line ends (`.gitattributes`), so the hash matches what GitHub serves.
+- Lua 5.5 with the `string`, `table`, `math` and `utf8` libraries. There is no `io`, `os`, `require`, `debug` or
+  coroutine library, and no way to load other code. Note that `load` here is the mod's memory, not Lua's compiler.
+- A block has 2 seconds to finish, a `search` block a quarter of a second. One that takes longer is stopped.
+- A mod has 32 MB of memory, 50 commands, 20 shortcuts, 20 timers and 8 `on` blocks per event.
+- A mod has 50 abbreviations and 4 widgets. An abbreviation is 2 to 32 characters without spaces; its text is at
+  most 4000 bytes. Pick ones that no word ends in (`:sig`, not `sig`).
+- While any mod has an abbreviation, the card watches the keyboard to see whether the last characters typed end in
+  one. They stay in memory, a few dozen at most; they are never stored, shown, or given to a mod: a mod learns only
+  that its own abbreviation was typed. Mouse clicks are watched for the same time, only to know that the caret may
+  have moved: a click makes the card forget what was typed.
+- An `on` block hears of changes only: the same text copied twice, or the same window again, is told once. While
+  the mods are busy, only the latest news of each kind is kept. The search card must be running (it is, from
+  sign-in on, once installed).
+- A mod that asks for a permission this version does not know is not loaded.
+- A mod that asks for a permission runs only when it is **reviewed** or **allowed by you**:
+  - Reviewed: the file's SHA-256 is in `reviewed.txt`, the list the owner signs after reading each mod
+    (`wincpp-sign sign <secret key> reviewed.txt`). The list counts only with a good signature, checked at every load.
+  - Allowed: you chose "Allow this file" in the mods window (`wincpp-launcher --mods`). It holds for exactly that
+    file: after any edit the mod stops until you allow it again.
+- The mods window also fetches the reviewed list and installs reviewed mods, when the build was given a catalogue
+  address (`WINCPP_MODS_URL`) and the owner's public key (`WINCPP_UPDATE_KEY`).

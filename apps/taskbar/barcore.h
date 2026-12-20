@@ -1,0 +1,214 @@
+// The taskbar without Windows: which windows get a button, how wide the buttons are, which one the pointer is on,
+// and the note of how the Windows taskbar was before ours took its place.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace wincpp::taskbar {
+
+/// What Windows says about a top-level window.
+struct WindowFacts {
+    bool visible = false;
+    bool owned = false;       // has an owner window: a dialog of another window
+    bool tool_window = false; // WS_EX_TOOLWINDOW
+    bool app_window = false;  // WS_EX_APPWINDOW
+    bool no_activate = false; // WS_EX_NOACTIVATE
+    bool cloaked = false;     // on another virtual desktop, or a suspended Store app's frame
+    bool has_title = false;
+    std::wstring class_name;
+};
+/// The rule Windows' own taskbar and Alt+Tab follow: visible, not hidden away, and either marked as an app window or
+/// an unowned window that is no tool window. Never the shell's own windows or ours.
+bool has_button(const WindowFacts& w);
+
+struct Layout {
+    int start = 0;   // width of the start button
+    int clock = 0;   // width of the clock
+    int button = 0;  // width of one window button
+    int shown = 0;   // how many window buttons fit
+    int first = 0;   // x of the first window button
+    int start_at = 0; // x of the start button
+};
+/// The same buttons standing in the middle of the bar, the start button before them, as Windows 11 has them;
+/// never over the clock.
+Layout centred(Layout layout, int width, int gap) noexcept;
+/// `width` of the bar, `count` windows, all in pixels: buttons are `max_button` wide while they fit and shrink to
+/// `min_button`; what still does not fit is left out (the last ones).
+Layout lay_out(int width, int count, int start, int clock, int gap, int min_button, int max_button) noexcept;
+
+enum class Part { none, start, window, clock };
+struct Hit {
+    Part part = Part::none;
+    int window = 0;
+    bool operator==(const Hit&) const = default;
+};
+Hit hit(const Layout& layout, int width, int gap, int x) noexcept;
+
+/// How the Windows taskbar was before ours hid it. Written before the change, deleted after the way back: while the
+/// file exists, the Windows taskbar is ours to put back.
+struct Saved {
+    bool autohide = false; // it was set to hide itself already
+    bool operator==(const Saved&) const = default;
+};
+inline constexpr std::string_view kSavedHead = "wincpp-taskbar-state 1";
+std::string format_saved(const Saved& saved);
+/// Nothing for another version or a damaged note: then the default (always shown) is put back.
+std::optional<Saved> parse_saved(std::string_view text);
+
+// ---- full screen, and the Windows key ----
+
+struct Box {
+    long left = 0, top = 0, right = 0, bottom = 0;
+};
+/// A window that covers its whole screen (a film, a game): the bar hides while it is in front. A maximized window
+/// does not: it ends where the bar begins.
+bool fills(const Box& window, const Box& screen) noexcept;
+
+/// Win+R and Win+I belong to Explorer; as the taskbar we answer them ourselves. The keyboard hook asks this for
+/// every key. It must stay tiny: all typing of the session passes through it.
+enum class KeyAction { none, run, settings, start };
+struct KeyState {
+    bool win = false;  // a Windows key is down
+    bool used = false; // it was used for one of ours: its release must not open Start
+    bool alone = false; // no other key went down since: its release opens our Start menu in place of Windows'
+    unsigned held = 0; // the letter that is down, so that holding it acts once
+};
+struct KeyResult {
+    KeyAction action = KeyAction::none;
+    bool swallow = false;  // the key goes no further
+    bool mask_win = false; // send a key that means nothing before this Windows key release
+    bool operator==(const KeyResult&) const = default;
+};
+/// `other_modifiers`: Ctrl, Shift or Alt is down (Win+Shift+R is not ours). `can_run`, `can_settings`: our program
+/// for it is installed; without it the key is Windows' as before. A Windows key pressed and released by itself
+/// opens our Start menu (KeyAction::start) and is masked, so that Windows' own stays shut.
+KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings) noexcept;
+
+// ---- pinned programs ----
+
+/// The user's pins as they lie on disk: this line, then one full path of a program a line, in the bar's order.
+inline constexpr std::string_view kPinsHead = "wincpp-pins 1";
+inline constexpr std::size_t kMaxPins = 40;
+/// Nothing for a file of another version: it is neither used nor written over.
+std::optional<std::vector<std::wstring>> parse_pins(std::string_view utf8);
+std::string format_pins(const std::vector<std::wstring>& pins);
+/// A program can be pinned by its exe: a full path on a drive ending in ".exe". Not the host that shows every Store
+/// app's window: a pin of it would stand for all of them.
+bool can_pin(std::wstring_view exe);
+bool same_program(std::wstring_view a, std::wstring_view b) noexcept;
+/// False when it was there already, cannot be pinned, or the bar is full.
+bool pin(std::vector<std::wstring>& pins, std::wstring_view exe);
+bool unpin(std::vector<std::wstring>& pins, std::wstring_view exe);
+
+/// One button of the bar: a window (with the pin it belongs to, if any), or a pin whose program does not run.
+struct Item {
+    int pin = -1, window = -1;
+    bool operator==(const Item&) const = default;
+};
+/// Pins first, in their order: each stands as its windows while its program runs, as itself otherwise. Then the
+/// windows of programs that are not pinned, in their order. `window_programs` holds each window's exe, empty if unknown.
+std::vector<Item> arrange(const std::vector<std::wstring>& pins, const std::vector<std::wstring>& window_programs);
+
+// ---- the notification area ----
+// Programs hand their icons to the window of class "Shell_TrayWnd" with WM_COPYDATA. The bytes come from any
+// program of the session, so they are read as untrusted input: fixed offsets, checked lengths, capped counts.
+
+struct TrayIcon {
+    std::uint32_t window = 0, id = 0; // the owner's window (handles fit 32 bits) and its own number for the icon
+    std::uint32_t callback = 0;       // the message the owner wants for mouse events
+    std::uint32_t icon = 0;           // the owner's icon handle
+    std::uint32_t version = 0;        // 4: the owner wants the newer shape of mouse messages
+    bool hidden = false;
+    std::wstring tip;
+    bool operator==(const TrayIcon&) const = default;
+};
+enum class TrayOp { add, modify, remove, set_version };
+struct TrayMessage {
+    TrayOp op = TrayOp::add;
+    bool has_callback = false, has_icon = false, has_tip = false, has_state = false;
+    TrayIcon icon;
+};
+inline constexpr std::size_t kMaxTrayIcons = 64, kTrayBytes = 8 + 152 + 256; // signature, message, and the icon data up to its state
+/// Nothing for bytes that are no tray message.
+std::optional<TrayMessage> parse_tray(std::string_view bytes);
+/// False when the message changed nothing that shows (an unknown icon, a full area).
+bool apply_tray(std::vector<TrayIcon>& icons, const TrayMessage& message);
+
+struct TrayClick {
+    std::uint32_t message = 0;
+    std::uint64_t wparam = 0, lparam = 0;
+    bool operator==(const TrayClick&) const = default;
+};
+/// What the owner is sent for a mouse message at screen position x, y: the old shape (its id, the mouse message)
+/// or, for version 4, the position and the message with the id.
+TrayClick tray_click(const TrayIcon& icon, std::uint32_t mouse_message, int x, int y) noexcept;
+
+/// The right side of the bar, from its left edge: tray icons, then network, volume, battery, then the clock.
+enum class Side { none, tray, network, volume, battery, clock };
+struct SideHit {
+    Side side = Side::none;
+    int tray = 0;
+    bool operator==(const SideHit&) const = default;
+};
+int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept;
+SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept;
+
+// ---- the Start menu ----
+
+struct Program {
+    std::wstring name; // as shown
+    std::wstring path; // the shortcut
+    bool operator==(const Program&) const = default;
+};
+/// What a Start-menu shortcut is called: its file name without ".lnk", ".url" or ".appref-ms".
+std::wstring program_name(std::wstring_view file_name);
+/// Whether a shortcut belongs in the list. Uninstallers, read-me files, help and links to web sites fill the Start
+/// menu folders and are never what somebody opens the menu for.
+bool start_worthy(std::wstring_view file_name);
+/// The user's own programs and those of all users as one list by name (without case); of two with one name the
+/// user's own stays.
+std::vector<Program> arrange_programs(std::vector<Program> own, std::vector<Program> shared);
+/// The programs whose name holds every typed word, as places in `programs`: names that begin with the text first,
+/// each group in the list's order. Everything for no text.
+std::vector<std::size_t> find_programs(const std::vector<Program>& programs, std::wstring_view typed);
+/// Where the menu opens: over the bar's left end when the bar lies in the lower half of its screen, under it
+/// otherwise, and never past the screen's edges.
+/// The Start menu's grid of pinned programs: which of `count` cells, `columns` in a row and each `cell_w` by
+/// `cell_h`, is at the point; none in the empty rest of the last row or outside.
+std::optional<std::size_t> grid_at(int x, int y, int cell_w, int cell_h, std::size_t columns, std::size_t count) noexcept;
+/// Where an arrow key goes from cell `at` of the grid. Left and right stop at the ends; up from the first row
+/// and down from the last leave the grid: nothing. Down onto the empty rest of the last row is its last cell.
+enum class Step { left, right, up, down };
+std::optional<std::size_t> grid_step(std::size_t at, Step step, std::size_t columns, std::size_t count) noexcept;
+/// How many rows the grid takes: at most `most`.
+std::size_t grid_rows(std::size_t count, std::size_t columns, std::size_t most) noexcept;
+
+/// The box of the Start menu: one line of text and the place in it where typing goes.
+struct Line {
+    std::wstring text;
+    std::size_t caret = 0; // before the character of this number; text.size() is the end
+    bool operator==(const Line&) const = default;
+};
+enum class LineKey { left, right, word_left, word_right, home, end, back, del, word_back };
+/// What a key does to the line. A character of two halves is stepped over and deleted as one. False when
+/// nothing changed.
+bool line_key(Line& line, LineKey key);
+/// Puts `typed` in at the caret: up to its first line break, without control characters, and only as much as
+/// keeps the line within `most`. False when nothing went in.
+bool line_insert(Line& line, std::wstring_view typed, std::size_t most);
+
+/// With `middle` the menu stands centred on that x of the screen instead of at the bar's left end.
+Box menu_place(const Box& bar, const Box& screen, int width, int height, std::optional<long> middle = std::nullopt) noexcept;
+
+/// The bar as a floating dock: inside the strip it reserves, centred, as wide as its buttons want but no wider than
+/// the strip less a gap at each end, and lifted off the screen's edge by that gap.
+Box dock_place(const Box& strip, int wanted_width, int gap) noexcept;
+
+/// The command line of the watchdog: "--watch <process id>". Nothing for anything else.
+std::optional<unsigned long> watched_process(std::wstring_view arguments);
+
+} // namespace wincpp::taskbar

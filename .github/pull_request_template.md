@@ -3,8 +3,8 @@
 - Related issue: #
 
 ## Testing
-- [ ] Built and ran `cargo test --workspace` (and `plugins/rust-search` if applicable)
+- [ ] `scripts\build.ps1` passes (release build and tests); for risky changes also `-Preset asan` and `-Preset analyze`
 - Manual checks performed:
 
-## UI Demo (required for UI/visual changes)
-Attach a screenshot, GIF, or short demo video showing the change. Write N/A if there are no UI changes.
+## UI demo (required for visual changes)
+Attach a screenshot or a short video. Write N/A if nothing visible changed.

@@ -1,12 +1,10 @@
-# Builds and tests the C++ project (cpp/) on pushes to main and pull requests that touch it:
+# Builds and tests the project on pushes to main and on pull requests:
 # a release build, an AddressSanitizer build and a build with the MSVC static analyzer. Warnings are errors in all three.
 name: wincpp
 on:
   push:
     branches: [main]
-    paths: ['cpp/**', '.github/workflows/wincpp.yml']
   pull_request:
-    paths: ['cpp/**', '.github/workflows/wincpp.yml']
 
 jobs:
   build:
@@ -18,32 +16,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build and test (${{ matrix.preset }})
-        run: powershell -ExecutionPolicy Bypass -File cpp\scripts\build.ps1 -Preset ${{ matrix.preset }}
+        run: powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Preset ${{ matrix.preset }}
       - uses: actions/upload-artifact@v4
         if: matrix.preset == 'release' && github.event_name == 'push'
         with:
           name: WinCpp
           path: |
-            cpp/build/release/bin/wincpp-installer.exe
-            cpp/build/release/bin/wincpp-du.exe
-            cpp/build/release/bin/wincpp-diskmap.exe
-            cpp/build/release/bin/wincpp-purge.exe
-            cpp/build/release/bin/wincpp-debloat.exe
-            cpp/build/release/bin/wincpp-calc.exe
-            cpp/build/release/bin/wincpp-notepad.exe
-            cpp/build/release/bin/wincpp-regedit.exe
-            cpp/build/release/bin/wincpp-events.exe
-            cpp/build/release/bin/wincpp-files.exe
-            cpp/build/release/bin/wincpp-taskbar.exe
-            cpp/build/release/bin/wincpp-desktop.exe
-            cpp/build/release/bin/wincpp-dock.exe
-            cpp/build/release/bin/wincpp-shell.exe
-            cpp/build/release/bin/wincpp-devices.exe
-            cpp/build/release/bin/wincpp-notify.exe
-            cpp/build/release/bin/wincpp-player.exe
-            cpp/build/release/bin/wincpp-disks.exe
-            cpp/build/release/bin/wincpp-taskmgr.exe
-            cpp/build/release/bin/wincpp-settings.exe
-            cpp/build/release/bin/wincpp-search.exe
-            cpp/build/release/bin/wincpp-launcher.exe
-            cpp/build/release/bin/wincpp-photo.exe
+            build/release/setup/wincpp-setup.exe
+            build/release/bin/wincpp-installer.exe
+            build/release/bin/wincpp-du.exe
+            build/release/bin/wincpp-diskmap.exe
+            build/release/bin/wincpp-purge.exe
+            build/release/bin/wincpp-debloat.exe
+            build/release/bin/wincpp-calc.exe
+            build/release/bin/wincpp-notepad.exe
+            build/release/bin/wincpp-regedit.exe
+            build/release/bin/wincpp-events.exe
+            build/release/bin/wincpp-files.exe
+            build/release/bin/wincpp-taskbar.exe
+            build/release/bin/wincpp-desktop.exe
+            build/release/bin/wincpp-dock.exe
+            build/release/bin/wincpp-shell.exe
+            build/release/bin/wincpp-devices.exe
+            build/release/bin/wincpp-notify.exe
+            build/release/bin/wincpp-player.exe
+            build/release/bin/wincpp-disks.exe
+            build/release/bin/wincpp-taskmgr.exe
+            build/release/bin/wincpp-settings.exe
+            build/release/bin/wincpp-search.exe
+            build/release/bin/wincpp-launcher.exe
+            build/release/bin/wincpp-photo.exe
