@@ -1,5 +1,8 @@
 #include <wincpp/processes.h>
 
+#include <cstddef>
+#include <initializer_list>
+
 #include <windows.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
@@ -67,6 +70,78 @@ Result<unsigned long> run_and_wait(const std::filesystem::path& exe, std::wstrin
     DWORD code = 0;
     if (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.hProcess, &code)) {
         return io_error(exe.native(), GetLastError());
+    }
+    return static_cast<unsigned long>(code);
+}
+
+namespace {
+
+/// A process of the signed-in user that has no administrator rights to hand on: the shell, or one that stands in for it.
+wil::unique_handle plain_parent() {
+    DWORD session = 0, pid = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    if (const HWND shell = GetShellWindow(); shell != nullptr) {
+        GetWindowThreadProcessId(shell, &pid);
+    }
+    if (pid == 0) {
+        // sihost.exe runs for every user at a desktop, whichever shell they use
+        for (const std::wstring_view name : {L"explorer.exe", L"wincpp-taskbar.exe", L"wincpp-desktop.exe", L"sihost.exe"}) {
+            for (const ProcessInfo& process : list_processes()) {
+                DWORD its = 0;
+                if (iequals(process.exe, name) && ProcessIdToSessionId(process.pid, &its) && its == session) {
+                    pid = process.pid;
+                    break;
+                }
+            }
+            if (pid != 0) {
+                break;
+            }
+        }
+    }
+    return wil::unique_handle(pid != 0 ? OpenProcess(PROCESS_CREATE_PROCESS, FALSE, pid) : nullptr);
+}
+
+} // namespace
+
+std::optional<unsigned long> run_as_desktop_user(std::wstring command, const std::filesystem::path& folder, bool wait) {
+    std::vector<std::byte> buffer;
+    LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
+    const auto free_list = wil::scope_exit([&] {
+        if (list != nullptr) {
+            DeleteProcThreadAttributeList(list);
+        }
+    });
+    wil::unique_handle parent;
+    HANDLE handle = nullptr;
+    if (is_elevated()) {
+        parent = plain_parent();
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        if (!parent || size == 0) {
+            return std::nullopt;
+        }
+        buffer.resize(size);
+        const auto made = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+        if (!InitializeProcThreadAttributeList(made, 1, 0, &size)) {
+            return std::nullopt;
+        }
+        list = made;
+        handle = parent.get();
+        if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &handle, sizeof(handle), nullptr, nullptr)) {
+            return std::nullopt;
+        }
+    }
+    STARTUPINFOEXW start = {};
+    start.StartupInfo.cb = sizeof(start);
+    start.lpAttributeList = list;
+    wil::unique_process_information process;
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, nullptr,
+            folder.empty() ? nullptr : folder.c_str(), &start.StartupInfo, &process)) {
+        return std::nullopt;
+    }
+    DWORD code = 0;
+    if (wait && (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.hProcess, &code))) {
+        return std::nullopt;
     }
     return static_cast<unsigned long>(code);
 }

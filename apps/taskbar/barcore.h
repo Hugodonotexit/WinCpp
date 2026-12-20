@@ -103,6 +103,9 @@ bool same_program(std::wstring_view a, std::wstring_view b) noexcept;
 /// False when it was there already, cannot be pinned, or the bar is full.
 bool pin(std::vector<std::wstring>& pins, std::wstring_view exe);
 bool unpin(std::vector<std::wstring>& pins, std::wstring_view exe);
+/// The bar of a user who has not pinned anything yet: our programs that stand for Windows' own, then what was
+/// pinned to the Windows taskbar. Explorer is left out when a program of ours is there to stand for it.
+std::vector<std::wstring> first_pins(const std::vector<std::wstring>& ours, const std::vector<std::wstring>& windows);
 
 /// One button of the bar: a window (with the pin it belongs to, if any), or a pin whose program does not run.
 struct Item {

@@ -44,10 +44,11 @@ With no style chosen the windows take the Windows 11 look, light or dark as Wind
 
 1. Download `WinCpp.exe` from the [latest release](https://github.com/Hugodonotexit/WinCpp/releases/latest) and
    start it. Windows asks for administrator rights.
-2. Pick **Recommended** and press **Install**: the programs that replace and remove nothing in Windows. Or pick
-   **Choose yourself** for the rest: the list has four groups and is ticked as your PC is.
-3. The last page shows how each component went. The taskbar, the desktop and the search card change at the
-   next sign-in.
+2. Pick **WinCpp in place of Windows** and press **Install**: everything but the Windows clean-up. Or
+   **Programs only**, which replaces and removes nothing in Windows, or **Choose yourself**: the list has four
+   groups and is ticked as your PC is.
+3. The last page shows how each component went. The WinCpp taskbar, desktop and search card start at once, and
+   at every sign-in from then on.
 
 To go back, start `WinCpp.exe` again and press **Remove WinCpp**: every component goes, what they changed in
 Windows is put back, and the Windows taskbar and desktop return. One component alone: **Choose yourself**, take

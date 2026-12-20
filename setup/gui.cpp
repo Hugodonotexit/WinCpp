@@ -1,6 +1,8 @@
 // WinCpp.exe: the installer with a window. It carries every program inside itself (setup/CMakeLists.txt).
-// Four steps, named at the left: Options (the recommended programs, or choose yourself), Components (the list in
-// groups, ticked as this PC is: a tick installs, a tick taken away removes), Installing and Finish (how each went).
+// Four steps, named at the left: Options (WinCpp in place of Windows, the programs only, or choose yourself),
+// Components (the list in groups, ticked as this PC is: a tick installs, a tick taken away removes), Installing
+// and Finish (how each went). What Windows would start at the next sign-in (the taskbar, the shell, the search
+// card) is started right after its install, with the user's rights, so the change shows at once.
 // With something installed, "Remove WinCpp" takes every component away and puts Windows back as it was.
 // It asks for administrator rights when it starts.
 //   WinCpp.exe --look    the window without those rights, to look at: Apply changes nothing
@@ -71,8 +73,8 @@ struct State {
     installer::Layout layout;
     bool look = false;
     Page page = Page::options;
-    bool recommended = true; // the card chosen on the first page
-    RECT cards[2] = {}; // where the two cards were painted
+    int option = 0; // the card chosen on the first page: everything, the programs only, choose yourself
+    RECT cards[3] = {}; // where the cards were painted
     int hot_card = -1;
     std::vector<installer::Mark> marks;
     bool restore_point = true;
@@ -521,6 +523,15 @@ void work(std::vector<Job> jobs, bool restore_point) {
         }
         const auto done = jobs[i].install ? installer::install(*jobs[i].component, g.layout) : installer::uninstall(*jobs[i].component, g.layout);
         report(i, done ? JobState::good : JobState::failed, done ? std::wstring() : done.error().message);
+        jobs[i].state = done ? JobState::good : JobState::failed;
+    }
+    // what Windows starts at sign-in starts now too, in the order of the components: the taskbar before the shell,
+    // which waits for it. With the rights of the user at the desktop: every program opened from the bar inherits them.
+    for (const Job& job : jobs) {
+        if (const auto arguments = job.install && job.state == JobState::good ? installer::starts_with(*job.component) : std::nullopt) {
+            const std::filesystem::path exe = g.layout.target(*job.component);
+            (void)run_as_desktop_user(L"\"" + exe.native() + L"\" " + std::wstring(*arguments), exe.parent_path(), false);
+        }
     }
     if (point_open) {
         installer::end_restore_point(sequence);
@@ -546,7 +557,7 @@ void show_page(Page page) {
     const bool choosing = page == Page::options || page == Page::components;
     Text next = Text::setup_close;
     if (page == Page::options) {
-        next = g.recommended ? Text::setup_install : Text::setup_next;
+        next = g.option == 2 ? Text::setup_next : Text::setup_install;
     } else if (page == Page::components) {
         next = Text::setup_apply;
     }
@@ -611,13 +622,13 @@ void next() {
         SendMessageW(g.main, WM_CLOSE, 0, 0);
     } else if (g.page == Page::components) {
         begin(true);
-    } else if (g.page == Page::options && !g.recommended) {
+    } else if (g.page == Page::options && g.option == 2) {
         show_page(Page::components);
     } else if (g.page == Page::options) {
-        // what is installed stays; the recommended programs come on top
+        // what is installed stays; the card's components come on top
         const std::span<const installer::Component> all = installer::components();
         for (std::size_t i = 0; i < all.size(); ++i) {
-            g.marks[i].ticked = g.marks[i].installed || installer::recommended(all[i]);
+            g.marks[i].ticked = g.marks[i].installed || (g.option == 0 ? installer::full(all[i]) : installer::recommended(all[i]));
         }
         begin(false);
     }
@@ -701,7 +712,7 @@ int sure_line(HDC dc, std::wstring_view s, int x, int y, int right) {
 
 int card(HDC dc, int which, Text title, Text about, int x, int y, int right) {
     const Palette& p = palette();
-    const bool chosen = (which == 0) == g.recommended;
+    const bool chosen = which == g.option;
     const std::wstring_view words = t(about);
     const int inner = right - x - px(58) - px(20);
     const auto old_font = wil::SelectObject(dc, ui_font());
@@ -769,7 +780,7 @@ void paint_main() {
             return; // the list covers the rest
         }
         const int x = f.side + px(40), right = r.right - px(32);
-        y = f.head + px(28);
+        y = f.head + px(20);
         {
             const auto title = wil::SelectObject(dc, g.title_font.get());
             label(dc, t(Text::setup_options_title), {x, y, right, y + px(40)}, p.text, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -777,15 +788,16 @@ void paint_main() {
         label(dc, t(Text::setup_options_sub), {x, y + px(40), right, y + px(66)}, p.dim, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
         y += px(82);
         y = sure_line(dc, t(g.look ? Text::setup_is_look : Text::setup_is_admin), x, y, right);
-        y = sure_line(dc, t(Text::setup_point_note), x, y, right) + px(6);
-        y = card(dc, 0, Text::setup_recommended, Text::setup_recommended_about, x, y, right);
-        card(dc, 1, Text::setup_choose, Text::setup_choose_about, x, y, right);
+        y = sure_line(dc, t(Text::setup_point_note), x, y, right) + px(2);
+        y = card(dc, 0, Text::setup_full, Text::setup_full_about, x, y, right);
+        y = card(dc, 1, Text::setup_programs_only, Text::setup_recommended_about, x, y, right);
+        card(dc, 2, Text::setup_choose, Text::setup_choose_about, x, y, right);
     });
 }
 
 int card_at(LPARAM lp) {
     const POINT at = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         if (g.page == Page::options && PtInRect(&g.cards[i], at)) {
             return i;
         }
@@ -793,8 +805,8 @@ int card_at(LPARAM lp) {
     return -1;
 }
 
-void choose_card(bool recommended) {
-    g.recommended = recommended;
+void choose_card(int option) {
+    g.option = option;
     show_page(Page::options);
 }
 
@@ -870,7 +882,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONDOWN:
         if (const int hit = card_at(lp); hit != -1) {
-            choose_card(hit == 0);
+            choose_card(hit);
         }
         return 0;
     case WM_COMMAND:

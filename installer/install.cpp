@@ -70,7 +70,8 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         return journal.set_reg(layout.run_key, Layout::kLauncherRun, reg_sz(L"\"" + target.native() + L"\""));
     }
     if (c.id == L"taskbar") {
-        // from the next sign-in on, for every user. Not started now: the person at the screen decides when.
+        // from the next sign-in on, for every user. Not started here: the command line leaves that to the person
+        // at the screen; the installer's window starts it once its installs are through (setup/gui.cpp).
         return journal.set_reg(layout.run_key, Layout::kTaskbarRun, reg_sz(L"\"" + target.native() + L"\" --replace"));
     }
     if (c.id == L"shell") {
@@ -120,7 +121,9 @@ void stop_running(const Component& c, const Layout& layout) {
         }
         std::error_code ec;
         if (std::filesystem::exists(exe, ec)) {
-            (void)run_and_wait(exe.native(), L"--restore");
+            // as the user at the desktop: an Explorer started by this elevated process would run as administrator,
+            // and so would every program opened from it
+            (void)run_as_desktop_user(L"\"" + exe.native() + L"\" --restore", {}, true);
         }
     }
     if (c.id != L"taskbar" && c.id != L"shell") {

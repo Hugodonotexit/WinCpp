@@ -1,7 +1,9 @@
 // What the window of WinCpp.exe offers: the components in groups, the recommended ones, the ticks, and what the
 // ticks mean once Apply is pressed. No Windows call: the tests run it.
 #pragma once
+#include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "install.h"
@@ -12,8 +14,13 @@ enum class Group { shell, replacements, programs, cleanup };
 inline constexpr Group kGroups[] = {Group::shell, Group::replacements, Group::programs, Group::cleanup};
 Group group_of(const Component& c) noexcept;
 Text group_name(Group group) noexcept;
-/// The components a first install ticks: they replace and remove nothing in Windows.
+/// The programs that replace and remove nothing in Windows.
 bool recommended(const Component& c) noexcept;
+/// WinCpp in place of Windows: everything but the clean-up, which takes things away for good.
+bool full(const Component& c) noexcept;
+/// What Windows starts for a component at sign-in, to be started right after an install as well: the arguments
+/// of its program. Nothing for a component that waits to be opened.
+std::optional<std::wstring_view> starts_with(const Component& c) noexcept;
 
 /// One component as the window shows it. `stale`: installed, and the installer carries another file than the one in place.
 struct Mark {

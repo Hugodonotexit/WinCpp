@@ -53,6 +53,20 @@ bool recommended(const Component& c) noexcept {
     return one_of(c.id, {L"du", L"diskmap", L"photo", L"calc", L"notepad", L"player", L"settings", L"updates"});
 }
 
+bool full(const Component& c) noexcept {
+    return group_of(c) != Group::cleanup;
+}
+
+std::optional<std::wstring_view> starts_with(const Component& c) noexcept {
+    if (c.id == L"taskbar") {
+        return L"--replace";
+    }
+    if (c.id == L"shell" || c.id == L"launcher") {
+        return L"";
+    }
+    return std::nullopt;
+}
+
 void tick(std::span<Mark> marks, std::size_t index, bool on) {
     const std::span<const Component> all = components();
     if (index >= all.size() || index >= marks.size()) {

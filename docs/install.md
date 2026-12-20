@@ -8,8 +8,17 @@ Windows 10 or 11, x64. Installing and uninstalling need administrator rights.
 
 It has four steps, named at its left: Options, Components, Installing, Finish.
 
-- **Recommended** on the first page installs `du diskmap photo calc notepad player settings updates`: nothing in
-  Windows is replaced or removed by them. What is installed already stays.
+- **WinCpp in place of Windows** on the first page installs every component but `purge` and `debloat`, which
+  take things away from Windows. What is installed already stays.
+- **Programs only** installs `du diskmap photo calc notepad player settings updates`: nothing in Windows is
+  replaced or removed by them.
+- The taskbar of a user who has pinned nothing to it yet shows the WinCpp file manager and settings, then the
+  programs pinned to the Windows taskbar. Those are only read: the Windows taskbar has its own again on removal.
+  A window without an icon gets its app's or its program's picture on the bar.
+- What Windows would start at the next sign-in is started right after its install as well: the taskbar (which
+  hides the Windows one), the shell (which starts the WinCpp desktop and ends Explorer's once both are up) and
+  the search card. They start with your rights, not the installer's administrator rights. The command-line
+  installer does not start them.
 - **Choose yourself** leads to the list of components in four groups: the shell (in place of Explorer),
   programs that take the place of Windows ones, programs that stand beside Windows, and Windows clean-up. Each
   is ticked when it is installed.

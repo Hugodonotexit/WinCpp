@@ -11,7 +11,9 @@
 // tooltips and no balloons.
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -26,6 +28,7 @@
 #include <netlistmgr.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <propsys.h>
 
 #include <wil/com.h>
 #include <wil/resource.h>
@@ -60,8 +63,9 @@ constexpr int kDockGap = 8, kDockButton = 170; // the dock floats this far off t
 struct Entry {
     HWND window = nullptr;
     std::wstring title;
-    HICON icon = nullptr; // the window's own: not ours to destroy
+    HICON icon = nullptr; // the window's own, or one of g_made_icons: not this entry's to destroy
     std::wstring program; // its exe, empty when Windows does not tell
+    bool own_icon = true; // false: the window gave none, and `icon` stands in until it does
 };
 
 struct Pin {
@@ -548,6 +552,53 @@ HICON icon_of(HWND h) {
     return reinterpret_cast<HICON>(GetClassLongPtrW(h, GCLP_HICON));
 }
 
+/// Pictures the bar made for windows that have none of their own, by app id or program path; kept while it runs.
+std::map<std::wstring, wil::unique_hicon> g_made_icons;
+
+/// The id a window's app has in the list of installed apps; a Store app's window carries one. Empty when it has none.
+std::wstring app_id_of(HWND h) {
+    constexpr PROPERTYKEY kAppId = {{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5}; // PKEY_AppUserModel_ID
+    wil::com_ptr_nothrow<IPropertyStore> store;
+    wil::unique_prop_variant value;
+    if (FAILED(SHGetPropertyStoreForWindow(h, IID_PPV_ARGS(&store))) || FAILED(store->GetValue(kAppId, &value)) || value.vt != VT_LPWSTR || value.pwszVal == nullptr) {
+        return {};
+    }
+    return value.pwszVal;
+}
+
+/// The picture Windows shows for something in its shell: an installed app by its id, or a file.
+wil::unique_hicon shell_picture(const std::wstring& name) {
+    wil::com_ptr_nothrow<IShellItemImageFactory> factory;
+    wil::unique_hbitmap colour;
+    if (FAILED(SHCreateItemFromParsingName(name.c_str(), nullptr, IID_PPV_ARGS(&factory))) || FAILED(factory->GetImage(SIZE{64, 64}, SIIGBF_ICONONLY, &colour))) {
+        return {};
+    }
+    const wil::unique_hbitmap mask(CreateBitmap(64, 64, 1, 1, nullptr));
+    ICONINFO info = {};
+    info.fIcon = TRUE;
+    info.hbmColor = colour.get();
+    info.hbmMask = mask.get();
+    return wil::unique_hicon(mask ? CreateIconIndirect(&info) : nullptr);
+}
+
+/// For a window without an icon: its app's picture, else its program's, else the one Windows shows for any program.
+HICON stand_in_icon(HWND h, const std::wstring& program) {
+    const std::wstring id = app_id_of(h);
+    const std::wstring key = !id.empty() ? L"shell:AppsFolder\\" + id : program;
+    if (const auto at = g_made_icons.find(key); at != g_made_icons.end()) {
+        return at->second.get();
+    }
+    wil::unique_hicon made = id.empty() ? wil::unique_hicon() : shell_picture(key);
+    SHFILEINFOW info = {};
+    if (!made && !program.empty() && SHGetFileInfoW(program.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON) != 0) {
+        made.reset(info.hIcon);
+    }
+    if (!made && SHGetFileInfoW(L"a.exe", FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES) != 0) {
+        made.reset(info.hIcon);
+    }
+    return g_made_icons.emplace(key, std::move(made)).first->second.get();
+}
+
 std::wstring program_of(HWND h) {
     DWORD id = 0;
     GetWindowThreadProcessId(h, &id);
@@ -584,7 +635,10 @@ void show_pins(const std::vector<std::wstring>& paths) {
     g.pins.clear();
     for (const std::wstring& path : paths) {
         SHFILEINFOW info = {};
-        SHGetFileInfoW(path.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_DISPLAYNAME); // the generic icon for a program that is gone
+        if (SHGetFileInfoW(path.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_DISPLAYNAME) == 0 || info.hIcon == nullptr) {
+            // a program that is gone, or has no picture: the one Windows shows for any program
+            SHGetFileInfoW(L"a.exe", FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES);
+        }
         g.pins.push_back({path, info.szDisplayName[0] != 0 ? std::wstring(info.szDisplayName) : path, wil::unique_hicon(info.hIcon)});
     }
     std::vector<tb::start::Pinned> pinned;
@@ -594,9 +648,47 @@ void show_pins(const std::vector<std::wstring>& paths) {
     tb::start::set_pins(std::move(pinned));
 }
 
+std::filesystem::path our_program(const wchar_t* component, const wchar_t* exe);
+
+/// The programs pinned to the Windows taskbar, in the order of their names: the shortcuts Explorer keeps for them.
+/// Only read: Windows' own bar finds them as they were when ours is removed.
+std::vector<std::wstring> windows_pins() {
+    std::vector<std::wstring> out;
+    wil::unique_cotaskmem_string roaming;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming))) {
+        return out;
+    }
+    const std::filesystem::path folder = std::filesystem::path(roaming.get()) / L"Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar";
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end && out.size() < tb::kMaxPins; it.increment(ec)) {
+        if (!tb::same_program(it->path().extension().native(), L".lnk")) {
+            continue;
+        }
+        const auto link = wil::CoCreateInstanceNoThrow<IShellLinkW>(CLSID_ShellLink);
+        const auto file = link ? link.try_query<IPersistFile>() : wil::com_ptr_nothrow<IPersistFile>();
+        wchar_t target[MAX_PATH] = {};
+        if (file && SUCCEEDED(file->Load(it->path().c_str(), STGM_READ)) && SUCCEEDED(link->GetPath(target, MAX_PATH, nullptr, 0)) && target[0] != 0) {
+            out.emplace_back(target);
+        }
+    }
+    return out;
+}
+
 void load_pins() {
     const std::filesystem::path file = pins_file();
     const auto bytes = file.empty() ? Result<std::optional<std::string>>(std::optional<std::string>()) : read_file(file);
+    if (bytes && !bytes.value() && !file.empty()) {
+        // no pins of the user's own yet: ours in place of Explorer and Settings, then what Windows' bar had.
+        // Not written down before the user changes a pin
+        std::vector<std::wstring> ours;
+        for (const auto& [component, exe] : {std::pair{L"files", L"wincpp-files.exe"}, std::pair{L"settings", L"wincpp-settings.exe"}}) {
+            if (const std::filesystem::path program = our_program(component, exe); !program.empty()) {
+                ours.push_back(program.native());
+            }
+        }
+        show_pins(tb::first_pins(ours, windows_pins()));
+        return;
+    }
     if (!bytes || !bytes.value()) {
         return;
     }
@@ -646,6 +738,12 @@ void refresh() {
         if (at == g.windows.end()) {
             g.windows.push_back({h, {}, icon_of(h), program_of(h)});
             at = g.windows.end() - 1;
+        } else if (!at->own_icon) {
+            at->icon = icon_of(h); // some windows get their icon a moment after they open
+        }
+        at->own_icon = at->icon != nullptr;
+        if (!at->own_icon) {
+            at->icon = stand_in_icon(h, at->program);
         }
         wchar_t title[200] = {};
         GetWindowTextW(h, title, static_cast<int>(std::size(title)));
@@ -718,7 +816,7 @@ void paint(Surface& s, const RECT& r, bool background) {
     for (int i = 0; i < lay.shown; ++i) {
         const tb::Item& item = g.items[static_cast<std::size_t>(i)];
         // a pin whose program does not run shows the program itself, dimmed; a window shows itself
-        const Entry idle{nullptr, item.window < 0 ? g.pins[static_cast<std::size_t>(item.pin)].name : std::wstring(), item.window < 0 ? g.pins[static_cast<std::size_t>(item.pin)].icon.get() : nullptr, {}};
+        const Entry idle{nullptr, item.window < 0 ? g.pins[static_cast<std::size_t>(item.pin)].name : std::wstring(), item.window < 0 ? g.pins[static_cast<std::size_t>(item.pin)].icon.get() : nullptr, {}, true};
         const Entry& e = item.window < 0 ? idle : g.windows[static_cast<std::size_t>(item.window)];
         const int left = lay.first + i * (lay.button + px(kGap));
         const RECT button{left, top, left + lay.button, bottom};

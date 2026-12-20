@@ -180,6 +180,21 @@ bool unpin(std::vector<std::wstring>& pins, std::wstring_view exe) {
     return std::erase_if(pins, [exe](const std::wstring& one) { return same_program(one, exe); }) != 0;
 }
 
+std::vector<std::wstring> first_pins(const std::vector<std::wstring>& ours, const std::vector<std::wstring>& windows) {
+    std::vector<std::wstring> out;
+    for (const std::wstring& one : ours) {
+        pin(out, one);
+    }
+    const bool stands_in = !out.empty();
+    constexpr std::wstring_view kExplorer = L"\\explorer.exe";
+    for (const std::wstring& one : windows) {
+        if (!stands_in || one.size() < kExplorer.size() || !same_program(std::wstring_view(one).substr(one.size() - kExplorer.size()), kExplorer)) {
+            pin(out, one);
+        }
+    }
+    return out;
+}
+
 std::vector<Item> arrange(const std::vector<std::wstring>& pins, const std::vector<std::wstring>& window_programs) {
     std::vector<Item> out;
     std::vector<bool> placed(window_programs.size(), false);

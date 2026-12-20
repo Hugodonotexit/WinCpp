@@ -120,54 +120,6 @@ std::optional<Profile> active_profile() {
     return text && text.value() ? parse_profile(*text.value()) : std::nullopt;
 }
 
-/// A process of the signed-in user that has no administrator rights to hand on: the shell, or one of ours that
-/// stands in for it.
-wil::unique_handle plain_parent() {
-    DWORD session = 0, pid = 0;
-    ProcessIdToSessionId(GetCurrentProcessId(), &session);
-    if (const HWND shell = GetShellWindow(); shell != nullptr) {
-        GetWindowThreadProcessId(shell, &pid);
-    }
-    if (pid == 0) {
-        for (const ProcessInfo& process : list_processes()) {
-            DWORD its = 0;
-            const bool stands_in = iequals(process.exe, L"explorer.exe") || iequals(process.exe, L"wincpp-taskbar.exe") || iequals(process.exe, L"wincpp-desktop.exe");
-            if (stands_in && ProcessIdToSessionId(process.pid, &its) && its == session) {
-                pid = process.pid;
-                break;
-            }
-        }
-    }
-    return wil::unique_handle(pid != 0 ? OpenProcess(PROCESS_CREATE_PROCESS, FALSE, pid) : nullptr);
-}
-
-/// Starts a command with the rights of `parent`, not with ours.
-bool run_plain(HANDLE parent, const std::wstring& command) {
-    SIZE_T size = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-    if (size == 0) {
-        return false;
-    }
-    std::vector<std::byte> buffer(size);
-    const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
-    if (list == nullptr || !InitializeProcThreadAttributeList(list, 1, 0, &size)) {
-        return false;
-    }
-    const auto free_list = wil::scope_exit([&] { DeleteProcThreadAttributeList(list); });
-    HANDLE handle = parent;
-    if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &handle, sizeof(handle), nullptr, nullptr)) {
-        return false;
-    }
-    STARTUPINFOEXW start = {};
-    start.StartupInfo.cb = sizeof(start);
-    start.lpAttributeList = list;
-    std::wstring line = command; // CreateProcess may write into it
-    wil::unique_process_information made;
-    const std::filesystem::path folder = std::filesystem::path(command_exe(command)).parent_path();
-    return CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, nullptr,
-               folder.empty() ? nullptr : folder.c_str(), &start.StartupInfo, &made) != FALSE;
-}
-
 Result<std::wstring> profile_off() {
     const auto profile = active_profile();
     if (!profile) {
@@ -178,11 +130,11 @@ Result<std::wstring> profile_off() {
         const unsigned long code = control_service(service, true);
         started += code == ERROR_SUCCESS || code == ERROR_SERVICE_ALREADY_RUNNING ? 1 : 0;
     }
-    // without such a process the programs stay closed: started from here they would run as administrator
-    if (const wil::unique_handle parent = plain_parent()) {
-        for (const std::wstring& command : profile->commands) {
-            launched += !command_exe(command).empty() && run_plain(parent.get(), command) ? 1 : 0;
-        }
+    // started with the rights of the user at the desktop; without a process to take them from the programs
+    // stay closed: started from here they would run as administrator
+    for (const std::wstring& command : profile->commands) {
+        const std::wstring exe(command_exe(command));
+        launched += !exe.empty() && run_as_desktop_user(command, std::filesystem::path(exe).parent_path(), false) ? 1 : 0;
     }
     std::error_code ec;
     if (!std::filesystem::remove(profile_file(), ec) && ec) {

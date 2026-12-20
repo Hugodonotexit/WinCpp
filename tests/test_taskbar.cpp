@@ -213,6 +213,13 @@ TEST_CASE("pins: what can be pinned, the file, and where pins and windows stand 
     }
     CHECK(full.size() == kMaxPins);
 
+    // a bar nobody has pinned to: ours first, Explorer gives way to ours, nothing twice
+    const std::vector<std::wstring> ours = {L"C:\\Program Files\\WinCpp\\files\\wincpp-files.exe", L"C:\\Program Files\\WinCpp\\settings\\wincpp-settings.exe"};
+    const std::vector<std::wstring> theirs = {L"C:\\Windows\\explorer.exe", L"D:\\opera\\opera.exe", L"", L"d:\\OPERA\\opera.exe", L"C:\\Program Files\\WinCpp\\files\\wincpp-files.exe"};
+    CHECK(first_pins(ours, theirs) == std::vector<std::wstring>{ours[0], ours[1], L"D:\\opera\\opera.exe"});
+    CHECK(first_pins({}, theirs) == std::vector<std::wstring>{theirs[0], theirs[1], theirs[4]});
+    CHECK(first_pins({}, {}).empty());
+
     const std::vector<std::wstring> two = {L"C:\\a.exe1", L"C:\\b.exe2"}; // arrange only compares
     // windows: b, x, a, (unknown), a
     const std::vector<std::wstring> windows = {L"c:\\B.EXE2", L"C:\\x.exe", L"C:\\a.exe1", L"", L"C:\\a.exe1"};

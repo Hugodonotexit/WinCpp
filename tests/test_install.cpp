@@ -328,6 +328,13 @@ TEST_CASE("the installer's window: groups, ticks and what Apply does", "[install
         CHECK((!recommended(c) || group_of(c) == Group::programs || c.id == L"settings"));
     }
 
+    CHECK(full(*find_component(L"shell"))); // everything but what takes things away for good
+    CHECK(!full(*find_component(L"purge")));
+    CHECK(!full(*find_component(L"debloat")));
+    CHECK(starts_with(*find_component(L"taskbar")) == std::optional<std::wstring_view>(L"--replace")); // as its Run value
+    CHECK(starts_with(*find_component(L"shell")) == std::optional<std::wstring_view>(L""));
+    CHECK(!starts_with(*find_component(L"calc")));
+
     std::vector<Mark> marks(all.size());
     CHECK(choose(marks).install.empty());
     CHECK(choose(marks).remove.empty());
