@@ -1,4 +1,5 @@
 // wincpp-files: the file manager. One folder as a list with icons; an address box, a filter, back/forward/up;
+// at the left the places every user has, the folders the user pinned, the drives with their free space, and the tree;
 // open, cut, copy, paste, rename, delete into the Recycle Bin and properties, all through the shell's own file
 // operation. A folder is read on a worker thread and read again when something in it changes.
 // shortcut: one folder per window (no tabs, no tree), icons by file type (an .exe shows the generic program icon),
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -21,11 +23,13 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <windowsx.h>
+#include <winnetwk.h>
 
 #include <wil/com.h>
 #include <wil/resource.h>
 
 #include <wincpp/config.h>
+#include <wincpp/files.h>
 #include <wincpp/mft.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
@@ -46,10 +50,10 @@ constexpr UINT kPacked = WM_APP + 4; // tar ended: lParam is a Packed, ours to d
 constexpr UINT kSide = WM_APP + 3;    // from the side worker: answers wait in g.side_done
 constexpr UINT kChanged = WM_APP + 2; // from the watcher: wParam is the number of the folder it watches
 constexpr UINT_PTR kChangeTimer = 1;
-constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId = 5, kListId = 6, kStatusId = 7, kTreeId = 8, kMoreId = 9, kPlusId = 2999, kFirstTabId = 3000;
+constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId = 5, kListId = 6, kStatusId = 7, kTreeId = 8, kMoreId = 9, kPlacesId = 10, kPlusId = 2999, kFirstTabId = 3000;
 enum Command : UINT {
     kNewFolder = 1001, kNewWindow, kClose, kCut, kCopy, kPaste, kSelectAll, kRename, kDelete, kDeleteForGood, kHidden, kRefresh, kBack, kForward, kUp, kThisPc, kHome,
-    kOpen, kCopyPath, kProperties, kNewTab, kCloseTab, kNextTab, kOpenWith, kUndo, kZip, kUnzip,
+    kOpen, kCopyPath, kProperties, kNewTab, kCloseTab, kNextTab, kOpenWith, kUndo, kZip, kUnzip, kPin,
 };
 
 /// The commands of the bar under the address, in the Windows 11 look. The other looks have the menu bar instead.
@@ -75,12 +79,30 @@ struct Node {
     enum class Read { no, asked, done } read = Read::no;
 };
 
-/// Small things read beside the list, off the window's thread: a tree node's folders, a file's own icon.
+/// A drive as the side panel shows it.
+struct Disk {
+    std::wstring root, label; // "C:\"; of a network drive without a label: the share it stands for
+    std::uint64_t size = 0, free_bytes = 0;
+    bool network = false;
+};
+
+/// A row of the side panel.
+struct SideRow {
+    enum class Kind { header, place, bin, disk, map } kind = Kind::place;
+    std::wstring label, path; // path: where a click goes, of a place or a disk
+    wchar_t glyph = 0;
+    std::size_t disk = 0; // of g.disks
+    bool pinned = false;  // one of the user's own: it can be removed
+    int top = 0, height = 0;
+};
+
+/// Small things read beside the list, off the window's thread: a tree node's folders, a file's own icon, the drives.
 struct SideJob {
     bool icon = false;
     std::size_t node = 0;
     std::wstring path;
     bool hidden = false; // list hidden folders too
+    bool disks = false;
 };
 struct SideDone {
     bool icon = false;
@@ -88,6 +110,8 @@ struct SideDone {
     std::wstring path;
     std::vector<std::wstring> folders;
     int image = 0;
+    bool disks = false;
+    std::vector<Disk> found;
 };
 
 struct State {
@@ -95,7 +119,14 @@ struct State {
     std::vector<fm::History> tabs{fm::History(std::wstring(fm::kThisPc))}; // each tab is a folder with its own way back
     std::size_t tab = 0;
     std::vector<HWND> tab_buttons;
-    HWND plus = nullptr, tree = nullptr, refresh = nullptr, more = nullptr;
+    HWND plus = nullptr, tree = nullptr, refresh = nullptr, more = nullptr, places = nullptr;
+    std::vector<SideRow> places_known, side_rows; // the folders every user has; the panel's rows
+    std::vector<std::wstring> bookmarks;          // the folders the user pinned
+    bool bookmarks_readable = true;               // false: a file of another version lies there, and is left alone
+    std::vector<Disk> disks;
+    std::optional<std::size_t> side_hot;
+    int side_scroll = 0;
+    wil::unique_hfont small_font;
     HWND tools[std::size(kTools)] = {};
     HMENU menu = nullptr;                          // the menu bar of the looks that have one
     HMENU more_menus[std::size(kTools) + 1] = {}; // of the "more" button, by how many commands the bar shows
@@ -148,6 +179,39 @@ std::vector<fm::Entry> read_drives() {
             drive.detail = label[0] != L'\0' ? std::wstring(label) + L" (" + system + L")" : std::wstring(system);
         }
         out.push_back(std::move(drive));
+    }
+    return out;
+}
+
+/// The drives for the side panel. A sleeping network drive can take seconds: never on the window's thread.
+std::vector<Disk> read_disks() {
+    std::vector<Disk> out;
+    const DWORD drives = GetLogicalDrives();
+    for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
+        Disk disk;
+        disk.root = std::wstring(1, letter) + L":\\";
+        const UINT type = GetDriveTypeW(disk.root.c_str());
+        if ((drives & (1U << (letter - L'A'))) == 0 || type == DRIVE_NO_ROOT_DIR) {
+            continue;
+        }
+        disk.network = type == DRIVE_REMOTE;
+        ULARGE_INTEGER free_bytes = {}, total = {};
+        if (GetDiskFreeSpaceExW(disk.root.c_str(), &free_bytes, &total, nullptr)) {
+            disk.size = total.QuadPart;
+            disk.free_bytes = free_bytes.QuadPart;
+        }
+        wchar_t label[MAX_PATH + 1] = {};
+        if (GetVolumeInformationW(disk.root.c_str(), label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0)) {
+            disk.label = label;
+        }
+        if (disk.network && disk.label.empty()) {
+            wchar_t share[MAX_PATH] = {};
+            DWORD size = MAX_PATH;
+            if (WNetGetConnectionW(disk.root.substr(0, 2).c_str(), share, &size) == NO_ERROR) {
+                disk.label = share;
+            }
+        }
+        out.push_back(std::move(disk));
     }
     return out;
 }
@@ -454,7 +518,10 @@ void side_work(std::stop_token stop) {
             g.side_jobs.pop_front();
         }
         SideDone done{job.icon, job.node, job.path, {}, 0};
-        if (job.icon) {
+        if (job.disks) {
+            done.disks = true;
+            done.found = read_disks();
+        } else if (job.icon) {
             SHFILEINFOW info = {};
             SHGetFileInfoW(job.path.c_str(), 0, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
             done.image = info.iIcon;
@@ -546,6 +613,8 @@ void follow_tree() {
     }
 }
 
+void show_side();
+
 /// What the side worker finished.
 void take_side() {
     std::vector<SideDone> done;
@@ -555,6 +624,11 @@ void take_side() {
     }
     bool icons = false, nodes = false;
     for (SideDone& one : done) {
+        if (one.disks) {
+            g.disks = std::move(one.found);
+            show_side();
+            continue;
+        }
         if (one.icon) {
             if (const auto found = g.own_icons.find(one.path); found != g.own_icons.end()) { // not of a folder left since
                 found->second = one.image;
@@ -672,6 +746,8 @@ void reload() {
     ask(g.tabs[g.tab].current());
 }
 
+void ask_disks();
+
 void take_folder(unsigned number) {
     std::optional<Folder> folder;
     {
@@ -717,6 +793,8 @@ void take_folder(unsigned number) {
         ListView_EnsureVisible(g.list, 0, FALSE);
         follow_tree();
     }
+    InvalidateRect(g.places, nullptr, FALSE); // the mark of where the window is
+    ask_disks();                              // and what a copy or a delete left free
 }
 
 void open_row(std::size_t row) {
@@ -748,6 +826,263 @@ void go_typed() {
         show_place();
     }
     SetFocus(g.list);
+}
+
+// ---- the side panel: places, the user's pinned folders, and the drives with how full they are ----
+
+constexpr wchar_t kPlacesClass[] = L"WinCppFilesPlaces";
+
+std::filesystem::path bookmarks_file() {
+    wil::unique_cotaskmem_string roaming;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming))) {
+        return {};
+    }
+    return std::filesystem::path(roaming.get()) / L"WinCpp" / L"files-bookmarks.txt";
+}
+
+void load_bookmarks() {
+    const std::filesystem::path file = bookmarks_file();
+    const auto bytes = file.empty() ? Result<std::optional<std::string>>(std::optional<std::string>()) : read_file(file);
+    if (!bytes || !bytes.value()) {
+        return;
+    }
+    const auto found = fm::parse_bookmarks(*bytes.value());
+    g.bookmarks_readable = found.has_value(); // a file of another version is left alone
+    if (found) {
+        g.bookmarks = *found;
+    }
+}
+
+/// The folders every user has, read once: their names come from Windows in the user's language.
+void find_places() {
+    struct Known {
+        const KNOWNFOLDERID* id;
+        wchar_t glyph;
+    };
+    const Known known[] = {{&FOLDERID_Profile, L'\xE80F'}, {&FOLDERID_Desktop, L'\xE8FC'}, {&FOLDERID_Downloads, L'\xE896'}, {&FOLDERID_Documents, L'\xE8A5'},
+        {&FOLDERID_Pictures, L'\xE91B'}, {&FOLDERID_Music, L'\xE8D6'}, {&FOLDERID_Videos, L'\xE714'}};
+    for (const Known& one : known) {
+        wil::unique_cotaskmem_string path;
+        if (FAILED(SHGetKnownFolderPath(*one.id, 0, nullptr, &path))) {
+            continue;
+        }
+        SHFILEINFOW info = {};
+        const bool home = one.id == &FOLDERID_Profile;
+        if (!home) {
+            SHGetFileInfoW(path.get(), 0, &info, sizeof(info), SHGFI_DISPLAYNAME);
+        }
+        g.places_known.push_back({SideRow::Kind::place, home ? std::wstring(t(Text::fm_m_home)) : info.szDisplayName[0] != 0 ? std::wstring(info.szDisplayName) : std::wstring(fm::leaf_of(path.get())),
+            path.get(), one.glyph});
+    }
+}
+
+/// The rows of the panel from top to bottom, each with its place in it.
+void build_side() {
+    g.side_rows.clear();
+    const auto add = [](SideRow row, int height) {
+        row.top = g.side_rows.empty() ? px(4) : g.side_rows.back().top + g.side_rows.back().height;
+        row.height = px(height);
+        g.side_rows.push_back(std::move(row));
+    };
+    add({SideRow::Kind::header, std::wstring(t(Text::fm_side_quick)), {}, 0}, 30);
+    for (const SideRow& place : g.places_known) {
+        add(place, 28);
+    }
+    add({SideRow::Kind::bin, std::wstring(t(Text::fm_side_bin)), {}, L'\xE74D'}, 28);
+    add({SideRow::Kind::place, std::wstring(t(Text::fm_this_pc)), std::wstring(fm::kThisPc), L'\xE7F4'}, 28);
+    for (const std::wstring& folder : g.bookmarks) {
+        SideRow row{SideRow::Kind::place, std::wstring(fm::leaf_of(folder)), folder, L'\xE8B7'};
+        row.pinned = true;
+        add(std::move(row), 28);
+    }
+    add({SideRow::Kind::header, std::wstring(t(Text::fm_side_drives)), {}, 0}, 30);
+    for (std::size_t i = 0; i < g.disks.size(); ++i) {
+        const Disk& disk = g.disks[i];
+        SideRow row{SideRow::Kind::disk, fm::drive_title(disk.root, disk.label, t(disk.network ? Text::fm_side_net : Text::fm_side_disk)), disk.root, disk.network ? L'\xE8CE' : L'\xEDA2'};
+        row.disk = i;
+        add(std::move(row), disk.size != 0 ? 50 : 28); // an empty card reader has no size to show
+    }
+    add({SideRow::Kind::map, std::wstring(t(Text::fm_side_map)), {}, L'\xE710'}, 30);
+    const int all = g.side_rows.back().top + g.side_rows.back().height + px(6);
+    g.side_scroll = std::clamp(g.side_scroll, 0, std::max(all - static_cast<int>(client(g.places).cy), 0));
+}
+
+int side_height() {
+    return g.side_rows.empty() ? 0 : g.side_rows.back().top + g.side_rows.back().height + px(6);
+}
+
+std::optional<std::size_t> side_row_at(int y) {
+    y += g.side_scroll;
+    for (std::size_t i = 0; i < g.side_rows.size(); ++i) {
+        if (g.side_rows[i].kind != SideRow::Kind::header && y >= g.side_rows[i].top && y < g.side_rows[i].top + g.side_rows[i].height) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+/// The panel takes the height its rows need and the tree what is left under it. Where that is too little for a
+/// tree, the panel has the whole side and scrolls.
+void place_side(int x, int y, int width, int height) {
+    const bool both = height - side_height() >= px(160);
+    const int panel = both ? side_height() : height;
+    place(g.places, x, y, width, panel);
+    ShowWindow(g.tree, both ? SW_SHOW : SW_HIDE);
+    place(g.tree, x, y + panel, width, std::max(height - panel, 0));
+    g.side_scroll = std::clamp(g.side_scroll, 0, std::max(side_height() - panel, 0));
+}
+
+void show_side() {
+    build_side();
+    layout();
+    InvalidateRect(g.places, nullptr, FALSE);
+}
+
+void ask_disks() {
+    SideJob job;
+    job.disks = true;
+    side_ask(std::move(job));
+}
+
+void change_bookmark(const std::wstring& folder, bool on) {
+    std::vector<std::wstring> folders = g.bookmarks;
+    const bool changed = on ? fm::add_bookmark(folders, folder) : fm::remove_bookmark(folders, folder);
+    const std::filesystem::path file = bookmarks_file();
+    if (!changed || !g.bookmarks_readable || file.empty()) {
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (write_file_atomic(file, fm::format_bookmarks(folders))) {
+        g.bookmarks = std::move(folders);
+        show_side();
+    }
+}
+
+void paint_side(HDC dc, const RECT& all) {
+    const Palette& p = palette();
+    const bool fluent = is_fluent(current_style());
+    fill(dc, all, p.bg);
+    const int right = all.right - px(8);
+    for (std::size_t i = 0; i < g.side_rows.size(); ++i) {
+        const SideRow& row = g.side_rows[i];
+        const int top = row.top - g.side_scroll;
+        if (top + row.height <= all.top || top >= all.bottom) {
+            continue;
+        }
+        const HGDIOBJ before = SelectObject(dc, row.kind == SideRow::Kind::header ? g.small_font.get() : ui_font());
+        if (row.kind == SideRow::Kind::header) {
+            label(dc, row.label, {px(16), top + px(6), right, top + row.height}, p.dim, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            SelectObject(dc, before);
+            continue;
+        }
+        const bool goes = row.kind == SideRow::Kind::place || row.kind == SideRow::Kind::disk;
+        const bool current = goes && (row.path.empty() ? g.shown.empty() : !g.shown.empty() && fm::same_folder(row.path, g.shown));
+        const RECT back = {px(6), top + px(1), right, top + row.height - px(1)};
+        if (current || g.side_hot == i) {
+            round_rect(dc, back, fluent ? px(8) : 0, current ? p.active : p.hover);
+        }
+        if (current) {
+            const int mark = px(16);
+            round_rect(dc, {px(6), top + (row.height - mark) / 2, px(9), top + (row.height + mark) / 2}, fluent ? px(3) : 0, p.accent);
+        }
+        const int line = px(26);
+        glyph(dc, std::wstring_view(&row.glyph, 1), {px(14), top + px(1), px(38), top + px(1) + line}, current ? p.accent : p.text, 11);
+        label(dc, row.label, {px(44), top + px(1), right - px(6), top + px(1) + line}, p.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (row.kind == SideRow::Kind::disk && row.disk < g.disks.size() && g.disks[row.disk].size != 0) {
+            const Disk& disk = g.disks[row.disk];
+            const double used = fm::used_share(disk.size, disk.free_bytes);
+            const RECT track = {px(44), top + px(27), right - px(8), top + px(31)};
+            round_rect(dc, track, fluent ? px(4) : 0, mix(p.bg, p.dim, 0.3F));
+            RECT filled = track;
+            filled.right = track.left + std::max(static_cast<int>((track.right - track.left) * used), used > 0 ? px(3) : 0);
+            round_rect(dc, filled, fluent ? px(4) : 0, used > 0.9 ? kBad : p.accent);
+            SelectObject(dc, g.small_font.get());
+            label(dc, tf<Text::fm_free_of>(mft::human_size(disk.free_bytes), mft::human_size(disk.size)), {px(44), top + px(32), right - px(6), top + px(48)}, p.dim,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+        SelectObject(dc, before);
+    }
+    if (const int rows = side_height(), seen = all.bottom - all.top; rows > seen && seen > 0) { // where the panel is in its rows
+        const int knob = std::max(seen * seen / rows, px(24)), at = (seen - knob) * g.side_scroll / (rows - seen);
+        round_rect(dc, {all.right - px(5), at, all.right - px(2), at + knob}, fluent ? px(3) : 0, mix(p.bg, p.dim, 0.5F));
+    }
+}
+
+void go(const std::wstring& path);
+
+void side_click(std::size_t index) {
+    const SideRow row = g.side_rows[index]; // a copy: going somewhere rebuilds the rows
+    switch (row.kind) {
+    case SideRow::Kind::place:
+    case SideRow::Kind::disk:
+        go(row.path);
+        break;
+    case SideRow::Kind::bin:
+        ShellExecuteW(g.main, L"open", L"shell:RecycleBinFolder", nullptr, nullptr, SW_SHOWNORMAL); // Windows' own window: the bin is no folder
+        break;
+    case SideRow::Kind::map:
+        if (WNetConnectionDialog(g.main, RESOURCETYPE_DISK) == NO_ERROR) { // Windows' own box; anything else: nothing was connected
+            ask_disks();
+        }
+        break;
+    case SideRow::Kind::header:
+        break;
+    }
+}
+
+LRESULT CALLBACK places_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+        paint_buffered(h, paint_side);
+        return 0;
+    case WM_MOUSEMOVE: {
+        const auto hot = side_row_at(GET_Y_LPARAM(lp));
+        if (hot != g.side_hot) {
+            g.side_hot = hot;
+            InvalidateRect(h, nullptr, FALSE);
+        }
+        TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, h, 0};
+        TrackMouseEvent(&track);
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        if (g.side_hot) {
+            g.side_hot.reset();
+            InvalidateRect(h, nullptr, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (const auto row = side_row_at(GET_Y_LPARAM(lp))) {
+            side_click(*row);
+        }
+        return 0;
+    case WM_RBUTTONUP:
+        if (const auto row = side_row_at(GET_Y_LPARAM(lp)); row && g.side_rows[*row].pinned) {
+            const std::wstring folder = g.side_rows[*row].path;
+            const std::wstring labels[] = {std::wstring(t(Text::fm_side_unpin))};
+            POINT at{};
+            GetCursorPos(&at);
+            if (pick(g.main, labels, std::nullopt, at.x, at.y)) {
+                change_bookmark(folder, false);
+            }
+        }
+        return 0;
+    case WM_MOUSEWHEEL: {
+        const int most = std::max(side_height() - static_cast<int>(client(h).cy), 0);
+        const int to = std::clamp(g.side_scroll - GET_WHEEL_DELTA_WPARAM(wp) * px(30) / WHEEL_DELTA, 0, most);
+        if (to != g.side_scroll) {
+            g.side_scroll = to;
+            g.side_hot.reset();
+            InvalidateRect(h, nullptr, FALSE);
+        }
+        return 0;
+    }
+    default:
+        return DefWindowProcW(h, msg, wp, lp);
+    }
 }
 
 // ---- commands ----
@@ -994,6 +1329,12 @@ void command(UINT id) {
     case kThisPc:
         go(std::wstring(fm::kThisPc));
         break;
+    case kPin: {
+        const std::vector<std::size_t> rows = selected_rows();
+        const fm::Entry* entry = rows.size() == 1 ? entry_at(rows.front()) : nullptr;
+        change_bookmark(entry != nullptr && entry->folder ? fm::join(g.shown, entry->name) : g.shown, true);
+        break;
+    }
     case kHome: {
         wil::unique_cotaskmem_string profile;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &profile))) {
@@ -1136,6 +1477,13 @@ void context_menu(POINT at) {
     }
     if (picked == 0 && in_folder && !g_steps.empty()) {
         offer(Text::fm_m_undo, kUndo);
+    }
+    if (picked == 1 || (picked == 0 && in_folder)) {
+        const fm::Entry* entry = picked == 1 ? entry_at(selected_rows().front()) : nullptr;
+        const std::wstring folder = picked == 0 ? g.shown : entry != nullptr && entry->folder ? fm::join(g.shown, entry->name) : std::wstring();
+        if (!folder.empty() && std::none_of(g.bookmarks.begin(), g.bookmarks.end(), [&folder](const std::wstring& one) { return fm::same_folder(one, folder); })) {
+            offer(Text::fm_side_pin, kPin);
+        }
     }
     if (picked == 0 && in_folder) {
         offer(Text::fm_m_new_folder, kNewFolder);
@@ -1304,6 +1652,14 @@ void create(HWND h) {
     set_tip(g.more, t(Text::ui_more));
     g.tree = tree(h, kTreeId);
     fill_tree();
+    LOGFONTW lesser = {};
+    GetObjectW(ui_font(), sizeof(lesser), &lesser);
+    lesser.lfHeight = lesser.lfHeight * 85 / 100;
+    g.small_font.reset(CreateFontIndirectW(&lesser));
+    g.places = CreateWindowExW(0, kPlacesClass, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, h, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(kPlacesId)), GetModuleHandleW(nullptr), nullptr);
+    find_places();
+    load_bookmarks();
+    build_side();
     SetWindowSubclass(g.list, list_proc, 1, 0);
     SetWindowSubclass(g.address, edit_proc, 1, 0);
     SetWindowSubclass(g.filter, edit_proc, 1, 0);
@@ -1311,6 +1667,7 @@ void create(HWND h) {
     show_chrome();
     g.reader = std::jthread(read);
     g.side = std::jthread(side_work);
+    ask_disks();
     fm::ops::accept_drops(g.list, [] { return g.shown; }); // "This PC" has no folder: nothing can be dropped on the drives
 }
 
@@ -1407,7 +1764,7 @@ void lay_out_fluent(int width, int height) {
     }
     place(g.more, x, strip + way + px(4), more, px(34));
     const int tree = std::min(px(250), width / 3);
-    place(g.tree, 0, bar, tree, std::max(height - bar - foot, 0));
+    place_side(0, bar, tree, std::max(height - bar - foot, 0));
     place(g.list, tree, bar, width - tree, std::max(height - bar - foot, 0));
     place(g.status, px(14), height - foot, std::max(width - px(28), 0), foot);
 }
@@ -1442,7 +1799,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         place(g.address, px(10) + button * 3, strip + px(6), std::max(width - px(20) - button * 3 - filter, px(40)), px(24));
         place(g.filter, width - px(4) - filter, strip + px(6), filter, px(24));
         const int tree = std::min(px(230), width / 3);
-        place(g.tree, 0, bar, tree, std::max(height - bar - foot, 0));
+        place_side(0, bar, tree, std::max(height - bar - foot, 0));
         place(g.list, tree, bar, width - tree, std::max(height - bar - foot, 0));
         place(g.status, px(8), height - foot, std::max(width - px(16), 0), foot);
         return 0;
@@ -1479,6 +1836,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case kSide:
         take_side();
         return 0;
+    case WM_DEVICECHANGE:
+        ask_disks(); // a stick went in or out
+        return TRUE;
     case kLoaded:
         take_folder(static_cast<unsigned>(wp));
         return 0;
@@ -1516,6 +1876,12 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         return 1;
     }
     const auto ole = wil::scope_exit([] { OleUninitialize(); });
+    WNDCLASSW places = {};
+    places.lpfnWndProc = places_proc;
+    places.hInstance = GetModuleHandleW(nullptr);
+    places.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    places.lpszClassName = kPlacesClass;
+    RegisterClassW(&places);
     const HWND main = window(L"WinCppFiles", t(Text::fm_title), 1180, 680, window_proc);
     if (main == nullptr) {
         return 1;

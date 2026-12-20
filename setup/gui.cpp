@@ -526,11 +526,13 @@ void work(std::vector<Job> jobs, bool restore_point) {
         jobs[i].state = done ? JobState::good : JobState::failed;
     }
     // what Windows starts at sign-in starts now too, in the order of the components: the taskbar before the shell,
-    // which waits for it. With the rights of the user at the desktop: every program opened from the bar inherits them.
+    // which waits for it. Not in their own folders: every program opened from the bar would hold the folder, and
+    // removing WinCpp would stop at it. With the rights of the user at the desktop: every program opened from the
+    // bar inherits them.
     for (const Job& job : jobs) {
         if (const auto arguments = job.install && job.state == JobState::good ? installer::starts_with(*job.component) : std::nullopt) {
             const std::filesystem::path exe = g.layout.target(*job.component);
-            (void)run_as_desktop_user(L"\"" + exe.native() + L"\" " + std::wstring(*arguments), exe.parent_path(), false);
+            (void)run_as_desktop_user(L"\"" + exe.native() + L"\" " + std::wstring(*arguments), {}, false);
         }
     }
     if (point_open) {

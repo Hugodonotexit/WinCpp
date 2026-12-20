@@ -214,6 +214,36 @@ TEST_CASE("moving tabs, the way down the tree, and whose icon is its own", "[fil
     CHECK(!own_icon(L""));
 }
 
+TEST_CASE("the side panel: pinned folders, a drive's name and how full it is", "[files]") {
+    std::vector<std::wstring> pins;
+    CHECK(fm::add_bookmark(pins, L"d:/work/notes/"));
+    CHECK(pins == std::vector<std::wstring>{L"D:\\work\\notes"});
+    CHECK(!fm::add_bookmark(pins, L"D:\\WORK\\Notes")); // the same folder under another case
+    CHECK(!fm::add_bookmark(pins, L"notes"));
+    CHECK(!fm::add_bookmark(pins, L""));
+    CHECK(fm::add_bookmark(pins, L"\\\\server\\share\\Фото"));
+    CHECK(fm::parse_bookmarks(fm::format_bookmarks(pins)) == pins);
+    CHECK(fm::parse_bookmarks("wincpp-bookmarks 1\r\nC:\\a\r\n\r\nnot a folder\nc:\\A\\\n") == std::vector<std::wstring>{L"C:\\a"});
+    CHECK(fm::parse_bookmarks("wincpp-bookmarks 1\n") == std::vector<std::wstring>{});
+    CHECK(!fm::parse_bookmarks(""));
+    CHECK(!fm::parse_bookmarks("wincpp-bookmarks 2\nC:\\a\n"));
+    CHECK(!fm::remove_bookmark(pins, L"C:\\other"));
+    CHECK(fm::remove_bookmark(pins, L"d:\\work\\NOTES\\"));
+    CHECK(pins.size() == 1);
+    std::vector<std::wstring> full;
+    for (int i = 0; i < 100; ++i) {
+        fm::add_bookmark(full, L"C:\\f" + std::to_wstring(i));
+    }
+    CHECK(full.size() == fm::kMaxBookmarks);
+
+    CHECK(fm::drive_title(L"D:\\", L"DATA", L"Local disk") == L"DATA (D:)");
+    CHECK(fm::drive_title(L"C:\\", L"", L"Local disk") == L"Local disk (C:)");
+    CHECK(fm::used_share(100, 25) == 0.75);
+    CHECK(fm::used_share(0, 0) == 0.0);
+    CHECK(fm::used_share(100, 400) == 0.0); // a share that reports more free space than it has
+    CHECK(fm::used_share(100, 0) == 1.0);
+}
+
 TEST_CASE("a step is taken back last thing first", "[files]") {
     using fm::Back, fm::Done;
     // a rename gets the old name back

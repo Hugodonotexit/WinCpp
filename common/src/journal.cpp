@@ -335,7 +335,16 @@ Result<void> restore(const Entry& entry) {
         },
         [](const DirEntry& e) -> Result<void> {
             if (!RemoveDirectoryW(e.path.c_str())) {
-                const DWORD code = GetLastError();
+                DWORD code = GetLastError();
+                // a program that started in the folder holds it, also one that is just ending: wait a little, then
+                // leave the empty folder to Windows, which removes it at the next start
+                for (int i = 0; i < 10 && code == ERROR_SHARING_VIOLATION; ++i) {
+                    Sleep(200);
+                    code = RemoveDirectoryW(e.path.c_str()) ? ERROR_SUCCESS : GetLastError();
+                }
+                if (code == ERROR_SUCCESS || (code == ERROR_SHARING_VIOLATION && MoveFileExW(e.path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT))) {
+                    return {};
+                }
                 if (!gone(code) && code != ERROR_DIR_NOT_EMPTY) { // not empty: the user keeps files there
                     return io_error(e.path, code);
                 }

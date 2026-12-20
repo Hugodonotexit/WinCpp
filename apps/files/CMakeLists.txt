@@ -10,4 +10,4 @@ target_include_directories(wincpp-files-ops PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
 target_link_libraries(wincpp-files-ops PUBLIC wincpp-common PRIVATE shell32 ole32)
 
 wincpp_add_exe(wincpp-files WIN32 main.cpp)
-target_link_libraries(wincpp-files PRIVATE wincpp-files-core wincpp-files-ops wincpp-ui shell32 ole32 comctl32)
+target_link_libraries(wincpp-files PRIVATE wincpp-files-core wincpp-files-ops wincpp-ui shell32 ole32 comctl32 mpr)

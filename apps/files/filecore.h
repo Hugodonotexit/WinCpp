@@ -73,6 +73,22 @@ std::vector<std::wstring> chain(std::wstring_view path);
 /// Files whose icon is their own and not their type's: programs, shortcuts, icons. `extension` as extension_of gives it.
 bool own_icon(std::wstring_view extension) noexcept;
 
+// ---- the side panel ----
+
+/// The folders the user pinned to Quick access as they lie on disk: this line, then one full path a line.
+inline constexpr std::string_view kBookmarksHead = "wincpp-bookmarks 1";
+inline constexpr std::size_t kMaxBookmarks = 30;
+/// Nothing for a file of another version: it is neither used nor written over.
+std::optional<std::vector<std::wstring>> parse_bookmarks(std::string_view utf8);
+std::string format_bookmarks(const std::vector<std::wstring>& folders);
+/// False when it was there already, is no full path, or the list is full.
+bool add_bookmark(std::vector<std::wstring>& folders, std::wstring_view folder);
+bool remove_bookmark(std::vector<std::wstring>& folders, std::wstring_view folder);
+/// A drive as the panel names it: "Data (D:)", with `unnamed` for a drive without a label.
+std::wstring drive_title(std::wstring_view root, std::wstring_view label, std::wstring_view unnamed);
+/// How full a drive is, 0 to 1; 0 for one whose size is not known.
+double used_share(std::uint64_t total, std::uint64_t free_bytes) noexcept;
+
 // ---- undo ----
 
 /// One thing the file manager did to a file. `from` is where it was (empty for a new folder), `to` where it is now

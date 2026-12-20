@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(WinCpp VERSION 0.1.0 LANGUAGES CXX RC)
+project(WinCpp VERSION 0.1.1 LANGUAGES CXX RC)
 
 option(WINCPP_TESTS "Build the unit tests" ON)
 option(WINCPP_ASAN "Build with AddressSanitizer" OFF)

@@ -196,6 +196,63 @@ std::optional<std::wstring> typed_path(std::wstring_view typed) {
     return path;
 }
 
+std::optional<std::vector<std::wstring>> parse_bookmarks(std::string_view text) {
+    std::vector<std::wstring> out;
+    bool first = true;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.remove_suffix(1);
+        }
+        if (line.empty()) {
+            continue;
+        }
+        if (first) {
+            if (line != kBookmarksHead) {
+                return std::nullopt;
+            }
+            first = false;
+            continue;
+        }
+        add_bookmark(out, to_wide(line)); // a line that is no folder is skipped: the user may have edited the file
+    }
+    return first ? std::nullopt : std::optional<std::vector<std::wstring>>(std::move(out));
+}
+
+std::string format_bookmarks(const std::vector<std::wstring>& folders) {
+    std::string out = std::string(kBookmarksHead) + "\n";
+    for (const std::wstring& one : folders) {
+        out += to_utf8(one) + "\n";
+    }
+    return out;
+}
+
+bool add_bookmark(std::vector<std::wstring>& folders, std::wstring_view folder) {
+    const auto path = typed_path(folder);
+    if (!path || folders.size() >= kMaxBookmarks || std::any_of(folders.begin(), folders.end(), [&path](const std::wstring& one) { return same_folder(one, *path); })) {
+        return false;
+    }
+    folders.push_back(*path);
+    return true;
+}
+
+bool remove_bookmark(std::vector<std::wstring>& folders, std::wstring_view folder) {
+    return std::erase_if(folders, [folder](const std::wstring& one) { return same_folder(one, folder); }) != 0;
+}
+
+std::wstring drive_title(std::wstring_view root, std::wstring_view label, std::wstring_view unnamed) {
+    while (!root.empty() && root.back() == L'\\') {
+        root.remove_suffix(1);
+    }
+    return std::wstring(label.empty() ? unnamed : label) + L" (" + std::wstring(root) + L")";
+}
+
+double used_share(std::uint64_t total, std::uint64_t free_bytes) noexcept {
+    return total == 0 || free_bytes >= total ? 0.0 : static_cast<double>(total - free_bytes) / static_cast<double>(total);
+}
+
 std::optional<Text> name_problem(std::wstring_view name) {
     if (name.empty() || name.find_first_not_of(L" .") == std::wstring_view::npos) {
         return Text::fm_name_empty;

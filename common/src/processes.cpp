@@ -104,6 +104,10 @@ wil::unique_handle plain_parent() {
 } // namespace
 
 std::optional<unsigned long> run_as_desktop_user(std::wstring command, const std::filesystem::path& folder, bool wait) {
+    // a program holds the folder it starts in, and so does every program it starts: never one somebody may remove
+    wchar_t system[MAX_PATH] = {};
+    const UINT known = GetSystemDirectoryW(system, MAX_PATH);
+    const std::filesystem::path where = !folder.empty() || known == 0 || known >= MAX_PATH ? folder : std::filesystem::path(system);
     std::vector<std::byte> buffer;
     LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
     const auto free_list = wil::scope_exit([&] {
@@ -136,7 +140,7 @@ std::optional<unsigned long> run_as_desktop_user(std::wstring command, const std
     start.lpAttributeList = list;
     wil::unique_process_information process;
     if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, nullptr,
-            folder.empty() ? nullptr : folder.c_str(), &start.StartupInfo, &process)) {
+            where.empty() ? nullptr : where.c_str(), &start.StartupInfo, &process)) {
         return std::nullopt;
     }
     DWORD code = 0;

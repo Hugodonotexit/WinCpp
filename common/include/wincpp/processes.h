@@ -33,7 +33,7 @@ struct Captured {
 Result<Captured> run_captured(const std::filesystem::path& exe, std::wstring_view args);
 /// Starts a command line with the rights of the user at the desktop, not with this process's administrator
 /// rights: as a child of the shell, or of a program that stands in for it. `folder` is where it starts (empty:
-/// here). The value is its exit code when `wait`, 0 otherwise; nothing when it did not start, also when this
+/// the Windows system folder). The value is its exit code when `wait`, 0 otherwise; nothing when it did not start, also when this
 /// process is elevated and no such program runs: started from here it would run as administrator.
 std::optional<unsigned long> run_as_desktop_user(std::wstring command, const std::filesystem::path& folder, bool wait);
 /// Ends every process with this exe name (any case). The value is how many were ended.
