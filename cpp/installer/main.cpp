@@ -1,7 +1,8 @@
 // wincpp-installer list
 // wincpp-installer install <component>... [--dry-run] [--no-restore-point]
 // wincpp-installer uninstall <component>...
-// Installs the programs that lie next to it. shortcut: the exes are not embedded yet, ship the installer with them in one folder.
+// Installs the programs that lie next to it. Built as wincpp-setup it carries them inside itself (setup/CMakeLists.txt)
+// and unpacks the chosen ones first.
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +15,11 @@
 
 #include "install.h"
 #include "update.h"
+#ifdef WINCPP_SETUP
+#include "payload.h"
+
+#include "payload.gen.h"
+#endif
 
 using namespace wincpp;
 
@@ -44,7 +50,11 @@ int wmain(int argc, wchar_t** argv) {
         line(t(Text::inst_usage));
         return args.empty() ? 2 : 0;
     }
-    const installer::Layout layout = installer::system_layout();
+    installer::Layout layout = installer::system_layout();
+#ifdef WINCPP_SETUP
+    // In Program Files, as the journal is: a folder a user could write to would let them swap an exe before it is installed.
+    layout.source = layout.root / L"setup-payload";
+#endif
     const std::wstring_view command = args[0];
     if (command == L"list") {
         return list(layout);
@@ -119,6 +129,27 @@ int wmain(int argc, wchar_t** argv) {
             return 4;
         }
     }
+
+#ifdef WINCPP_SETUP
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    };
+    const Cleanup cleanup{installing ? layout.source : std::filesystem::path()}; // remove_all of an empty path does nothing
+    if (installing) {
+        std::vector<std::wstring_view> names;
+        for (const installer::Component* c : chosen) {
+            names.push_back(c->exe);
+        }
+        if (const auto unpacked = installer::unpack(kPayload, names, layout.source); !unpacked) {
+            error_line(unpacked.error().message);
+            return 1;
+        }
+    }
+#endif
 
     long long sequence = 0;
     bool point_open = false;

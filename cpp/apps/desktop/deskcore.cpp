@@ -150,8 +150,12 @@ std::optional<Layouts> parse_places(std::string_view bytes) {
             good = read.ec == std::errc() && numbers[i] >= 0 && numbers[i] <= 10000 && (i == 2 ? read.ptr == stop : read.ptr < stop && *read.ptr == ' ');
             at = read.ptr + 1;
         }
-        if (good) {
-            (*into)[place_key(to_wide(line.substr(tab + 1)))] = Place{numbers[0], {numbers[1], numbers[2]}};
+        // a path is text: no control characters, and bytes that are UTF-8 (found by the fuzzer: such a line was read
+        // and then not written back)
+        const std::string_view path = line.substr(tab + 1);
+        good = good && std::none_of(path.begin(), path.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; });
+        if (const std::wstring wide = good ? to_wide(path) : std::wstring(); !wide.empty() && to_utf8(wide) == path) {
+            (*into)[place_key(wide)] = Place{numbers[0], {numbers[1], numbers[2]}};
         }
     }
     std::erase_if(out, [](const auto& layout) { return layout.second.empty(); });

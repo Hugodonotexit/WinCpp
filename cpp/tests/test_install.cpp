@@ -8,6 +8,7 @@
 
 #include "helpers.h"
 #include "install.h"
+#include "payload.h"
 
 using namespace wincpp;
 using namespace wincpp::installer;
@@ -298,4 +299,19 @@ TEST_CASE("the taskbar is started at sign-in, and uninstall takes that back", "[
     const auto gone = reg_read(box.layout.run_key, Layout::kTaskbarRun);
     REQUIRE(gone);
     CHECK(!gone.value());
+}
+
+TEST_CASE("unpacking a carried program that is not there is an error, not a silent miss", "[install]") {
+    const test::TempDir dir;
+    const installer::Embedded table[] = {{L"wincpp-calc.exe", 100}};
+    const std::wstring_view unknown[] = {L"wincpp-nothing.exe"};
+    const auto missing = installer::unpack(table, unknown, dir.path / L"payload");
+    REQUIRE(!missing);
+    CHECK(missing.error().message.find(L"wincpp-nothing.exe") != std::wstring::npos);
+    CHECK(std::filesystem::is_directory(dir.path / L"payload"));
+    // the test program carries nothing: the name is known, its resource is not
+    const std::wstring_view known[] = {L"wincpp-calc.exe"};
+    CHECK(!installer::unpack(table, known, dir.path / L"payload"));
+    CHECK(!std::filesystem::exists(dir.path / L"payload" / L"wincpp-calc.exe"));
+    CHECK(installer::unpack(table, std::span<const std::wstring_view>(), dir.path / L"payload"));
 }

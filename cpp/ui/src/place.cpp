@@ -35,6 +35,24 @@ std::size_t fitting(std::span<const int> widths, int available, int gap, int mor
     return all == widths.size() ? all : count_within(available - more - gap);
 }
 
+Knob scroll_knob(int scroll, int content, int view, int track, int least) noexcept {
+    if (content <= view || view <= 0 || track <= 0) {
+        return {};
+    }
+    const int length = std::min(track, std::max(least, static_cast<int>(static_cast<long long>(track) * view / content)));
+    const int range = content - view;
+    return {static_cast<int>(static_cast<long long>(track - length) * std::clamp(scroll, 0, range) / range), length};
+}
+
+int scroll_of_knob(int start, int content, int view, int track, int least) noexcept {
+    const Knob knob = scroll_knob(0, content, view, track, least);
+    const int room = track - knob.length;
+    if (knob.length == 0 || room <= 0) {
+        return 0;
+    }
+    return static_cast<int>(static_cast<long long>(std::clamp(start, 0, room)) * (content - view) / room);
+}
+
 Place centered(int w, int h) noexcept {
     POINT pointer = {};
     MONITORINFO info = {};

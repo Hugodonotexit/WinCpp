@@ -52,7 +52,8 @@ std::optional<std::vector<std::string>> parse(std::string_view bytes) {
         if (!line.empty() && line.back() == '\r') {
             line.remove_suffix(1);
         }
-        bool clean = !line.empty() && line.size() <= kMaxText;
+        // a line of spaces only is no widget: format() leaves it out as well
+        bool clean = line.find_first_not_of(' ') != std::string_view::npos && line.size() <= kMaxText;
         for (const char c : line) {
             clean = clean && static_cast<unsigned char>(c) >= 0x20 && c != 0x7F;
         }

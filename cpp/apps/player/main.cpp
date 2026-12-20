@@ -286,6 +286,7 @@ void tick() {
     }
     const wchar_t* face = state() == MFP_MEDIAPLAYER_STATE_PLAYING ? L"\u23F8" : L"\u25B6";
     if (text(g.play) != face) {
+        set_glyph(g.play, face[0] == L'\u23F8' ? L'\xE769' : L'\xE768');
         set_text(g.play, face);
     }
     // MFPlay reports a bad file only through a callback; nothing loaded after 5 s means the same
@@ -318,13 +319,18 @@ void seek() {
 
 void create(HWND h) {
     g.main = h;
-    g.video = ctl(h, L"STATIC", L"", SS_BLACKRECT | SS_NOTIFY, 0, kVideoId);
+    g.video = ctl(h, L"STATIC", L"", SS_OWNERDRAW | SS_NOTIFY, 0, kVideoId); // black: drawn in WM_DRAWITEM
     g.seek = ctl(h, TRACKBAR_CLASSW, L"", TBS_NOTICKS, 0, kSeekId);
     SendMessageW(g.seek, TBM_SETRANGEMAX, TRUE, 1000);
     g.open = ctl(h, L"BUTTON", t(Text::pl_open), 0, 0, kOpen);
     g.previous = ctl(h, L"BUTTON", L"\u23EE", 0, 0, kPrevious);
     g.play = ctl(h, L"BUTTON", L"\u25B6", 0, 0, kPlay);
     g.next = ctl(h, L"BUTTON", L"\u23ED", 0, 0, kNext);
+    // the Windows 11 look shows pictures of the icon font; the other looks show the buttons' text
+    for (const auto& [button, picture] : {std::pair{g.previous, L'\xE892'}, std::pair{g.play, L'\xE768'}, std::pair{g.next, L'\xE893'}}) {
+        set_kind(button, Kind::flat);
+        set_glyph(button, picture);
+    }
     g.volume = ctl(h, TRACKBAR_CLASSW, L"", TBS_NOTICKS, 0, kVolumeId);
     SendMessageW(g.volume, TBM_SETRANGEMAX, TRUE, 100);
     SendMessageW(g.volume, TBM_SETPOS, TRUE, 80);
@@ -426,6 +432,15 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         tick();
         return 0;
+    case WM_DRAWITEM:
+        if (const auto* d = reinterpret_cast<const DRAWITEMSTRUCT*>(lp); d != nullptr && d->CtlID == kVideoId) {
+            FillRect(d->hDC, &d->rcItem, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+            if (g.player) {
+                (void)g.player->UpdateVideo(); // the picture of a paused film comes back over the black
+            }
+            return TRUE;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
     case WM_HSCROLL:
         if (reinterpret_cast<HWND>(lp) == g.seek) {
             const bool done = LOWORD(wp) == TB_ENDTRACK;

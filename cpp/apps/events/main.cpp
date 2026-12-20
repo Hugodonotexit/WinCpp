@@ -276,10 +276,10 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE: {
         const SIZE c = client(h);
         const int width = static_cast<int>(c.cx), height = static_cast<int>(c.cy);
-        const int top = px(32), low = height / 3;
-        place(g.channel, px(4), px(4), px(380), px(400));
-        place(g.level, px(390), px(4), px(190), px(200));
-        place(g.search, px(586), px(4), std::max(width - px(590), px(40)), px(24));
+        const int top = px(40), low = height / 3;
+        place(g.channel, px(8), px(6), px(380), px(400));
+        place(g.level, px(394), px(6), px(190), px(200));
+        place(g.search, px(590), px(6), std::max(width - px(598), px(40)), px(26));
         place(g.list, 0, top, width, height - top - low);
         place(g.message, 0, height - low, width, low);
         return 0;

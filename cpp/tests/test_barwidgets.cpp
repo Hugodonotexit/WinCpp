@@ -25,6 +25,8 @@ TEST_CASE("widget texts go to the bar and come back the same", "[barwidgets]") {
 
 TEST_CASE("a widgets file of another version or with bad lines is not trusted", "[barwidgets]") {
     CHECK(!barwidgets::parse(""));
+    // a line of spaces is no widget, when read as when written (found by the fuzzer)
+    CHECK(barwidgets::parse(std::string(barwidgets::kHead) + "a\n   \nb\n").value() == std::vector<std::string>{"a", "b"});
     CHECK(!barwidgets::parse("wincpp-bar-widgets 2\nCPU\n"));
     CHECK(!barwidgets::parse("CPU\n"));
     const auto back = barwidgets::parse("wincpp-bar-widgets 1\nok\r\n" + std::string(61, 'x') + "\nbad\x01line\n\nlast");

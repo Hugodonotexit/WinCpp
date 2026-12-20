@@ -48,9 +48,42 @@ void set_hot(HWND list, int row) {
     }
 }
 
+/// Under its last row the list draws a line at every column's end (the theme of Explorer does that). The room there
+/// is painted in the list's colour and taken out of what the list still has to draw.
+void clear_under_rows(HWND list) {
+    RECT all = {}, last = {};
+    GetClientRect(list, &all);
+    LONG top = 0;
+    if (const HWND header = reinterpret_cast<HWND>(SendMessageW(list, LVM_GETHEADER, 0, 0)); header != nullptr && IsWindowVisible(header) != FALSE) {
+        RECT head = {};
+        GetWindowRect(header, &head);
+        top = head.bottom - head.top;
+    }
+    const auto count = static_cast<int>(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0));
+    last.left = LVIR_BOUNDS;
+    if (count > 0 && SendMessageW(list, LVM_GETITEMRECT, static_cast<WPARAM>(count - 1), reinterpret_cast<LPARAM>(&last))) {
+        top = std::max(top, last.bottom);
+    }
+    const RECT under{all.left, top, all.right, all.bottom};
+    if (under.bottom <= under.top) {
+        return;
+    }
+    if (const HDC dc = GetDC(list); dc != nullptr) {
+        const auto back = static_cast<Colour>(SendMessageW(list, LVM_GETBKCOLOR, 0, 0));
+        fill(dc, under, back == CLR_NONE ? palette().bg : back);
+        ReleaseDC(list, dc);
+    }
+    ValidateRect(list, &under);
+}
+
 /// On the list: the row under the pointer is marked, as Windows 11 does it.
 LRESULT CALLBACK hot_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     switch (msg) {
+    case WM_PAINT:
+        if (is_fluent(current_style()) && (GetWindowLongPtrW(h, GWL_STYLE) & LVS_TYPEMASK) == LVS_REPORT) {
+            clear_under_rows(h);
+        }
+        break;
     case WM_MOUSEMOVE: {
         LVHITTESTINFO hit = {};
         hit.pt = {static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};

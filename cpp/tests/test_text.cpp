@@ -37,6 +37,12 @@ TEST_CASE("a language is found by its code", "[text]") {
     CHECK(lang_from_code("RU") == Lang::ru);
     CHECK(lang_from_code("ru-RU") == Lang::ru);
     CHECK(lang_from_code("en-AU") == Lang::en);
+    CHECK(lang_from_code("pt-BR") == Lang::pt);
+    CHECK(lang_from_code("zh-CN") == Lang::zh);
+    CHECK(lang_from_code("zh-Hans-SG") == Lang::zh);
+    CHECK(lang_from_code("zh-TW") == Lang::zh_TW);
+    CHECK(lang_from_code("zh-HK") == Lang::zh_TW);
+    CHECK(lang_from_code("zh-Hant-MO") == Lang::zh_TW);
     CHECK_FALSE(lang_from_code("xx").has_value());
     CHECK_FALSE(lang_from_code("").has_value());
 }

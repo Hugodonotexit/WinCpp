@@ -22,4 +22,13 @@ Place centered(int w, int h) noexcept;
 /// fit, room for one more button of `more` (the one that opens the rest) is kept at the end.
 std::size_t fitting(std::span<const int> widths, int available, int gap, int more) noexcept;
 
+/// The knob of a scroll bar a program draws itself: where it starts and how long it is, in a track `track` long,
+/// for `content` seen through `view` of it from `scroll` on. No knob (length 0) when all of it is in view.
+struct Knob {
+    int start = 0, length = 0;
+};
+Knob scroll_knob(int scroll, int content, int view, int track, int least) noexcept;
+/// The scroll position that puts the knob's start at `start`: what a drag of the knob asks for.
+int scroll_of_knob(int start, int content, int view, int track, int least) noexcept;
+
 } // namespace wincpp::ui

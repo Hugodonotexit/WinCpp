@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <iterator>
+
+#include <windows.h>
 
 #include <wincpp/files.h>
 #include <wincpp/text.h>
@@ -138,6 +141,15 @@ Result<void> save_config(const std::filesystem::path& path, const Config& config
 }
 
 void apply_configured_language() {
+    // WINCPP_LANG overrides the file for this process only, as WINCPP_STYLE does for the style: to look at a language
+    char forced[16] = {};
+    const DWORD n = GetEnvironmentVariableA("WINCPP_LANG", forced, static_cast<DWORD>(std::size(forced)));
+    if (n > 0 && n < std::size(forced)) {
+        if (const auto lang = lang_from_code(std::string_view(forced, n))) {
+            set_lang(*lang);
+            return;
+        }
+    }
     const auto config = load_config(config_path());
     if (!config) {
         return; // an unreadable settings file must not stop a program from starting: the Windows language stays

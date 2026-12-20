@@ -81,6 +81,22 @@ TEST_CASE("a window is centred and never larger than the screen allows", "[ui]")
         CHECK(fitting(buttons, -5, 8, 36) == 0);
         CHECK(fitting({}, 100, 8, 36) == 0);
     }
+    {
+        CHECK(scroll_knob(0, 300, 400, 200, 20).length == 0); // all in view: no knob
+        const Knob top = scroll_knob(0, 1000, 250, 200, 20);
+        CHECK(top.start == 0);
+        CHECK(top.length == 50); // a quarter is in view
+        const Knob end = scroll_knob(750, 1000, 250, 200, 20);
+        CHECK(end.start == 150);
+        CHECK(scroll_knob(9999, 1000, 250, 200, 20).start == 150); // past the end is the end
+        CHECK(scroll_knob(375, 1000, 250, 200, 20).start == 75);
+        CHECK(scroll_knob(0, 100000, 250, 200, 20).length == 20); // never shorter than can be caught
+        CHECK(scroll_of_knob(150, 1000, 250, 200, 20) == 750);
+        CHECK(scroll_of_knob(75, 1000, 250, 200, 20) == 375);
+        CHECK(scroll_of_knob(-40, 1000, 250, 200, 20) == 0);
+        CHECK(scroll_of_knob(900, 1000, 250, 200, 20) == 750);
+        CHECK(scroll_of_knob(10, 300, 400, 200, 20) == 0);
+    }
     CHECK(p.w == 560);
     CHECK(p.h == 500);
     CHECK(p.x == (1920 - 560) / 2);

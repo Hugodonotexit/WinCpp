@@ -6,4 +6,5 @@ foreach(name mft journal index)
     target_compile_options(fuzz-${name} PRIVATE /fsanitize=fuzzer)
     target_link_libraries(fuzz-${name} PRIVATE wincpp-common)
 endforeach()
-target_link_libraries(fuzz-index PRIVATE wincpp-launcher-core wincpp-update wincpp-taskbar-core) # the parsers of mods and histories ride along
+# the parsers of mods, histories, pins, desktop places, bar widgets and Boost profiles ride along
+target_link_libraries(fuzz-index PRIVATE wincpp-launcher-core wincpp-update wincpp-taskbar-core wincpp-desktop-core wincpp-taskmgr-core wincpp-settings-core)

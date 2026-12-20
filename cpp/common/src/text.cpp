@@ -1,6 +1,7 @@
 #include <wincpp/text.h>
 
 #include <atomic>
+#include <initializer_list>
 
 #include <windows.h>
 
@@ -44,7 +45,19 @@ std::optional<Lang> lang_from_code(std::string_view code) noexcept {
     if (const auto exact = find_code(code)) {
         return exact;
     }
-    return find_code(code.substr(0, code.find('-')));
+    const std::string_view language = code.substr(0, code.find('-'));
+    if (same_code(language, "zh")) {
+        // Hong Kong, Macao and every "Hant" locale write traditional characters, as Taiwan does
+        const std::string_view rest = code.substr(language.size());
+        for (const std::string_view mark : {"-TW", "-HK", "-MO", "-Hant"}) {
+            if (rest.size() >= mark.size() && same_code(rest.substr(0, mark.size()), mark)) {
+                if (const auto traditional = find_code("zh-TW")) {
+                    return traditional;
+                }
+            }
+        }
+    }
+    return find_code(language);
 }
 
 Lang system_lang() noexcept {

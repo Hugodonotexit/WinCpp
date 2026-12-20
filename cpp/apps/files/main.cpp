@@ -97,7 +97,9 @@ struct State {
     std::vector<HWND> tab_buttons;
     HWND plus = nullptr, tree = nullptr, refresh = nullptr, more = nullptr;
     HWND tools[std::size(kTools)] = {};
-    HMENU menu = nullptr, more_menu = nullptr; // the menu bar, and what the bar of commands has no button for
+    HMENU menu = nullptr;                          // the menu bar of the looks that have one
+    HMENU more_menus[std::size(kTools) + 1] = {}; // of the "more" button, by how many commands the bar shows
+    std::size_t shown_tools = std::size(kTools);
     bool bar = false;                          // the bar of commands is shown, not the menu
     std::vector<Node> nodes; // of the tree, by the node's number
     bool follow = false;     // the tree is still on its way down to the folder shown: a node is being read
@@ -317,6 +319,34 @@ std::vector<std::wstring> selected_paths() {
         }
     }
     return out;
+}
+
+/// The menu of the "more" button: the commands the bar has no room for, then those that never have a button.
+HMENU more_menu() {
+    const std::size_t shown = std::min(g.shown_tools, std::size(kTools));
+    HMENU& made = g.more_menus[shown];
+    if (made == nullptr) {
+        Menu rest;
+        for (std::size_t i = shown; i < std::size(kTools); ++i) {
+            rest.items.push_back({kTools[i].id, std::wstring(t(kTools[i].name))});
+        }
+        if (!rest.items.empty()) {
+            rest.items.push_back({0, {}});
+        }
+        for (const MenuItem& item : {MenuItem{kNewTab, std::wstring(t(Text::fm_m_new_tab)) + L"\tCtrl+T"}, MenuItem{kCloseTab, std::wstring(t(Text::fm_m_close_tab)) + L"\tCtrl+W"},
+                 MenuItem{kNewWindow, std::wstring(t(Text::fm_m_new_window)) + L"\tCtrl+N"}, MenuItem{0, {}}, MenuItem{kSelectAll, std::wstring(t(Text::fm_m_select_all)) + L"\tCtrl+A"},
+                 MenuItem{kCopyPath, std::wstring(t(Text::fm_m_copy_path)) + L"\tCtrl+Shift+C"}, MenuItem{kProperties, std::wstring(t(Text::fm_m_properties)) + L"\tAlt+Enter"},
+                 MenuItem{0, {}}, MenuItem{kHidden, std::wstring(t(Text::fm_m_hidden))}, MenuItem{0, {}}, MenuItem{kThisPc, std::wstring(t(Text::fm_this_pc))},
+                 MenuItem{kHome, std::wstring(t(Text::fm_m_home))}}) {
+            rest.items.push_back(item);
+        }
+        made = GetSubMenu(make_menu(std::span<const Menu>(&rest, 1)), 0); // the bar around it lives as long as the program
+    }
+    for (std::size_t i = shown; i < std::size(kTools); ++i) {
+        EnableMenuItem(made, kTools[i].id, MF_BYCOMMAND | (IsWindowEnabled(g.tools[i]) != FALSE ? MF_ENABLED : MF_GRAYED));
+    }
+    CheckMenuItem(made, kHidden, MF_BYCOMMAND | (g.show_hidden ? MF_CHECKED : MF_UNCHECKED));
+    return made;
 }
 
 /// A command that cannot act on what is selected is greyed in the bar.
@@ -977,14 +1007,12 @@ void command(UINT id) {
     case kMoreId: {
         RECT at = {};
         GetWindowRect(g.more, &at);
-        popup(g.more_menu, g.main, at.left, at.bottom + px(2));
+        popup(more_menu(), g.main, at.left, at.bottom + px(2));
         break;
     }
     case kHidden:
         g.show_hidden = !g.show_hidden;
-        for (const HMENU menu : {g.menu, g.more_menu}) {
-            CheckMenuItem(menu, kHidden, MF_BYCOMMAND | (g.show_hidden ? MF_CHECKED : MF_UNCHECKED));
-        }
+        CheckMenuItem(g.menu, kHidden, MF_BYCOMMAND | (g.show_hidden ? MF_CHECKED : MF_UNCHECKED));
         show_rows({});
         break;
     case kOpen:
@@ -1235,11 +1263,6 @@ void create(HWND h) {
             {kUp, std::wstring(t(Text::fm_m_up)) + L"\tBackspace"}, {0, {}}, {kThisPc, std::wstring(t(Text::fm_this_pc))}, {kHome, std::wstring(t(Text::fm_m_home))}}},
     };
     g.menu = make_menu(menus);
-    const Menu rest[] = {{L"", {{kNewTab, std::wstring(t(Text::fm_m_new_tab)) + L"\tCtrl+T"}, {kCloseTab, std::wstring(t(Text::fm_m_close_tab)) + L"\tCtrl+W"},
-        {kNewWindow, std::wstring(t(Text::fm_m_new_window)) + L"\tCtrl+N"}, {0, {}}, {kSelectAll, std::wstring(t(Text::fm_m_select_all)) + L"\tCtrl+A"},
-        {kCopyPath, std::wstring(t(Text::fm_m_copy_path)) + L"\tCtrl+Shift+C"}, {kProperties, std::wstring(t(Text::fm_m_properties)) + L"\tAlt+Enter"}, {0, {}},
-        {kHidden, std::wstring(t(Text::fm_m_hidden))}, {0, {}}, {kThisPc, std::wstring(t(Text::fm_this_pc))}, {kHome, std::wstring(t(Text::fm_m_home))}}}};
-    g.more_menu = GetSubMenu(make_menu(rest), 0); // the bar around it lives as long as the program
     g.back = ctl(h, L"BUTTON", L"\x2190", WS_TABSTOP, 0, kBackId);
     g.forward = ctl(h, L"BUTTON", L"\x2192", WS_TABSTOP, 0, kForwardId);
     g.up = ctl(h, L"BUTTON", L"\x2191", WS_TABSTOP, 0, kUpId);
@@ -1366,13 +1389,14 @@ void lay_out_fluent(int width, int height) {
     }
     place(g.address, x + px(8), strip + px(9), std::max(width - x - px(24) - filter, px(40)), px(26));
     place(g.filter, width - px(8) - filter, strip + px(9), filter, px(26));
-    // the commands that do not fit are left out: the right-click menu and the keys still have them
+    // the commands that do not fit go into the menu of the "more" button
     std::vector<int> widths;
     for (const HWND tool : g.tools) {
         widths.push_back(command_width(tool));
     }
     const int more = command_width(g.more), gap = px(2);
     const std::size_t shown = fitting(widths, width - px(16) - more - gap, gap, 0);
+    g.shown_tools = shown;
     x = px(8);
     for (std::size_t i = 0; i < std::size(g.tools); ++i) {
         ShowWindow(g.tools[i], i < shown ? SW_SHOW : SW_HIDE);

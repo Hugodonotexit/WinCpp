@@ -16,7 +16,11 @@
 #include "update.h"
 #include "barcore.h"
 
+#include <wincpp/barwidgets.h>
 #include <wincpp/fingerprint.h>
+#include "boost.h"
+#include "deskcore.h"
+#include "setnet.h"
 #include "modcore.h"
 #include "runcore.h"
 
@@ -88,6 +92,22 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (content::holds(text, "the") && !fingerprint::may_hold(fingerprint::make(content::searchable(text)), "the")) {
         std::abort();
     }
+    if (const auto widgets = barwidgets::parse(text)) {
+        if (widgets->size() > barwidgets::kMaxWidgets || barwidgets::parse(barwidgets::format(*widgets)) != widgets) {
+            std::abort();
+        }
+    }
+    if (const auto places = desktop::parse_places(text)) {
+        if (desktop::parse_places(desktop::format_places(*places)) != places) {
+            std::abort();
+        }
+    }
+    if (const auto profile = taskmgr::boost::parse_profile(text)) {
+        if (taskmgr::boost::parse_profile(taskmgr::boost::format_profile(*profile)) != profile) {
+            std::abort();
+        }
+    }
+    (void)settings::night_step(text);
     (void)update::parse_version(text);
     (void)update::unhex(text);
     if (const auto list = content::parse_list_request(text)) {

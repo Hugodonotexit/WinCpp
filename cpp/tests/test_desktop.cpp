@@ -126,6 +126,8 @@ TEST_CASE("places are kept for each arrangement of screens by itself", "[desktop
     CHECK(*back == layouts);
 
     CHECK(!parse_places(""));
+    // a path with bytes that are no UTF-8, or a control character, is no place
+    CHECK(parse_places("wincpp-desktop-places 1\nscreens 1x1\n0 1 1\t\xB7:2\n0 0 0\tc:\\a\x01\n").value().empty());
     CHECK(!parse_places("wincpp-desktop-places 2\nscreens 1x1\n0 1 1\tc:\\x\n"));
     // lines that are no place, a place before any "screens" line, a key that is none
     const auto partly = parse_places("wincpp-desktop-places 1\n0 1 1\tc:\\early\nscreens 4x3\r\n0 1 2\tC:\\Users\\me\\Desktop\\\xC3\x84.lnk\r\nx 1 1\tc:\\a\n0 -1 0\tc:\\b\n3 1\tc:\\c\n0 4 5\t\n"

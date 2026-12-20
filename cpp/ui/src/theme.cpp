@@ -35,6 +35,13 @@ Colour field_colour() {
     return is_light(current_style()) ? rgb(255, 255, 255) : mix(palette().bg, palette().text, 0.05F);
 }
 
+/// The face of a push button or a drop-down box in the Windows 11 look: lighter than the window in the light
+/// colours, as Windows has it, and a little off the window in the dark ones. `glow` is how far the pointer lit it.
+Colour control_face(float glow) {
+    const Palette& p = palette();
+    return is_light(current_style()) ? mix(rgb(253, 253, 253), p.text, glow * 0.5F) : mix(p.bg, p.text, 0.06F + glow * 0.6F);
+}
+
 HBRUSH field_brush() {
     static wil::unique_hbrush made;
     static Colour of = 0;
@@ -45,12 +52,15 @@ HBRUSH field_brush() {
     return made.get();
 }
 
+std::wstring class_of(HWND h);
+
 /// A text box in the Windows 11 look: a soft edge, and a line under it that takes the accent colour with the focus.
 LRESULT CALLBACK field_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (!is_fluent(current_style())) {
         return DefSubclassProc(h, msg, wp, lp);
     }
-    const bool one_line = (GetWindowLongPtrW(h, GWL_STYLE) & ES_MULTILINE) == 0;
+    const bool list_box = class_of(h) == L"listbox";
+    const bool one_line = !list_box && (GetWindowLongPtrW(h, GWL_STYLE) & ES_MULTILINE) == 0;
     if (msg == WM_NCCALCSIZE && one_line) {
         // a one-line box does not centre its text: the room it has too much goes to the frame, half above and half below
         const LRESULT result = DefSubclassProc(h, msg, wp, lp);
@@ -84,8 +94,19 @@ LRESULT CALLBACK field_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DW
         GetWindowRect(h, &r);
         if (const HDC dc = GetWindowDC(h); dc != nullptr) {
             const Palette& p = palette();
-            const Colour soft = mix(p.bg, p.text, 0.12F), inside = field_colour();
+            // a box that is only read, and a list, have the window's colour inside and no line under them
+            const bool written = !list_box && (GetWindowLongPtrW(h, GWL_STYLE) & ES_READONLY) == 0;
+            const Colour soft = mix(p.bg, p.text, 0.12F), inside = written ? field_colour() : p.bg;
             const wil::unique_hbrush outer(CreateSolidBrush(soft)), inner(CreateSolidBrush(inside));
+            if (!one_line) { // only the edge: a scroll bar may stand beside the text
+                OffsetRect(&r, -r.left, -r.top);
+                RECT ring = r;
+                InflateRect(&ring, -1, -1);
+                FrameRect(dc, &ring, inner.get());
+                FrameRect(dc, &r, outer.get());
+                ReleaseDC(h, dc);
+                return result;
+            }
             RECT text_area{};
             GetClientRect(h, &text_area);
             MapWindowPoints(h, nullptr, reinterpret_cast<POINT*>(&text_area), 2);
@@ -94,10 +115,12 @@ LRESULT CALLBACK field_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DW
             ExcludeClipRect(dc, text_area.left, text_area.top, text_area.right, text_area.bottom);
             FillRect(dc, &r, inner.get()); // all that is not text: the edge and the room around the line
             FrameRect(dc, &r, outer.get());
-            const bool focused = GetFocus() == h;
-            const wil::unique_hbrush under(CreateSolidBrush(focused ? p.accent : mix(p.bg, p.text, 0.45F)));
-            const RECT line{r.left, r.bottom - (focused ? 2 : 1), r.right, r.bottom};
-            FillRect(dc, &line, under.get());
+            if (written) {
+                const bool focused = GetFocus() == h;
+                const wil::unique_hbrush under(CreateSolidBrush(focused ? p.accent : mix(p.bg, p.text, 0.45F)));
+                const RECT line{r.left, r.bottom - (focused ? 2 : 1), r.right, r.bottom};
+                FillRect(dc, &line, under.get());
+            }
             ReleaseDC(h, dc);
         }
         return result;
@@ -191,16 +214,95 @@ LRESULT CALLBACK header_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, D
     return DefSubclassProc(h, msg, wp, lp);
 }
 
+/// A drop-down box in the Windows 11 look: drawn like a button, with a chevron at its end. The list it drops is Windows' own.
+LRESULT CALLBACK combo_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (!is_fluent(current_style()) || (GetWindowLongPtrW(h, GWL_STYLE) & 3) != CBS_DROPDOWNLIST) {
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT paint = {};
+        const HDC dc = BeginPaint(h, &paint);
+        RECT r = {};
+        GetClientRect(h, &r);
+        const Palette& p = palette();
+        fill(dc, r, p.bg);
+        const bool open = SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0) != 0;
+        round_rect(dc, r, px(8), control_face(open ? 0.05f : 0.0f), GetFocus() == h ? p.accent : mix(p.bg, p.text, 0.12f));
+        const auto font = reinterpret_cast<HFONT>(SendMessageW(h, WM_GETFONT, 0, 0));
+        const auto old = wil::SelectObject(dc, font != nullptr ? font : ui_font());
+        const Colour ink = IsWindowEnabled(h) != FALSE ? p.text : mix(p.bg, p.text, 0.38f);
+        label(dc, text(h), RECT{r.left + px(10), r.top, r.right - px(30), r.bottom}, ink, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+        glyph(dc, L"\uE70D", RECT{r.right - px(30), r.top, r.right - px(6), r.bottom}, p.dim, 7);
+        EndPaint(h, &paint);
+        return 0;
+    }
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+    case WM_ENABLE:
+    case WM_KEYDOWN:
+    case WM_MOUSEWHEEL:
+    case WM_LBUTTONUP:
+    case WM_COMMAND:
+    case WM_CAPTURECHANGED:
+    case CB_SETCURSEL:
+    case CB_SHOWDROPDOWN: {
+        const LRESULT result = DefSubclassProc(h, msg, wp, lp); // the box draws some of these changes past WM_PAINT
+        InvalidateRect(h, nullptr, FALSE);
+        return result;
+    }
+    default:
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+}
+
+/// A slider draws only where its knob was and is; ours is rounder than Windows', so all of it is drawn each time.
+LRESULT CALLBACK slider_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_PAINT && is_fluent(current_style())) {
+        InvalidateRect(h, nullptr, FALSE);
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
+/// The tree draws an edge of Windows' around its scroll bar even without an edge of its own: in the Windows 11 look
+/// the frame is left to Windows, which draws the scroll bars and nothing else.
+LRESULT CALLBACK tree_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_NCPAINT && is_fluent(current_style())) {
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 BOOL CALLBACK style_child(HWND h, LPARAM) {
     const Palette& p = palette();
     const std::wstring cls = class_of(h);
     const bool light = is_light(current_style());
-    const wchar_t* theme = light ? L"Explorer" : (cls == L"edit" || cls == L"combobox" ? L"DarkMode_CFD" : L"DarkMode_Explorer");
+    // a box of many lines takes the list's theme: that one has dark scroll bars
+    const bool many_lines = cls == L"edit" && (GetWindowLongPtrW(h, GWL_STYLE) & ES_MULTILINE) != 0;
+    const wchar_t* theme = light ? L"Explorer" : ((cls == L"edit" && !many_lines) || cls == L"combobox" ? L"DarkMode_CFD" : L"DarkMode_Explorer");
     SetWindowTheme(h, theme, nullptr);
     if (cls == L"richedit50w") {
         colour_richedit(h);
     }
-    if (cls == L"edit" && ((GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) != 0 || (GetWindowLongPtrW(h, GWL_STYLE) & WS_BORDER) != 0)) {
+    if (cls == L"combobox") {
+        // the box is as high as a text box in the Windows 11 look; the height Windows gave it comes back in the others
+        static constexpr wchar_t kHeightProp[] = L"wincpp-height";
+        if (GetPropW(h, kHeightProp) == nullptr) {
+            SetPropW(h, kHeightProp, reinterpret_cast<HANDLE>(SendMessageW(h, CB_GETITEMHEIGHT, static_cast<WPARAM>(-1), 0) + 1));
+        }
+        const auto own = static_cast<LPARAM>(reinterpret_cast<INT_PTR>(GetPropW(h, kHeightProp)) - 1);
+        SendMessageW(h, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), is_fluent(current_style()) ? std::max<LPARAM>(own, px(20)) : own);
+        SetWindowSubclass(h, combo_proc, 4, 0);
+    }
+    if (cls == L"msctls_trackbar32") {
+        SetWindowSubclass(h, slider_proc, 5, 0);
+    }
+    if (cls == L"systreeview32") {
+        SetWindowSubclass(h, tree_proc, 6, 0);
+    }
+    if ((cls == L"edit" || cls == L"listbox") && ((GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) != 0 || (GetWindowLongPtrW(h, GWL_STYLE) & WS_BORDER) != 0)) {
         SetWindowSubclass(h, field_proc, 3, 0);
         SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED); // the look decides where the text sits
     }
@@ -440,7 +542,7 @@ void draw_fluent_button(const NMCUSTOMDRAW& c, HWND h, Kind kind, bool pressed, 
     default: {
         fill(c.hdc, rc, p.bg);
         const Colour edge = (c.uItemState & CDIS_FOCUS) != 0 ? p.accent : tint(0.12f);
-        round_rect(c.hdc, rc, radius, tint(0.06f + glow * 0.6f), edge);
+        round_rect(c.hdc, rc, radius, control_face(glow), edge);
         label(c.hdc, caption, rc, pressed ? mix(p.text, p.bg, 0.25f) : p.text, DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         if (active) {
             const int middle = (rc.left + rc.right) / 2;
@@ -569,11 +671,42 @@ std::optional<LRESULT> draw_tree(const NMTVCUSTOMDRAW& c) {
     }
     const int indent = static_cast<int>(SendMessageW(tree, TVM_GETINDENT, 0, 0));
     if (facts.cChildren != 0) {
-        glyph(c.nmcd.hdc, (facts.state & TVIS_EXPANDED) != 0 ? L"\uE70D" : L"\uE76C", RECT{words.left - indent, row.top, words.left, row.bottom}, p.dim, 6);
+        glyph(c.nmcd.hdc, (facts.state & TVIS_EXPANDED) != 0 ? L"\uE70D" : L"\uE76C", RECT{words.left - indent + px(3), row.top, words.left + px(3), row.bottom}, p.dim, 6);
     }
     const auto old = wil::SelectObject(c.nmcd.hdc, reinterpret_cast<HFONT>(SendMessageW(tree, WM_GETFONT, 0, 0)));
     label(c.nmcd.hdc, facts.pszText != nullptr ? facts.pszText : name, RECT{words.left + px(2), row.top, row.right - px(8), row.bottom}, p.text, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
     return CDRF_SKIPDEFAULT;
+}
+
+/// A slider in the Windows 11 look: a thin rounded track, filled with the accent colour up to a round knob.
+std::optional<LRESULT> draw_slider(const NMCUSTOMDRAW& c) {
+    const HWND bar = c.hdr.hwndFrom;
+    if (!is_fluent(current_style()) || class_of(bar) != L"msctls_trackbar32" || (GetWindowLongPtrW(bar, GWL_STYLE) & TBS_VERT) != 0) {
+        return std::nullopt;
+    }
+    if (c.dwDrawStage == CDDS_PREPAINT) {
+        return CDRF_NOTIFYITEMDRAW;
+    }
+    if (c.dwDrawStage != CDDS_ITEMPREPAINT) {
+        return std::nullopt;
+    }
+    const Palette& p = palette();
+    RECT knob = {}, track = {};
+    SendMessageW(bar, TBM_GETTHUMBRECT, 0, reinterpret_cast<LPARAM>(&knob));
+    SendMessageW(bar, TBM_GETCHANNELRECT, 0, reinterpret_cast<LPARAM>(&track));
+    const int centre = (knob.left + knob.right) / 2, middle = (knob.top + knob.bottom) / 2;
+    if (c.dwItemSpec == TBCD_CHANNEL) {
+        round_rect(c.hdc, RECT{track.left, middle - px(2), track.right, middle + px(2)}, px(4), mix(p.bg, p.text, 0.3f));
+        if (centre - track.left >= px(4)) {
+            round_rect(c.hdc, RECT{track.left, middle - px(2), centre, middle + px(2)}, px(4), p.accent);
+        }
+    } else if (c.dwItemSpec == TBCD_THUMB) {
+        const int half = px(9), dot = (c.uItemState & (CDIS_HOT | CDIS_SELECTED)) != 0 ? px(6) : px(5);
+        round_rect(c.hdc, RECT{centre - half, middle - half, centre + half, middle + half}, half * 2, is_light(current_style()) ? rgb(255, 255, 255) : rgb(69, 69, 69),
+            mix(p.bg, p.text, 0.16f));
+        round_rect(c.hdc, RECT{centre - dot, middle - dot, centre + dot, middle + dot}, dot * 2, p.accent);
+    }
+    return CDRF_SKIPDEFAULT; // no ticks
 }
 
 constexpr wchar_t kPaintsItself[] = L"WinCppPaintsItself";
@@ -637,6 +770,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, D
     case WM_NOTIFY:
         if (const auto* n = reinterpret_cast<const NMHDR*>(lp); n != nullptr && n->code == NM_CUSTOMDRAW) {
             if (const auto done = draw_button(*reinterpret_cast<const NMCUSTOMDRAW*>(lp))) {
+                return *done;
+            }
+            if (const auto done = draw_slider(*reinterpret_cast<const NMCUSTOMDRAW*>(lp))) {
                 return *done;
             }
             if (const auto done = draw_tree(*reinterpret_cast<const NMTVCUSTOMDRAW*>(lp))) {

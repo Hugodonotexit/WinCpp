@@ -96,7 +96,11 @@ struct Language {
     const char* code;
     const wchar_t* name; // in the language itself
 };
-constexpr Language kLanguages[] = {{"en", L"English"}, {"ru", L"\x0420\x0443\x0441\x0441\x043A\x0438\x0439"}};
+// every language of common/lang, under the name it has in that language
+constexpr Language kLanguages[] = {{"en", L"English"}, {"cs", L"\u010Ce\u0161tina"}, {"de", L"Deutsch"}, {"es", L"Espa\u00F1ol"}, {"fr", L"Fran\u00E7ais"},
+    {"pt", L"Portugu\u00EAs"}, {"tr", L"T\u00FCrk\u00E7e"}, {"ru", L"\u0420\u0443\u0441\u0441\u043A\u0438\u0439"}, {"ja", L"\u65E5\u672C\u8A9E"},
+    {"ko", L"\uD55C\uAD6D\uC5B4"}, {"zh", L"\u7B80\u4F53\u4E2D\u6587"}, {"zh-TW", L"\u7E41\u9AD4\u4E2D\u6587"}};
+static_assert(std::size(kLanguages) == kLangCount, "a language of common/lang is missing from the Settings menu");
 
 struct PageInfo {
     st::Page page;
@@ -1095,7 +1099,7 @@ std::string language_code() {
             return *code;
         }
     }
-    return current_lang() == Lang::ru ? "ru" : "en";
+    return std::string(kLangCodes[static_cast<std::size_t>(current_lang())]);
 }
 
 livewall::Choice video_choice() {

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <wincpp/text.h>
+#include <wincpp/ui/place.h>
 #include <wincpp/ui/ui.h>
 
 #include <windowsx.h>
@@ -23,6 +24,8 @@ struct View {
     std::optional<std::size_t> focus; // picked with the keys
     bool tracking = false;            // WM_MOUSELEAVE was asked for
     std::optional<std::size_t> drag;  // the slider row held with the mouse
+    std::optional<int> bar_drag;      // the scroll knob is held: how far under its top
+    bool bar_hot = false;             // the pointer is over the scroll bar
 };
 View g;
 
@@ -48,6 +51,30 @@ int view_height(HWND h) {
 
 void fix_scroll(HWND h) {
     g.scroll = clamp_scroll(g.scroll, content_height(g.rows), view_height(h));
+}
+
+/// The scroll bar: a thin knob at the right edge, as Windows 11 draws it. Its track in physical pixels, top and bottom.
+std::pair<int, int> bar_track(HWND h) {
+    return {px(6), std::max(static_cast<int>(client(h).cy) - px(6), px(6))};
+}
+
+/// The knob in the track's own pixels; the page and what is seen of it are counted in physical pixels too.
+Knob bar_knob(HWND h) {
+    const auto [top, bottom] = bar_track(h);
+    return scroll_knob(px(g.scroll), px(content_height(g.rows)), px(view_height(h)), bottom - top, px(28));
+}
+
+bool over_bar(HWND h, int x) {
+    return x >= static_cast<int>(client(h).cx) - px(16) && bar_knob(h).length > 0;
+}
+
+/// The knob's top goes to `y` (physical, in the view).
+void bar_to(HWND h, int y) {
+    const auto [top, bottom] = bar_track(h);
+    g.scroll = logical(scroll_of_knob(y - top, px(content_height(g.rows)), px(view_height(h)), bottom - top, px(28)));
+    fix_scroll(h);
+    g.hover.reset();
+    InvalidateRect(h, nullptr, FALSE);
 }
 
 /// A row's rectangle in physical pixels.
@@ -177,6 +204,11 @@ void paint(HWND h, HDC dc, const RECT& area) {
         label(dc, value, {value_right - value_width, r.top, value_right, r.bottom}, row.kind == RowKind::toggle && fluent ? ink : p.dim, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
         label(dc, row.label, {r.left + side, r.top, value_right - value_width - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
     }
+    if (const Knob knob = bar_knob(h); knob.length > 0) { // thin until the pointer comes near
+        const bool wide = g.bar_hot || g.bar_drag.has_value();
+        const int thick = px(wide ? 6 : 3), x = area.right - px(wide ? 10 : 8), y = area.top + bar_track(h).first + knob.start;
+        round_rect(dc, RECT{x, y, x + thick, y + knob.length}, thick, mix(p.bg, p.text, wide ? 0.5F : 0.35F));
+    }
 }
 
 std::optional<std::size_t> row_under(int y_physical) {
@@ -227,6 +259,14 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             drag_to(h, GET_X_LPARAM(lp));
             return 0;
         }
+        if (g.bar_drag) {
+            bar_to(h, GET_Y_LPARAM(lp) - *g.bar_drag);
+            return 0;
+        }
+        if (const bool hot = over_bar(h, GET_X_LPARAM(lp)); hot != g.bar_hot) {
+            g.bar_hot = hot;
+            InvalidateRect(h, nullptr, FALSE);
+        }
         const auto now = row_under(GET_Y_LPARAM(lp));
         if (now != g.hover) {
             g.hover = now;
@@ -236,11 +276,21 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSELEAVE:
         g.tracking = false;
+        g.bar_hot = false;
         g.hover.reset();
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_LBUTTONDOWN:
         SetFocus(h);
+        if (over_bar(h, GET_X_LPARAM(lp))) {
+            const Knob knob = bar_knob(h);
+            const int in_track = GET_Y_LPARAM(lp) - bar_track(h).first;
+            // on the knob: it follows the pointer from where it was caught; beside it: its middle jumps to the pointer
+            g.bar_drag = in_track >= knob.start && in_track < knob.start + knob.length ? in_track - knob.start : knob.length / 2;
+            SetCapture(h);
+            bar_to(h, GET_Y_LPARAM(lp) - *g.bar_drag);
+            return 0;
+        }
         if (const auto row = row_under(GET_Y_LPARAM(lp)); row && g.rows[*row].kind == RowKind::slider) {
             const auto [left, right] = track_of(row_rect(h, *row));
             if (GET_X_LPARAM(lp) >= left - px(10) && GET_X_LPARAM(lp) <= right + px(10)) {
@@ -252,7 +302,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_LBUTTONUP:
-        if (g.drag) {
+        if (g.drag || g.bar_drag) {
             ReleaseCapture(); // WM_CAPTURECHANGED ends the drag
         } else if (const auto row = row_under(GET_Y_LPARAM(lp))) {
             click(h, *row);
@@ -260,6 +310,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_CAPTURECHANGED:
         g.drag.reset();
+        g.bar_drag.reset();
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_MOUSEWHEEL:

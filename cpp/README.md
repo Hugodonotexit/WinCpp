@@ -5,10 +5,11 @@ The C++ rewrite of WinRust, built next to the Rust tree until it replaces it. So
 | Path | What |
 |---|---|
 | `common/` | `wincpp-common`: texts, settings file, registry, services, processes, change journal, MFT reader, treemap layout |
-| `common/lang/` | one file per language; `en.txt` is the reference |
+| `common/lang/` | one file per language (12: en, ru, cs, de, es, fr, ja, ko, pt, tr, zh, zh-TW); `en.txt` is the reference |
 | `common/res/icons/` | one icon per program (`<name>.ico` for `wincpp-<name>`); `cmake/wincpp.cmake` puts it into the exe, and every window shows it |
 | `ui/` | `wincpp-ui`: the style from the settings file, window and control helpers, the theme every window is painted in, and `gpu.h`: a canvas drawn by the graphics card (Direct2D on Direct3D 11), so far used by the desktop. With no style named in the settings file the windows take the Windows 11 look (`win11-dark` or `win11-light`, as Windows' apps are set) with Windows' accent colour |
-| `installer/` | `wincpp-installer`: install and uninstall through the journal, WinRust detection, restore point |
+| `installer/` | `wincpp-installer`: install and uninstall through the journal, WinRust detection, restore point. It installs the exes that lie next to it |
+| `setup/` | `wincpp-setup` (in `build\<preset>\setup`): the same installer with every program inside it, one file to hand out. It unpacks the chosen programs to `%ProgramFiles%\WinCpp\setup-payload`, installs them and removes that folder. Not built by the sanitizer and analysis presets |
 | `apps/du/` | `wincpp-du`: the biggest folders and files of an NTFS drive, on the command line |
 | `apps/diskmap/` | `wincpp-diskmap`: the same as a treemap window |
 | `apps/photo/` | `wincpp-photo`: picture viewer (WIC decoder, GDI window) |
@@ -77,6 +78,8 @@ before; `uninstall` plays it back.
 
 - A user-visible text gets a key in `common/lang/en.txt` and a line in every other language file. The build fails on a
   missing key or on `{N}` arguments that differ from English. In code: `t(Text::key)`, `tf<Text::key>(args...)`.
+  A new language is one more file there plus a line in `kLanguages` of `apps/settings/main.cpp` (a `static_assert` says so).
+  `WINCPP_LANG=ja` shows one process in a language without changing the saved one, as `WINCPP_STYLE` does for the style.
 - Every shared file format (settings, journal) carries a version; a program that meets another version stops with a
   message instead of guessing.
 - A change to Windows goes through `journal::Journal`, which writes the old state down before the change.
