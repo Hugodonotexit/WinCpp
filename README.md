@@ -44,6 +44,21 @@ uninstall that first.
 Twelve languages: English, Čeština, Deutsch, Español, Français, Português, Türkçe, Русский, 日本語, 한국어, 简体中文, 繁體中文.
 With no style chosen the windows take the Windows 11 look, light or dark as Windows is set, with your accent colour.
 
+## How fast
+
+One-off measurements on one machine (Ryzen 9 9950X3D, 32 GB, SATA SSD with NTFS, Windows 11 build 26340,
+WinCpp 0.2.0). Treat them as orders of magnitude, not lab numbers.
+
+![Benchmark: Windows compared with WinCpp](docs/benchmark.svg)
+
+| What | Windows | WinCpp | Difference | How it was measured |
+|---|---:|---:|---:|---|
+| Find a file name on all of C: | 39,101 ms | 56 ms | 698× | `dir /s /b C:\*notepad*` against `wincpp-search notepad`. The first `dir` run, before Windows had the folders in memory, took 107 s. `wincpp-search` asks its index server, which stays in memory (about 150 MB here) |
+| Open a folder window | 351 ms | 105 ms | 3.3× | From starting `explorer.exe C:\Windows` or `wincpp-files C:\Windows` until the new window is on screen and answers; 12 runs each |
+| Pack 5,000 files into a ZIP | 2.8 s | 0.9 s | 3.0× | 5,000 text files, 25 MB together. Windows: its "Compressed (zipped) folder". WinCpp: the command its file manager runs, which is `tar.exe` as Windows ships it |
+
+The middle run of each is shown.
+
 ## Install
 
 1. Download `WinCpp.exe` from the [latest release](https://github.com/Hugodonotexit/WinCpp/releases/latest) and

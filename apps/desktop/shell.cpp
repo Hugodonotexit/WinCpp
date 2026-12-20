@@ -239,8 +239,15 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     if (!only || GetLastError() == ERROR_ALREADY_EXISTS) {
         return 0;
     }
-    // started while Explorer is not the shell (this program was restarted): straight to guarding
-    bool ours = explorer_is_shell() ? take_over() : true;
+    // Neither desktop is there: Explorer was started a moment ago and is not the shell yet. The installer does that
+    // when it replaces this program: it asks Explorer back, then starts the new copy. Guarding at once would find
+    // Explorer "back" a second later and leave it the shell for good, so it is waited for and then replaced as at
+    // sign-in.
+    for (int i = 0; i < 150 && !explorer_is_shell() && our_desktop() == nullptr; ++i) {
+        Sleep(100);
+    }
+    // started while Explorer is not the shell and our desktop is up (this program was restarted): straight to guarding
+    bool ours = explorer_is_shell() ? take_over() : our_desktop() != nullptr;
     wil::unique_process_handle guarding = start_guard();
     unsigned looks = 0; // at Explorer's place, two seconds apart
     for (int missing = 0;;) {
