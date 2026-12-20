@@ -24,26 +24,6 @@ jobs:
           path: |
             build/release/setup/WinCpp.exe
             build/release/setup/wincpp-setup.exe
-            build/release/bin/wincpp-installer.exe
-            build/release/bin/wincpp-du.exe
-            build/release/bin/wincpp-diskmap.exe
-            build/release/bin/wincpp-purge.exe
-            build/release/bin/wincpp-debloat.exe
-            build/release/bin/wincpp-calc.exe
-            build/release/bin/wincpp-notepad.exe
-            build/release/bin/wincpp-regedit.exe
-            build/release/bin/wincpp-events.exe
-            build/release/bin/wincpp-files.exe
-            build/release/bin/wincpp-taskbar.exe
-            build/release/bin/wincpp-desktop.exe
-            build/release/bin/wincpp-dock.exe
-            build/release/bin/wincpp-shell.exe
-            build/release/bin/wincpp-devices.exe
-            build/release/bin/wincpp-notify.exe
-            build/release/bin/wincpp-player.exe
-            build/release/bin/wincpp-disks.exe
-            build/release/bin/wincpp-taskmgr.exe
-            build/release/bin/wincpp-settings.exe
-            build/release/bin/wincpp-search.exe
-            build/release/bin/wincpp-launcher.exe
-            build/release/bin/wincpp-photo.exe
+            build/release/bin/wincpp-*.exe
+            !build/release/bin/wincpp-sign.exe
+            !build/release/bin/wincpp-tests.exe

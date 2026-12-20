@@ -9,9 +9,11 @@ function(wincpp_target_defaults tgt)
         if(WINCPP_ASAN OR WINCPP_FUZZ)
             target_compile_options(${tgt} PRIVATE /fsanitize=address)
             # The vcpkg libraries (Catch2) are built without ASan, and the linker refuses to mix annotated and
-            # plain std::vector / std::string. shortcut: no container-overflow checks; heap, stack and
-            # use-after-free checks stay. Build the dependencies with ASan (a custom triplet) to get them back.
-            target_compile_definitions(${tgt} PRIVATE _DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION)
+            # plain std::vector / std::string / std::optional. shortcut: no container-overflow checks; heap, stack
+            # and use-after-free checks stay. Build the dependencies with ASan (a custom triplet) to get them back.
+            # _DISABLE_STL_ANNOTATION covers what newer compilers annotate (optional since MSVC 14.5x); the single
+            # ones are for the compilers that do not know it.
+            target_compile_definitions(${tgt} PRIVATE _DISABLE_STL_ANNOTATION _DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION _DISABLE_OPTIONAL_ANNOTATION)
         endif()
     endif()
 endfunction()
