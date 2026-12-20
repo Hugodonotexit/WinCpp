@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.25)
 project(WinCpp VERSION 0.2.0 LANGUAGES CXX RC)
 
+# The release build is optimised as a whole program: the linker sees every function of ours and inlines across
+# the libraries. /Ob3 inlines more, /Gw and /Gy let the linker drop and fold what nothing uses.
+if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT WINCPP_ASAN AND NOT WINCPP_FUZZ AND NOT WINCPP_ANALYZE)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    string(REPLACE "/Ob2" "/Ob3" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+    add_compile_options(/Gw /Gy)
+    add_link_options(/OPT:REF /OPT:ICF)
+endif()
+
 option(WINCPP_TESTS "Build the unit tests" ON)
 option(WINCPP_ASAN "Build with AddressSanitizer" OFF)
 option(WINCPP_ANALYZE "Run the MSVC static analyzer (/analyze)" OFF)

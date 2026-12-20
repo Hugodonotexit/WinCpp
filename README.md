@@ -47,15 +47,16 @@ With no style chosen the windows take the Windows 11 look, light or dark as Wind
 ## How fast
 
 One-off measurements on one machine (Ryzen 9 9950X3D, 32 GB, SATA SSD with NTFS, Windows 11 build 26340,
-WinCpp 0.2.0). Treat them as orders of magnitude, not lab numbers.
+WinCpp built from `main`). Treat them as orders of magnitude, not lab numbers.
 
 ![Benchmark: Windows compared with WinCpp](docs/benchmark.svg)
 
 | What | Windows | WinCpp | Difference | How it was measured |
 |---|---:|---:|---:|---|
-| Find a file name on all of C: | 39,101 ms | 56 ms | 698× | `dir /s /b C:\*notepad*` against `wincpp-search notepad`. The first `dir` run, before Windows had the folders in memory, took 107 s. `wincpp-search` asks its index server, which stays in memory (about 150 MB here) |
-| Open a folder window | 351 ms | 105 ms | 3.3× | From starting `explorer.exe C:\Windows` or `wincpp-files C:\Windows` until the new window is on screen and answers; 12 runs each |
+| Find a file name on all of C: | 39,101 ms | 33 ms | 1,185× | `dir /s /b C:\*notepad*` against `wincpp-search notepad`, which searched three drives. The first `dir` run, before Windows had the folders in memory, took 107 s. `wincpp-search` asks its index servers, which stay in memory (about 150 MB here) |
+| Open a folder window | 351 ms | 63 ms | 5.6× | From starting `explorer.exe C:\Windows` (with Explorer already running as the shell) or `wincpp-files C:\Windows` until the new window is on screen and answers; 12 and 15 runs |
 | Pack 5,000 files into a ZIP | 2.8 s | 0.9 s | 3.0× | 5,000 text files, 25 MB together. Windows: its "Compressed (zipped) folder". WinCpp: the command its file manager runs, which is `tar.exe` as Windows ships it |
+| Shell memory | 205 MB | 118 MB | 1.7× | Private working set after about twenty minutes as the shell. Windows: `explorer.exe`. WinCpp: taskbar, desktop and shell (78 MB) plus `ShellAppRuntime.exe` (41 MB), the host of Windows that WinCpp starts so that Store apps open without Explorer |
 
 The middle run of each is shown.
 

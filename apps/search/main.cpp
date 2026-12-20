@@ -4,8 +4,10 @@
 // wincpp-search --serve-all [--allow SID] is the server of every fixed NTFS drive; the installed SYSTEM task runs this
 // shortcut: inside files nothing is remembered between searches, so every search reads the files again.
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <windows.h>
@@ -70,12 +72,28 @@ int ask_all(const std::wstring& typed, std::size_t top) {
     std::size_t total = 0, answered = 0;
     bool failed = false;
     const DWORD drives = GetLogicalDrives();
+    // every drive is asked at the same time: each has a server of its own, and the answer takes as long as the
+    // slowest of them, not as all of them together
+    std::vector<wchar_t> letters;
     for (wchar_t drive = L'A'; drive <= L'Z'; ++drive) {
-        if ((drives & (1U << (drive - L'A'))) == 0) {
-            continue;
+        if ((drives & (1U << (drive - L'A'))) != 0) {
+            letters.push_back(drive);
         }
-        // only a pipe of the system or an administrator: any user can make a pipe of this name while no server runs
-        const auto reply = pipe::ask(pipe::search_pipe(drive), pipe::Frame{pipe::Kind::search, question}, true);
+    }
+    std::vector<Result<std::optional<pipe::Frame>>> replies(letters.size(), std::optional<pipe::Frame>());
+    {
+        std::vector<std::jthread> asking;
+        for (std::size_t i = 1; i < letters.size(); ++i) {
+            // only a pipe of the system or an administrator: any user can make a pipe of this name while no server runs
+            asking.emplace_back([&, i] { replies[i] = pipe::ask(pipe::search_pipe(letters[i]), pipe::Frame{pipe::Kind::search, question}, true); });
+        }
+        if (!letters.empty()) {
+            replies[0] = pipe::ask(pipe::search_pipe(letters[0]), pipe::Frame{pipe::Kind::search, question}, true);
+        }
+    } // joined here
+    for (std::size_t i = 0; i < letters.size(); ++i) {
+        const wchar_t drive = letters[i];
+        const auto& reply = replies[i];
         if (!reply) {
             write_err(tf<Text::search_drive_failed>(drive, reply.error().message) + L"\n");
             failed = true;

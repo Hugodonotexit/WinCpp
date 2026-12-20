@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -133,6 +134,7 @@ struct State {
     std::vector<HWND> tab_buttons;
     HWND plus = nullptr, tree = nullptr, refresh = nullptr, more = nullptr, places = nullptr;
     std::vector<SideRow> places_known, side_rows; // the folders every user has; the panel's rows
+    std::future<std::vector<SideRow>> early;      // places_known on its way: read while the window is made
     std::vector<std::wstring> bookmarks;          // the folders the user pinned
     bool bookmarks_readable = true;               // false: a file of another version lies there, and is left alone
     std::vector<Disk> disks;
@@ -947,7 +949,10 @@ void load_bookmarks() {
 }
 
 /// The folders every user has, read once: their names come from Windows in the user's language.
-void find_places() {
+/// The known folders of the side panel with the names Windows shows for them. Asked from the shell, which takes
+/// a quarter of the program's start: read_early() does it beside the making of the window.
+std::vector<SideRow> read_places() {
+    std::vector<SideRow> out;
     struct Known {
         const KNOWNFOLDERID* id;
         wchar_t glyph;
@@ -964,9 +969,34 @@ void find_places() {
         if (!home) {
             SHGetFileInfoW(path.get(), 0, &info, sizeof(info), SHGFI_DISPLAYNAME);
         }
-        g.places_known.push_back({SideRow::Kind::place, home ? std::wstring(t(Text::fm_m_home)) : info.szDisplayName[0] != 0 ? std::wstring(info.szDisplayName) : std::wstring(fm::leaf_of(path.get())),
+        out.push_back({SideRow::Kind::place, home ? std::wstring(t(Text::fm_m_home)) : info.szDisplayName[0] != 0 ? std::wstring(info.szDisplayName) : std::wstring(fm::leaf_of(path.get())),
             path.get(), one.glyph});
     }
+    return out;
+}
+
+/// On a thread of its own, begun before the window is made: the known folders are there when the window asks.
+std::vector<SideRow> read_early() {
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    std::vector<SideRow> places = read_places();
+    if (com) {
+        CoUninitialize();
+    }
+    return places;
+}
+
+/// The first question for the system's icon list loads it, for every thread of the program: asked early too.
+void warm_icons() {
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    SHFILEINFOW info = {};
+    SHGetFileInfoW(L"C:\\", FILE_ATTRIBUTE_DIRECTORY, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES);
+    if (com) {
+        CoUninitialize();
+    }
+}
+
+void find_places() {
+    g.places_known = g.early.valid() ? g.early.get() : read_places();
 }
 
 /// The rows of the panel from top to bottom, each with its place in it.
@@ -2346,6 +2376,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
     apply_configured_language();
+    // a third of the start is waiting for the shell's first answers: they are asked for beside the making of the window
+    g.early = std::async(std::launch::async, read_early);
+    const std::future<void> icons = std::async(std::launch::async, warm_icons);
     if (FAILED(OleInitialize(nullptr))) { // the clipboard and the shell's file operation need it
         return 1;
     }
