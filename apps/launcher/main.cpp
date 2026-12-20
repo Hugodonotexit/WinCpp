@@ -104,13 +104,16 @@ void free_icons(Found& found) {
 
 std::vector<la::Program> start_menu_programs() {
     std::vector<std::wstring> paths;
-    for (const KNOWNFOLDERID& id : {FOLDERID_Programs, FOLDERID_CommonPrograms}) { // the user's own first: it wins a name
-        wil::unique_cotaskmem_string folder;
-        if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &folder))) {
+    // the first of a name wins it: WinCpp's own programs (before Windows' "Task Manager" and "Settings"), then the
+    // user's, then everybody's
+    for (const auto& [id, under] : {std::pair<KNOWNFOLDERID, const wchar_t*>{FOLDERID_CommonPrograms, L"WinCpp"}, {FOLDERID_Programs, L""}, {FOLDERID_CommonPrograms, L""}}) {
+        wil::unique_cotaskmem_string known;
+        if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &known))) {
             continue;
         }
+        const std::filesystem::path folder = std::filesystem::path(known.get()) / under;
         std::error_code ec;
-        for (std::filesystem::recursive_directory_iterator it(folder.get(), std::filesystem::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        for (std::filesystem::recursive_directory_iterator it(folder, std::filesystem::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
             if (it->is_regular_file(ec)) {
                 paths.push_back(it->path().native());
             }

@@ -81,6 +81,36 @@ std::wstring_view engine_type(std::wstring_view instance) noexcept {
     return at == std::wstring_view::npos ? std::wstring_view() : instance.substr(at + kMark.size());
 }
 
+std::optional<std::uint64_t> card_of(std::wstring_view instance) noexcept {
+    constexpr std::wstring_view kMark = L"luid_0x", kNext = L"_0x";
+    std::size_t at = instance.find(kMark);
+    if (at == std::wstring_view::npos) {
+        return std::nullopt;
+    }
+    at += kMark.size();
+    const auto hex = [&](std::uint32_t& out) {
+        std::size_t digits = 0;
+        for (out = 0; at < instance.size() && digits < 8; ++at, ++digits) {
+            const wchar_t c = instance[at];
+            const int value = c >= L'0' && c <= L'9' ? c - L'0' : c >= L'a' && c <= L'f' ? c - L'a' + 10 : c >= L'A' && c <= L'F' ? c - L'A' + 10 : -1;
+            if (value < 0) {
+                break;
+            }
+            out = out * 16 + static_cast<std::uint32_t>(value);
+        }
+        return digits != 0;
+    };
+    std::uint32_t high = 0, low = 0;
+    if (!hex(high) || instance.substr(at, kNext.size()) != kNext) {
+        return std::nullopt;
+    }
+    at += kNext.size();
+    if (!hex(low)) {
+        return std::nullopt;
+    }
+    return (static_cast<std::uint64_t>(high) << 32) | low;
+}
+
 float gpu_load(std::span<const std::pair<std::wstring, double>> engines) {
     std::unordered_map<std::wstring_view, double> by_type;
     for (const auto& [name, value] : engines) {

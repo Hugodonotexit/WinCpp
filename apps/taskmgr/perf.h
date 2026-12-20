@@ -43,6 +43,9 @@ std::optional<DiskName> parse_disk(std::wstring_view instance);
 
 /// "pid_4_luid_0x0_0xE4F8_phys_0_eng_0_engtype_3D" (GPU Engine) -> "3D"; empty when the name has no type.
 std::wstring_view engine_type(std::wstring_view instance) noexcept;
+/// "..._luid_0x00000000_0x0000E4F8_phys_0..." (GPU Engine, GPU Adapter Memory) -> 0xE4F8: the graphics card the
+/// line is about, its high part first. Nothing when the name has none.
+std::optional<std::uint64_t> card_of(std::wstring_view instance) noexcept;
 /// The load of the graphics card as Windows' Task Manager shows it: the engines of one type add up, and the
 /// busiest type counts. 0..100.
 float gpu_load(std::span<const std::pair<std::wstring, double>> engines);

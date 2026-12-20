@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <cwctype>
 
 #include <wincpp/utf16.h>
@@ -81,7 +82,28 @@ bool fills(const Box& window, const Box& screen) noexcept {
            window.bottom >= screen.bottom;
 }
 
-KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings) noexcept {
+std::uint64_t mark_of(const std::uint8_t* bytes, std::size_t count) noexcept {
+    if (bytes == nullptr || count == 0) {
+        return 0;
+    }
+    std::uint64_t mark = 1469598103934665603ULL; // FNV-1a, eight bytes at a step: a screen's strip in well under a millisecond
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        std::uint64_t word = 0;
+        std::memcpy(&word, bytes + i, 8);
+        mark = (mark ^ word) * 1099511628211ULL;
+    }
+    for (; i < count; ++i) {
+        mark = (mark ^ bytes[i]) * 1099511628211ULL;
+    }
+    return mark != 0 ? mark : 1;
+}
+
+bool desktop_class(std::wstring_view name) noexcept {
+    return name == L"Progman" || name == L"WorkerW" || name.starts_with(L"WinCppDesktop");
+}
+
+KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings, bool shift_alone, bool can_files, bool can_clip) noexcept {
     constexpr unsigned kLeftWin = 0x5B, kRightWin = 0x5C;
     if (vk == kLeftWin || vk == kRightWin) {
         KeyResult out;
@@ -102,7 +124,8 @@ KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, 
     if (down) {
         state.alone = false;
     }
-    const KeyAction wanted = vk == 'R' && can_run ? KeyAction::run : vk == 'I' && can_settings ? KeyAction::settings : KeyAction::none;
+    const bool snip = vk == 'S' && shift_alone;
+    const KeyAction wanted = snip ? KeyAction::snip : vk == 'R' && can_run ? KeyAction::run : vk == 'I' && can_settings ? KeyAction::settings : vk == 'E' && can_files ? KeyAction::files : vk == 'V' && can_clip ? KeyAction::clip : KeyAction::none;
     if (!down) {
         const bool ours = state.held == vk && state.held != 0;
         if (ours) {
@@ -110,7 +133,7 @@ KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, 
         }
         return {KeyAction::none, ours, false}; // the release of a key we took is taken too
     }
-    if (wanted == KeyAction::none || other_modifiers) {
+    if (wanted == KeyAction::none || (other_modifiers && !snip)) {
         return {};
     }
     const bool first = state.held != vk;
@@ -199,21 +222,27 @@ std::vector<Item> arrange(const std::vector<std::wstring>& pins, const std::vect
     std::vector<Item> out;
     std::vector<bool> placed(window_programs.size(), false);
     for (std::size_t p = 0; p < pins.size(); ++p) {
-        bool runs = false;
+        Item item{static_cast<int>(p), -1, {}};
         for (std::size_t w = 0; w < window_programs.size(); ++w) {
             if (!placed[w] && same_program(pins[p], window_programs[w])) {
-                out.push_back({static_cast<int>(p), static_cast<int>(w)});
-                placed[w] = runs = true;
+                (item.window < 0 ? item.window : item.others.emplace_back()) = static_cast<int>(w);
+                placed[w] = true;
             }
         }
-        if (!runs) {
-            out.push_back({static_cast<int>(p), -1});
-        }
+        out.push_back(std::move(item));
     }
     for (std::size_t w = 0; w < window_programs.size(); ++w) {
-        if (!placed[w]) {
-            out.push_back({-1, static_cast<int>(w)});
+        if (placed[w]) {
+            continue;
         }
+        Item item{-1, static_cast<int>(w), {}};
+        for (std::size_t next = w + 1; next < window_programs.size() && !window_programs[w].empty(); ++next) {
+            if (!placed[next] && same_program(window_programs[w], window_programs[next])) {
+                item.others.push_back(static_cast<int>(next));
+                placed[next] = true;
+            }
+        }
+        out.push_back(std::move(item));
     }
     return out;
 }
@@ -425,6 +454,18 @@ bool start_worthy(std::wstring_view file_name) {
         if (low.find(word) != std::wstring::npos) {
             return false;
         }
+    }
+    return true;
+}
+
+bool move_pin(std::vector<std::wstring>& pins, std::size_t from, std::size_t to) {
+    if (from >= pins.size() || to >= pins.size() || from == to) {
+        return false;
+    }
+    if (from < to) {
+        std::rotate(pins.begin() + static_cast<std::ptrdiff_t>(from), pins.begin() + static_cast<std::ptrdiff_t>(from) + 1, pins.begin() + static_cast<std::ptrdiff_t>(to) + 1);
+    } else {
+        std::rotate(pins.begin() + static_cast<std::ptrdiff_t>(to), pins.begin() + static_cast<std::ptrdiff_t>(from), pins.begin() + static_cast<std::ptrdiff_t>(from) + 1);
     }
     return true;
 }

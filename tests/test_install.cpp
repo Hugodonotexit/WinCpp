@@ -1,4 +1,10 @@
 // The installer's logic against a temporary folder and a registry key of the test's own: nothing of the real system changes.
+#include <thread>
+
+#include <windows.h>
+
+#include <objbase.h>
+
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 
@@ -19,7 +25,7 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
@@ -36,7 +42,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 23);
+    CHECK(components().size() == 27);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -156,20 +162,66 @@ TEST_CASE("the task manager takes Windows' place and gives it back", "[install][
     const Layout& layout = box.layout;
     const Component& tm = *find_component(L"taskmgr");
     CHECK_FALSE(layout.live); // a test never ends running programs
-    CHECK(plan(tm, layout).size() == 5);
+    CHECK(plan(tm, layout).size() == 6);
 
     REQUIRE(install(tm, layout));
+    // Start and the search card find it by its shortcut; a program without a window has none
+    REQUIRE(layout.shortcut(tm));
+    CHECK(layout.shortcut(tm)->filename() == L"Task Manager.lnk");
+    CHECK(std::filesystem::file_size(*layout.shortcut(tm)) > 0);
+    CHECK_FALSE(layout.shortcut(du()));
     // quoted: the path has a space, and Windows puts taskmgr.exe's own path behind it
     CHECK(reg_as_string(*reg_read(layout.task_manager_key(), L"Debugger").value()) == L"\"" + layout.target(tm).native() + L"\"");
     REQUIRE(install(tm, layout)); // an update
     REQUIRE(uninstall(tm, layout));
     CHECK_FALSE(reg_key_exists(layout.exe_options).value()); // no trace
     CHECK_FALSE(std::filesystem::exists(layout.root));
+    CHECK_FALSE(std::filesystem::exists(layout.start_menu / L"WinCpp"));
 
     // no other component touches that key
     REQUIRE(install(du(), layout));
     CHECK_FALSE(reg_key_exists(layout.exe_options).value());
     REQUIRE(uninstall(du(), layout));
+}
+
+TEST_CASE("the file manager opens the folders other programs ask for, and gives them back", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& files = *find_component(L"files");
+    const std::vector<std::wstring> keys = layout.folder_keys();
+    REQUIRE(keys.size() == 3);
+    // another file manager had the drives; folders were Explorer's, with nothing written for the user
+    const std::wstring other = L"\"C:\\Tools\\other.exe\" \"%1\"";
+    REQUIRE(reg_write(keys[2], L"", reg_sz(other)));
+
+    REQUIRE(install(files, layout));
+    for (const std::wstring& key : keys) {
+        CHECK(reg_as_string(*reg_read(key, L"").value()) == L"\"" + layout.target(files).native() + L"\" \"%1\"");
+        CHECK(reg_as_string(*reg_read(key, L"DelegateExecute").value()) == std::wstring()); // there, and empty
+    }
+    REQUIRE(install(files, layout)); // an update must not forget whose command it was
+    REQUIRE(uninstall(files, layout));
+    CHECK_FALSE(reg_key_exists(layout.classes + L"\\Directory").value()); // no trace
+    CHECK_FALSE(reg_key_exists(layout.classes + L"\\Folder").value());
+    CHECK(reg_as_string(*reg_read(keys[2], L"").value()) == other);
+    CHECK_FALSE(reg_read(keys[2], L"DelegateExecute").value().has_value());
+}
+
+TEST_CASE("a shortcut is made on a thread that has COM in the other mode", "[install][system]") {
+    // the installer's window installs on a worker that opened COM for the restore point
+    const Sandbox box;
+    const Component& tm = *find_component(L"taskmgr");
+    bool installed = false;
+    std::thread([&] {
+        const HRESULT opened = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        installed = static_cast<bool>(install(tm, box.layout));
+        if (SUCCEEDED(opened)) {
+            CoUninitialize();
+        }
+    }).join();
+    CHECK(installed);
+    CHECK(std::filesystem::file_size(*box.layout.shortcut(tm)) > 0);
+    REQUIRE(uninstall(tm, box.layout));
 }
 
 TEST_CASE("another replacement of Task Manager comes back on uninstall", "[install][system]") {
@@ -221,6 +273,31 @@ TEST_CASE("the search card starts at sign-in while it is installed, and only the
     REQUIRE(uninstall(launcher, box.layout));
     CHECK(!reg_read(run, Layout::kLauncherRun).value());
     REQUIRE(uninstall(*find_component(L"calc"), box.layout));
+}
+
+TEST_CASE("the clipboard history and window snapping start at sign-in while they are installed", "[install][system]") {
+    Sandbox box;
+    const std::wstring run = box.layout.run_key;
+    const std::pair<std::wstring_view, const wchar_t*> both[] = {{L"clip", Layout::kClipRun}, {L"snap", Layout::kSnapRun}};
+    for (const auto& [id, name] : both) {
+        const Component& c = *find_component(id);
+        REQUIRE(install(c, box.layout));
+        const auto value = reg_read(run, name);
+        REQUIRE(value);
+        REQUIRE(value.value());
+        CHECK(reg_as_string(*value.value()) == L"\"" + box.layout.target(c).native() + L"\"");
+        CHECK(plan(c, box.layout).back().find(name) != std::wstring::npos);
+    }
+    CHECK(reg_value_names(run).value().size() == 2);
+    // the panel and the screenshot tool are started by the taskbar and by a key: nothing at sign-in
+    REQUIRE(install(*find_component(L"panel"), box.layout));
+    REQUIRE(install(*find_component(L"snip"), box.layout));
+    CHECK(reg_value_names(run).value().size() == 2);
+    for (const std::wstring_view id : {L"clip", L"snap", L"panel", L"snip"}) {
+        REQUIRE(uninstall(*find_component(id), box.layout));
+    }
+    CHECK(!reg_read(run, Layout::kClipRun).value());
+    CHECK(!reg_read(run, Layout::kSnapRun).value());
 }
 
 TEST_CASE("another program's start-up entry of the same name comes back on uninstall", "[install][system]") {

@@ -85,7 +85,8 @@ struct {
     wil::com_ptr<IImageList> system_icons;
     int link_picture = -1;        // the small arrow of shortcuts, in the system's icon list
     int selected = -1, hover = -1;
-    photo::Image wallpaper;       // as decoded; empty: a plain colour
+    photo::Image wallpaper;       // as decoded; empty: a plain colour. Held only while windows are fitted (wall_read)
+    bool wall_read = false;       // `wallpaper` is what Windows' setting says now
     livewall::Choice live;        // the video wallpaper that is chosen; no file: the picture above
     std::unique_ptr<dk::Video> video;
     bool gpu = false;                       // every window has a canvas
@@ -284,6 +285,7 @@ int icon_at(HWND window, POINT at) {
 
 void load_wallpaper() {
     g.wallpaper = {};
+    g.wall_read = true;
     wchar_t path[MAX_PATH] = {};
     // WINCPP_DESKTOP_WALLPAPER: another picture for a trial, without touching the Windows setting
     const DWORD trial = GetEnvironmentVariableW(L"WINCPP_DESKTOP_WALLPAPER", path, MAX_PATH);
@@ -296,6 +298,9 @@ void load_wallpaper() {
 
 /// The wallpaper at a window's size, "filled". Nothing without a picture: the desktop's plain colour is painted.
 wil::unique_hbitmap fitted_for(SIZE c) {
+    if (!g.wall_read) {
+        load_wallpaper(); // it was let go after the last fitting
+    }
     const dk::Cover cover = dk::cover(g.wallpaper.w, g.wallpaper.h, c.cx, c.cy);
     if (cover.w <= 0) {
         return {};
@@ -391,14 +396,30 @@ void fit(Surface& surface) {
     DIBSECTION section{};
     if (g.gpu && surface.fitted && GetObjectW(surface.fitted.get(), sizeof(section), &section) == sizeof(section) && section.dsBm.bmBits != nullptr) {
         surface.wall = gpu::from_pixels(static_cast<const std::uint8_t*>(section.dsBm.bmBits), section.dsBm.bmWidth, section.dsBm.bmHeight, true);
+        if (surface.wall) {
+            surface.fitted.reset(); // the card has it: a second copy in memory is a screen's worth of megabytes for nothing
+        }
     }
     InvalidateRect(surface.window, nullptr, FALSE);
+}
+
+/// The decoded wallpaper is as large as the picture's file says, often larger than a screen: once the windows have
+/// their own pictures of it, it is let go and read again when a window needs another size.
+void rest_wallpaper() {
+    g.wallpaper = {};
+    g.wall_read = false;
+}
+
+void fit_one(Surface& surface) {
+    fit(surface);
+    rest_wallpaper();
 }
 
 void fit_wallpaper() {
     for (Surface& surface : g_surfaces) {
         fit(surface);
     }
+    rest_wallpaper();
 }
 
 /// A window that hides the whole desktop of its screen, a maximized one or a game: nobody sees the video then.
@@ -1061,6 +1082,13 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PRINTCLIENT: {
         RECT r{};
         GetClientRect(h, &r);
+        Surface* surface = ours(h) ? &g_surfaces[static_cast<std::size_t>(screen_of(h))] : nullptr;
+        if (surface != nullptr && surface->wall && !surface->fitted) {
+            // the card has the only copy, and this picture is drawn without the card. The copy made for it stays: a
+            // program that asks for such a picture once asks again, and reading the wallpaper each time costs far more
+            surface->fitted = fitted_for(surface->fitted_size);
+            rest_wallpaper();
+        }
         paint(h, reinterpret_cast<HDC>(wp), r);
         return 0;
     }
@@ -1076,7 +1104,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         KillTimer(h, wp);
         if (wp == kFit && ours(h)) {
-            fit(g_surfaces[static_cast<std::size_t>(screen_of(h))]);
+            fit_one(g_surfaces[static_cast<std::size_t>(screen_of(h))]);
         } else if (wp == kReload) {
             reload();
         } else if (wp == kVideoWatch) {
@@ -1106,7 +1134,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetWindowPos(h, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (ours(h)) { // moved to a screen of another scale, or its scale was changed
-            fit(g_surfaces[static_cast<std::size_t>(screen_of(h))]);
+            fit_one(g_surfaces[static_cast<std::size_t>(screen_of(h))]);
             arrange();
             redraw();
         }

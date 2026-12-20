@@ -57,8 +57,10 @@ inst_failed = {0}: {1}
 inst_plan = Installing {0} would:
 inst_step_dir = create the folder {0}
 inst_step_file = copy {0} to {1}
+inst_step_shortcut = make the Start menu shortcut {0}
 inst_step_reg = set the registry value {0}
 inst_step_taskmgr = hand Ctrl+Shift+Esc and every other start of Windows' Task Manager to this program (uninstall gives it back)
+inst_step_files = folders and drives that other programs open show in this file manager (uninstall gives them back)
 inst_restore_point_name = WinCpp install
 inst_restore_point_failed = No restore point was created ({0}); installing anyway.
 inst_state_yes = installed
@@ -533,6 +535,13 @@ set_title = Settings
 set_personalization = Personalization
 set_apps = Apps
 set_about = About
+set_taskbar = Taskbar
+set_home_taskbar = Dock, glass, tray icons
+set_tb_dock = Floating dock
+set_tb_glass = Glass: the screen shows through
+set_tb_tray = Tray icons in a menu behind an arrow
+set_apps_search = Search installed programs
+tb_tip_tray = Show the tray icons
 set_style = Style
 set_language = Language
 set_dark_apps = Dark mode for apps
@@ -898,8 +907,12 @@ comp_taskbar = the taskbar: a button per window and a clock, in place of the Win
 inst_step_taskbar = from the next sign-in on the WinCpp taskbar takes the place of the Windows one; if it ever fails, wincpp-taskbar --restore brings the Windows taskbar back
 tb_title = WinCpp taskbar
 tb_close_window = Close window
+tb_close_all = Close all windows
 tb_exit = Close the preview
-tb_exit_replace = Close this taskbar and bring the Windows taskbar back
+tb_restore = Restore
+tb_minimize = Minimize
+tb_maximize = Maximize
+tb_settings = Taskbar settings
 tb_usage = wincpp-taskbar             a preview strip; changes nothing\nwincpp-taskbar --replace   takes the place of the Windows taskbar\nwincpp-taskbar --restore   brings the Windows taskbar back
 tb_no_note = The state of the Windows taskbar could not be written down, so it was left as it is.
 tb_pin = Pin to the taskbar
@@ -959,6 +972,18 @@ fm_side_unpin = Remove from Quick access
 fm_side_disk = Local disk
 fm_side_net = Network drive
 fm_side_drives = Drives
+fm_home_folders = Folders
+fm_home_drives = Devices and drives
+fm_home_network = Network locations
+fm_bin_restore = Restore
+fm_bin_empty = Empty Recycle Bin
+fm_bin_ask_empty = Empty the Recycle Bin ({0} items)? This cannot be undone.
+fm_bin_ask_delete = Delete {0} items for good? This cannot be undone.
+fm_bin_col_from = Original location
+fm_bin_col_deleted = Date deleted
+fm_bin_not_restored = {0} items could not be put back. The first: {1}
+fm_bin_not_deleted = {0} items could not be deleted. The first: {1}
+fm_bin_delete = Delete for good
 fm_m_undo = Undo
 fm_m_zip = Compress to a zip file
 fm_m_unzip = Extract into a folder
@@ -1114,3 +1139,33 @@ setup_full = WinCpp in place of Windows
 setup_full_about = Installs everything but the Windows clean-up: the taskbar, the desktop and the Explorer replacement, search, Task Manager, Settings and the other programs. They take over at once. Remove WinCpp brings Windows back.
 setup_programs_only = Programs only
 setup_done = Done. What was installed in place of Windows is starting now; Remove WinCpp in this window brings Windows' own back.
+
+# quick panel
+comp_panel = quick settings and calendar: Wi-Fi, Bluetooth, brightness, volume and the month, opened from the taskbar's right end
+qp_title = Quick settings
+qp_usage = wincpp-panel           Wi-Fi, Bluetooth, brightness and volume\nwincpp-panel --clock   the time and the month
+
+# clipboard history
+comp_clip = clipboard history on Win+V: the texts and pictures copied lately, kept in memory only; started at sign-in
+clip_title = Clipboard
+clip_clear = Clear all
+clip_empty = Nothing copied yet. What you copy from now on shows here.
+clip_picture = Picture, {0} × {1}
+clip_usage = wincpp-clip          keeps what is copied, in memory only, and shows it on Win+V\nwincpp-clip --show   opens the list of the one that is running
+
+# screenshot tool
+comp_snip = screenshot tool on Win+Shift+S: drag over a part of the screen; the picture goes to the clipboard and into Pictures\\Screenshots
+snip_title = Screenshot
+snip_hint = Drag over the part to keep  ·  Enter: the whole screen  ·  Esc: leave
+snip_failed = The picture could not be written to {0}.
+snip_usage = wincpp-snip              drag over a part of the screen: to the clipboard and into Pictures\\Screenshots\nwincpp-snip --full       the whole screen under the pointer, at once\nwincpp-snip --to <file>  writes that PNG file only
+
+# window snapping
+comp_snap = window snapping: drag a window to the top of the screen and drop it on a layout; started at sign-in
+snap_title = Window snapping
+snap_usage = wincpp-snap   stays in the background: drag a window to the top of the screen and drop it on a layout
+
+# quick panel: calendar events
+qp_no_events = No events
+qp_all_day = All day
+qp_more = {0} more

@@ -53,8 +53,10 @@ inst_failed = {0}: {1}
 inst_plan = Instalar {0} haría lo siguiente:
 inst_step_dir = crear la carpeta {0}
 inst_step_file = copiar {0} en {1}
+inst_step_shortcut = crear el acceso directo del menú Inicio {0}
 inst_step_reg = establecer el valor del Registro {0}
 inst_step_taskmgr = entregar Ctrl+Mayús+Esc y cualquier otro inicio del Administrador de tareas de Windows a este programa (la desinstalación lo devuelve)
+inst_step_files = las carpetas y unidades que abren otros programas se muestran en este administrador de archivos (la desinstalación las devuelve)
 inst_restore_point_name = Instalación de WinCpp
 inst_restore_point_failed = No se creó ningún punto de restauración ({0}); se instala de todos modos.
 inst_state_yes = instalado
@@ -529,6 +531,13 @@ set_title = Configuración
 set_personalization = Personalización
 set_apps = Aplicaciones
 set_about = Acerca de
+set_taskbar = Barra de tareas
+set_home_taskbar = Dock, cristal, iconos de la bandeja
+set_tb_dock = Dock flotante
+set_tb_glass = Cristal: la pantalla se ve a través
+set_tb_tray = Iconos de la bandeja en un menú tras una flecha
+set_apps_search = Buscar programas instalados
+tb_tip_tray = Mostrar los iconos de la bandeja
 set_style = Estilo
 set_language = Idioma
 set_dark_apps = Modo oscuro para las aplicaciones
@@ -894,8 +903,12 @@ comp_taskbar = la barra de tareas: un botón por ventana y un reloj, en lugar de
 inst_step_taskbar = a partir del próximo inicio de sesión la barra de tareas de WinCpp ocupa el lugar de la de Windows; si alguna vez falla, wincpp-taskbar --restore devuelve la barra de tareas de Windows
 tb_title = Barra de tareas de WinCpp
 tb_close_window = Cerrar ventana
+tb_close_all = Cerrar todas las ventanas
 tb_exit = Cerrar la vista previa
-tb_exit_replace = Cerrar esta barra de tareas y devolver la de Windows
+tb_restore = Restaurar
+tb_minimize = Minimizar
+tb_maximize = Maximizar
+tb_settings = Configuración de la barra de tareas
 tb_usage = wincpp-taskbar             una franja de vista previa; no cambia nada\nwincpp-taskbar --replace   ocupa el lugar de la barra de tareas de Windows\nwincpp-taskbar --restore   devuelve la barra de tareas de Windows
 tb_no_note = No se pudo anotar el estado de la barra de tareas de Windows, así que se dejó como está.
 tb_pin = Anclar a la barra de tareas
@@ -955,6 +968,18 @@ fm_side_unpin = Quitar del Acceso rápido
 fm_side_disk = Disco local
 fm_side_net = Unidad de red
 fm_side_drives = Unidades
+fm_home_folders = Carpetas
+fm_home_drives = Dispositivos y unidades
+fm_home_network = Ubicaciones de red
+fm_bin_restore = Restaurar
+fm_bin_empty = Vaciar la Papelera de reciclaje
+fm_bin_ask_empty = ¿Vaciar la Papelera de reciclaje ({0} elementos)? No se puede deshacer.
+fm_bin_ask_delete = ¿Eliminar {0} elementos definitivamente? No se puede deshacer.
+fm_bin_col_from = Ubicación original
+fm_bin_col_deleted = Fecha de eliminación
+fm_bin_not_restored = No se pudieron restaurar {0} elementos. El primero: {1}
+fm_bin_not_deleted = No se pudieron eliminar {0} elementos. El primero: {1}
+fm_bin_delete = Eliminar definitivamente
 fm_m_undo = Deshacer
 fm_m_zip = Comprimir en un archivo zip
 fm_m_unzip = Extraer en una carpeta
@@ -1110,3 +1135,33 @@ setup_full = WinCpp en lugar de Windows
 setup_full_about = Instala todo menos la limpieza de Windows: la barra de tareas, el escritorio y el reemplazo del Explorador, la búsqueda, el Administrador de tareas, Configuración y los demás programas. Toman el control al instante. Quitar WinCpp devuelve Windows.
 setup_programs_only = Solo programas
 setup_done = Listo. Lo que se instaló en lugar de Windows se está iniciando ahora; Quitar WinCpp en esta ventana devuelve lo propio de Windows.
+
+# quick panel
+comp_panel = ajustes rápidos y calendario: Wi-Fi, Bluetooth, brillo, volumen y el mes, se abre desde el extremo derecho de la barra de tareas
+qp_title = Ajustes rápidos
+qp_usage = wincpp-panel           Wi-Fi, Bluetooth, brillo y volumen\nwincpp-panel --clock   la hora y el mes
+
+# clipboard history
+comp_clip = historial del portapapeles en Win+V: los textos e imágenes copiados últimamente, solo en memoria; se inicia al iniciar sesión
+clip_title = Portapapeles
+clip_clear = Borrar todo
+clip_empty = Aún no se ha copiado nada. Lo que copie a partir de ahora aparecerá aquí.
+clip_picture = Imagen, {0} × {1}
+clip_usage = wincpp-clip          guarda lo copiado, solo en memoria, y lo muestra con Win+V\nwincpp-clip --show   abre la lista del que está en ejecución
+
+# screenshot tool
+comp_snip = capturas de pantalla con Win+Shift+S: arrastre sobre una parte de la pantalla; la imagen va al portapapeles y a Imágenes\\Capturas de pantalla
+snip_title = Captura de pantalla
+snip_hint = Arrastre sobre la parte que quiere  ·  Intro: toda la pantalla  ·  Esc: salir
+snip_failed = No se pudo escribir la imagen en {0}.
+snip_usage = wincpp-snip              arrastre sobre una parte de la pantalla: al portapapeles y a Imágenes\\Capturas de pantalla\nwincpp-snip --full       toda la pantalla bajo el puntero, al instante\nwincpp-snip --to <archivo>  escribe solo ese archivo PNG
+
+# window snapping
+comp_snap = acoplar ventanas: arrastre una ventana a la parte superior de la pantalla y suéltela sobre un diseño; se inicia al iniciar sesión
+snap_title = Acoplar ventanas
+snap_usage = wincpp-snap   permanece en segundo plano: arrastre una ventana a la parte superior de la pantalla y suéltela sobre un diseño
+
+# quick panel: calendar events
+qp_no_events = Sin eventos
+qp_all_day = Todo el día
+qp_more = {0} más

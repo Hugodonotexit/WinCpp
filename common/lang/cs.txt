@@ -53,8 +53,10 @@ inst_failed = {0}: {1}
 inst_plan = Instalace součásti {0} by provedla toto:
 inst_step_dir = vytvořit složku {0}
 inst_step_file = zkopírovat {0} do {1}
+inst_step_shortcut = vytvořit zástupce v nabídce Start {0}
 inst_step_reg = nastavit hodnotu registru {0}
 inst_step_taskmgr = předat Ctrl+Shift+Esc a každé jiné otevření Správce úloh Windows tomuto programu (odinstalace to vrátí)
+inst_step_files = složky a jednotky otevírané jinými programy se zobrazí v tomto správci souborů (odinstalace je vrátí)
 inst_restore_point_name = Instalace WinCpp
 inst_restore_point_failed = Bod obnovení nebyl vytvořen ({0}); instalace přesto pokračuje.
 inst_state_yes = nainstalováno
@@ -529,6 +531,13 @@ set_title = Nastavení
 set_personalization = Přizpůsobení
 set_apps = Aplikace
 set_about = O systému
+set_taskbar = Hlavní panel
+set_home_taskbar = Dok, sklo, ikony v oznamovací oblasti
+set_tb_dock = Plovoucí dok
+set_tb_glass = Sklo: obrazovka prosvítá
+set_tb_tray = Ikony oznamovací oblasti v nabídce za šipkou
+set_apps_search = Hledat v nainstalovaných programech
+tb_tip_tray = Zobrazit ikony oznamovací oblasti
 set_style = Styl
 set_language = Jazyk
 set_dark_apps = Tmavý režim pro aplikace
@@ -894,8 +903,12 @@ comp_taskbar = hlavní panel: tlačítko pro každé okno a hodiny, od příšt�
 inst_step_taskbar = od příštího přihlášení zaujme hlavní panel WinCpp místo panelu Windows; kdyby někdy selhal, wincpp-taskbar --restore vrátí hlavní panel Windows
 tb_title = Hlavní panel WinCpp
 tb_close_window = Zavřít okno
+tb_close_all = Zavřít všechna okna
 tb_exit = Zavřít náhled
-tb_exit_replace = Zavřít tento hlavní panel a vrátit panel Windows
+tb_restore = Obnovit
+tb_minimize = Minimalizovat
+tb_maximize = Maximalizovat
+tb_settings = Nastavení hlavního panelu
 tb_usage = wincpp-taskbar             pruh s náhledem; nic nemění\nwincpp-taskbar --replace   zaujme místo hlavního panelu Windows\nwincpp-taskbar --restore   vrátí hlavní panel Windows
 tb_no_note = Stav hlavního panelu Windows se nepodařilo zaznamenat, proto zůstal tak, jak je.
 tb_pin = Připnout na hlavní panel
@@ -955,6 +968,18 @@ fm_side_unpin = Odebrat z Rychlého přístupu
 fm_side_disk = Místní disk
 fm_side_net = Síťová jednotka
 fm_side_drives = Jednotky
+fm_home_folders = Složky
+fm_home_drives = Zařízení a jednotky
+fm_home_network = Umístění v síti
+fm_bin_restore = Obnovit
+fm_bin_empty = Vysypat Koš
+fm_bin_ask_empty = Vysypat Koš (položek: {0})? Tuto akci nelze vrátit zpět.
+fm_bin_ask_delete = Trvale odstranit položky ({0})? Tuto akci nelze vrátit zpět.
+fm_bin_col_from = Původní umístění
+fm_bin_col_deleted = Datum odstranění
+fm_bin_not_restored = Nepodařilo se obnovit položky ({0}). První: {1}
+fm_bin_not_deleted = Nepodařilo se odstranit položky ({0}). První: {1}
+fm_bin_delete = Trvale odstranit
 fm_m_undo = Zpět
 fm_m_zip = Zkomprimovat do souboru zip
 fm_m_unzip = Rozbalit do složky
@@ -1110,3 +1135,33 @@ setup_full = WinCpp místo Windows
 setup_full_about = Nainstaluje vše kromě úklidu Windows: hlavní panel, plochu a náhradu Průzkumníka, hledání, Správce úloh, Nastavení a ostatní programy. Převezmou řízení ihned. Odebrat WinCpp vrátí Windows zpět.
 setup_programs_only = Jen programy
 setup_done = Hotovo. To, co bylo nainstalováno místo Windows, se právě spouští; Odebrat WinCpp v tomto okně vrátí části Windows zpět.
+
+# quick panel
+comp_panel = rychlé nastavení a kalendář: Wi-Fi, Bluetooth, jas, hlasitost a měsíc, otevírá se z pravého konce hlavního panelu
+qp_title = Rychlé nastavení
+qp_usage = wincpp-panel           Wi-Fi, Bluetooth, jas a hlasitost\nwincpp-panel --clock   čas a měsíc
+
+# clipboard history
+comp_clip = historie schránky na Win+V: naposledy zkopírované texty a obrázky, jen v paměti; spouští se při přihlášení
+clip_title = Schránka
+clip_clear = Vymazat vše
+clip_empty = Zatím nic zkopírováno. Co od teď zkopírujete, se objeví zde.
+clip_picture = Obrázek, {0} × {1}
+clip_usage = wincpp-clip          uchovává zkopírované, jen v paměti, a ukáže to na Win+V\nwincpp-clip --show   otevře seznam běžícího programu
+
+# screenshot tool
+comp_snip = snímky obrazovky na Win+Shift+S: tažením vyberte část obrazovky; obrázek jde do schránky a do Obrázky\\Snímky obrazovky
+snip_title = Snímek obrazovky
+snip_hint = Tažením vyberte část  ·  Enter: celá obrazovka  ·  Esc: zrušit
+snip_failed = Obrázek se nepodařilo zapsat do {0}.
+snip_usage = wincpp-snip              tažením vyberte část obrazovky: do schránky a do Obrázky\\Snímky obrazovky\nwincpp-snip --full       celá obrazovka pod ukazatelem, ihned\nwincpp-snip --to <soubor>  zapíše jen tento soubor PNG
+
+# window snapping
+comp_snap = přichytávání oken: přetáhněte okno k hornímu okraji obrazovky a pusťte je na rozložení; spouští se při přihlášení
+snap_title = Přichytávání oken
+snap_usage = wincpp-snap   běží na pozadí: přetáhněte okno k hornímu okraji obrazovky a pusťte je na rozložení
+
+# quick panel: calendar events
+qp_no_events = Žádné události
+qp_all_day = Celý den
+qp_more = a další: {0}

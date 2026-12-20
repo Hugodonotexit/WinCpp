@@ -29,7 +29,9 @@
 #include <wil/resource.h>
 
 #include <wincpp/files.h>
+#include <wincpp/processes.h>
 #include <wincpp/shellmarks.h>
+#include <wincpp/utf16.h>
 
 #include "deskcore.h"
 
@@ -95,9 +97,61 @@ bool start(const std::filesystem::path& exe, std::wstring_view arguments) {
     return CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &made) != FALSE;
 }
 
+std::filesystem::path app_runtime_exe() {
+    wchar_t system[MAX_PATH] = {};
+    const UINT length = GetSystemDirectoryW(system, MAX_PATH);
+    return length > 0 && length < MAX_PATH ? std::filesystem::path(system) / L"ShellAppRuntime.exe" : std::filesystem::path();
+}
+
+/// Windows' host for Store apps (see start_app_runtime) takes the shell's place while it runs: it owns the desktop
+/// window Windows asks for. An Explorer started beside it finds a shell there and shows no taskbar and no desktop,
+/// so the screen stays black. It is ended, in this session only, before Explorer is asked back.
+void end_app_runtime() {
+    const std::filesystem::path runtime = app_runtime_exe();
+    DWORD here = 0;
+    if (runtime.empty() || !ProcessIdToSessionId(GetCurrentProcessId(), &here)) {
+        return;
+    }
+    for (const ProcessInfo& one : list_processes()) {
+        DWORD session = 0;
+        if (!iequals(one.exe, L"ShellAppRuntime.exe") || !ProcessIdToSessionId(one.pid, &session) || session != here) {
+            continue;
+        }
+        const wil::unique_process_handle process(OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, one.pid));
+        wchar_t image[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        std::error_code ec;
+        if (process && QueryFullProcessImageNameW(process.get(), 0, image, &size) && std::filesystem::equivalent(image, runtime, ec) && TerminateProcess(process.get(), 0)) {
+            WaitForSingleObject(process.get(), 3000);
+        }
+    }
+    for (int i = 0; i < 20 && GetShellWindow() != nullptr && !explorer_is_shell(); ++i) {
+        Sleep(100); // its desktop window goes a moment after the process
+    }
+}
+
 bool start_explorer() {
     const std::filesystem::path exe = explorer_exe();
-    return !exe.empty() && start(exe, {}); // with no shell running, Explorer makes itself the shell
+    if (exe.empty()) {
+        return false;
+    }
+    end_app_runtime();
+    return start(exe, {}); // with no shell running, Explorer makes itself the shell
+}
+
+/// Store apps (Snipping Tool, Calculator, Windows' own Settings) are started through services Explorer hosts while
+/// it is the shell; without them their start ends in "class not registered" and a process without a window.
+/// Windows has a small host for exactly this, for machines whose shell is not Explorer: it is started once Explorer's
+/// shell is gone, and left alone where it runs already.
+void start_app_runtime() {
+    const std::filesystem::path runtime = app_runtime_exe();
+    if (runtime.empty() || GetShellWindow() != nullptr || process_running(L"ShellAppRuntime.exe")) {
+        return;
+    }
+    std::error_code ec;
+    if (std::filesystem::exists(runtime, ec)) {
+        (void)start(runtime, {});
+    }
 }
 
 /// Installed, each program has its own folder; in a build folder they lie side by side.
@@ -188,6 +242,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     // started while Explorer is not the shell (this program was restarted): straight to guarding
     bool ours = explorer_is_shell() ? take_over() : true;
     wil::unique_process_handle guarding = start_guard();
+    unsigned looks = 0; // at Explorer's place, two seconds apart
     for (int missing = 0;;) {
         if (!guarding || WaitForSingleObject(guarding.get(), 2000) != WAIT_TIMEOUT) {
             if (guarding) {
@@ -206,6 +261,9 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
             }
             missing = 0;
             continue;
+        }
+        if (looks++ % 15 == 0) {
+            start_app_runtime(); // at once, and every half minute: also after it ended by itself
         }
         missing = ours && taskbar_up() && our_desktop() != nullptr ? 0 : missing + 1;
         if (dk::must_restore(false, missing)) {

@@ -22,6 +22,14 @@ struct AdapterUse {
     double link = 0;              // bits per second
 };
 
+struct GpuUse {
+    std::uint64_t card = 0; // the number Windows knows it by while it runs
+    std::wstring name;      // "NVIDIA GeForce RTX 4070"; empty when Windows did not say
+    float load = 0;         // percent
+    std::uint64_t dedicated = 0, shared = 0; // bytes in use
+    std::uint64_t memory = 0;                // bytes of its own; 0: it has none, or unknown
+};
+
 struct PerfSample {
     float cpu = 0;       // percent of all cores
     float cpu_speed = 0; // percent of the base frequency; 0 when unknown
@@ -29,9 +37,7 @@ struct PerfSample {
     std::uint32_t processes = 0, threads = 0, handles = 0;
     std::vector<DiskUse> disks;       // by number
     std::vector<AdapterUse> adapters; // connected network cards
-    bool has_gpu = false;
-    float gpu = 0;
-    std::uint64_t gpu_dedicated = 0, gpu_shared = 0;
+    std::vector<GpuUse> gpus; // every graphics card, the main one first
     std::unordered_map<std::uint32_t, float> gpu_by_process; // percent, by pid
     std::uint64_t uptime = 0; // seconds
 };

@@ -47,8 +47,10 @@ inst_failed = {0}: {1}
 inst_plan = Установка {0}:
 inst_step_dir = создать папку {0}
 inst_step_file = скопировать {0} в {1}
+inst_step_shortcut = создать ярлык в меню «Пуск» {0}
 inst_step_reg = записать значение реестра {0}
 inst_step_taskmgr = передать Ctrl+Shift+Esc и любой другой запуск диспетчера задач Windows этой программе (удаление возвращает как было)
+inst_step_files = папки и диски, которые открывают другие программы, показываются в этом файловом менеджере (удаление возвращает их)
 inst_restore_point_name = Установка WinCpp
 inst_restore_point_failed = Точка восстановления не создана ({0}); установка продолжается.
 inst_state_yes = установлено
@@ -521,6 +523,13 @@ set_title = Параметры
 set_personalization = Персонализация
 set_apps = Приложения
 set_about = О системе
+set_taskbar = Панель задач
+set_home_taskbar = Док, стекло, значки в трее
+set_tb_dock = Плавающий док
+set_tb_glass = Стекло: экран просвечивает
+set_tb_tray = Значки трея в меню за стрелкой
+set_apps_search = Поиск установленных программ
+tb_tip_tray = Показать значки трея
 set_style = Стиль
 set_language = Язык
 set_dark_apps = Тёмный режим для приложений
@@ -886,8 +895,12 @@ comp_taskbar = панель задач: кнопка на каждое окно 
 inst_step_taskbar = со следующего входа панель задач WinCpp займёт место панели Windows; если она когда-нибудь откажет, wincpp-taskbar --restore вернёт панель задач Windows
 tb_title = Панель задач WinCpp
 tb_close_window = Закрыть окно
+tb_close_all = Закрыть все окна
 tb_exit = Закрыть предпросмотр
-tb_exit_replace = Закрыть эту панель и вернуть панель задач Windows
+tb_restore = Восстановить
+tb_minimize = Свернуть
+tb_maximize = Развернуть
+tb_settings = Параметры панели задач
 tb_usage = wincpp-taskbar             полоса предпросмотра; ничего не меняет\nwincpp-taskbar --replace   занимает место панели задач Windows\nwincpp-taskbar --restore   возвращает панель задач Windows
 tb_no_note = Не удалось записать состояние панели задач Windows, поэтому она оставлена как есть.
 tb_pin = Закрепить на панели задач
@@ -947,6 +960,18 @@ fm_side_unpin = Убрать из быстрого доступа
 fm_side_disk = Локальный диск
 fm_side_net = Сетевой диск
 fm_side_drives = Диски
+fm_home_folders = Папки
+fm_home_drives = Устройства и диски
+fm_home_network = Сетевые расположения
+fm_bin_restore = Восстановить
+fm_bin_empty = Очистить корзину
+fm_bin_ask_empty = Очистить корзину (элементов: {0})? Это нельзя отменить.
+fm_bin_ask_delete = Удалить навсегда (элементов: {0})? Это нельзя отменить.
+fm_bin_col_from = Исходное расположение
+fm_bin_col_deleted = Дата удаления
+fm_bin_not_restored = Не удалось восстановить (элементов: {0}). Первый: {1}
+fm_bin_not_deleted = Не удалось удалить (элементов: {0}). Первый: {1}
+fm_bin_delete = Удалить навсегда
 fm_m_undo = Отменить
 fm_m_zip = Сжать в zip-файл
 fm_m_unzip = Извлечь в папку
@@ -1102,3 +1127,33 @@ setup_full = WinCpp вместо Windows
 setup_full_about = Устанавливает всё, кроме очистки Windows: панель задач, рабочий стол и замену Проводника, поиск, Диспетчер задач, Параметры и остальные программы. Они начинают работать сразу. «Удалить WinCpp» возвращает Windows.
 setup_programs_only = Только программы
 setup_done = Готово. То, что установлено вместо Windows, запускается сейчас; «Удалить WinCpp» в этом окне вернёт части Windows.
+
+# quick panel
+comp_panel = быстрые настройки и календарь: Wi-Fi, Bluetooth, яркость, громкость и месяц; открываются с правого края панели задач
+qp_title = Быстрые настройки
+qp_usage = wincpp-panel           Wi-Fi, Bluetooth, яркость и громкость\nwincpp-panel --clock   время и месяц
+
+# clipboard history
+comp_clip = журнал буфера обмена по Win+V: недавно скопированные тексты и картинки, только в памяти; запускается при входе
+clip_title = Буфер обмена
+clip_clear = Очистить всё
+clip_empty = Пока ничего не скопировано. То, что вы скопируете, появится здесь.
+clip_picture = Картинка, {0} × {1}
+clip_usage = wincpp-clip          хранит скопированное, только в памяти, и показывает по Win+V\nwincpp-clip --show   открывает список запущенной программы
+
+# screenshot tool
+comp_snip = снимки экрана по Win+Shift+S: выделите часть экрана; картинка попадает в буфер обмена и в Изображения\\Снимки экрана
+snip_title = Снимок экрана
+snip_hint = Выделите нужную часть  ·  Enter: весь экран  ·  Esc: отмена
+snip_failed = Не удалось записать картинку в {0}.
+snip_usage = wincpp-snip              выделите часть экрана: в буфер обмена и в Изображения\\Снимки экрана\nwincpp-snip --full       весь экран под указателем, сразу\nwincpp-snip --to <файл>  записывает только этот файл PNG
+
+# window snapping
+comp_snap = прикрепление окон: перетащите окно к верху экрана и отпустите на макете; запускается при входе
+snap_title = Прикрепление окон
+snap_usage = wincpp-snap   работает в фоне: перетащите окно к верху экрана и отпустите на макете
+
+# quick panel: calendar events
+qp_no_events = Нет событий
+qp_all_day = Весь день
+qp_more = ещё {0}

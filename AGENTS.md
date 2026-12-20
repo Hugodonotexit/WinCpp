@@ -33,10 +33,16 @@ These change the live system:
 - Any path that writes, deletes, kills, formats or changes a service, device, registry value or startup entry in
   `wincpp-disks`, `wincpp-regedit`, `wincpp-devices`, `wincpp-taskmgr`, `wincpp-settings`, `wincpp-files`.
 - `wincpp-diskmap` asks for administrator rights as soon as it starts.
+- `wincpp-panel` without `--stay` takes the keyboard, and a click in it switches Wi-Fi, Bluetooth or airplane mode,
+  changes brightness or volume, or connects to a network.
+- `wincpp-clip` without `--stay` (reads everything that is copied, replaces the clipboard and types Ctrl+V),
+  `wincpp-snip` without `--stay` or `--to <file>` (replaces the clipboard and writes into Pictures\Screenshots),
+  `wincpp-snap` without `--stay` (moves other programs' windows).
 
 Do not bypass UAC. Opening a window to look at it is fine: `wincpp-taskbar` without options is a preview strip
 (`WINCPP_TASKBAR_START=1` opens its Start menu), `wincpp-desktop` without options is a preview window,
-`wincpp-launcher --stay <text>` shows the search card without its hotkey.
+`wincpp-launcher --stay <text>` shows the search card without its hotkey, and `--stay` shows `wincpp-panel`,
+`wincpp-clip` (sample rows with `WINCPP_CLIP_TRIAL=1`), `wincpp-snip` and `wincpp-snap` without their effects.
 
 The secret update key is the owner's. Do not read it, generate a real one, commit one or send one anywhere.
 `scripts\release.ps1` signs with it and is run by the owner.

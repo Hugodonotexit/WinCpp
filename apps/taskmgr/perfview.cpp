@@ -41,7 +41,8 @@ struct View {
     wchar_t point = L'.';
     Machine machine;
     PerfSample now;
-    History cpu, memory, gpu;
+    History cpu, memory;
+    std::map<std::uint64_t, History> gpus; // by the card's number
     std::map<unsigned, History> disks;
     std::map<std::wstring, Traffic> adapters;
     std::vector<Item> items;
@@ -50,6 +51,24 @@ struct View {
     int scroll = 0; // of the cards, in pixels
 };
 View g;
+
+/// Each kind of card has its own colour, as in Windows' Task Manager: the processor blue, memory purple, disks
+/// green, the network orange, the graphics card teal. Tones that read on a dark and on a light ground.
+constexpr Colour colour_of(Kind kind) noexcept {
+    switch (kind) {
+    case Kind::cpu:
+        return rgb(56, 152, 236);
+    case Kind::memory:
+        return rgb(172, 92, 224);
+    case Kind::disk:
+        return rgb(88, 180, 60);
+    case Kind::network:
+        return rgb(232, 140, 44);
+    default:
+        return rgb(40, 188, 172);
+    }
+}
+constexpr Colour kSendColour = rgb(236, 96, 140); // the second line of a network graph
 
 constexpr double kLeastRate = 100.0 * 1024.0; // a network graph never zooms in further than 100 KB/s
 
@@ -83,8 +102,11 @@ void build_items() {
         g.items.push_back({Kind::network, adapter.name, adapter.name, L"\x2193 " + format_rate(adapter.receive, g.point) + L"  \x2191 " + format_rate(adapter.send, g.point),
             &traffic.receive, &traffic.send, graph_top(std::max(traffic.receive.max(), traffic.send.max()), kLeastRate)});
     }
-    if (g.now.has_gpu) {
-        g.items.push_back({Kind::gpu, L"", std::wstring(t(Text::tm_perf_gpu)), percent(g.now.gpu), &g.gpu, nullptr, 100});
+    for (std::size_t i = 0; i < g.now.gpus.size(); ++i) {
+        const GpuUse& gpu = g.now.gpus[i];
+        // "GPU 0", as Windows counts them; the card's name beside its load
+        g.items.push_back({Kind::gpu, std::to_wstring(gpu.card), std::wstring(t(Text::tm_perf_gpu)) + L" " + std::to_wstring(i),
+            percent(gpu.load) + (gpu.name.empty() ? L"" : L"  " + gpu.name), &g.gpus[gpu.card], nullptr, 100});
     }
 }
 
@@ -138,13 +160,13 @@ void graph(HDC dc, const RECT& r, const Item& item, bool grid) {
     const int saved = SaveDC(dc);
     IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
     if (item.line != nullptr) {
-        polyline(dc, r, *item.line, item.top, p.accent, true);
+        polyline(dc, r, *item.line, item.top, colour_of(item.kind), true);
     }
     if (item.second != nullptr) {
-        polyline(dc, r, *item.second, item.top, kWarn, false);
+        polyline(dc, r, *item.second, item.top, kSendColour, false);
     }
     RestoreDC(dc, saved);
-    const wil::unique_hbrush frame(CreateSolidBrush(p.line));
+    const wil::unique_hbrush frame(CreateSolidBrush(mix(p.line, colour_of(item.kind), 0.6F)));
     FrameRect(dc, &r, frame.get());
 }
 
@@ -160,7 +182,7 @@ void paint_cards(HDC dc, const RECT& area) {
             continue;
         }
         if (&item == &chosen) {
-            round_rect(dc, card, px(8), p.active, p.line);
+            round_rect(dc, card, px(8), p.active, colour_of(item.kind));
         }
         const RECT spark = {card.left + px(8), card.top + px(8), card.left + px(72), card.bottom - px(8)};
         graph(dc, spark, item, false);
@@ -169,7 +191,8 @@ void paint_cards(HDC dc, const RECT& area) {
             label(dc, item.title, {spark.right + px(10), card.top + px(8), card.right - px(6), card.top + px(28)}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
         }
         const auto old = wil::SelectObject(dc, tiny.get());
-        label(dc, item.value, {spark.right + px(10), card.top + px(28), card.right - px(6), card.bottom - px(8)}, p.dim, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        label(dc, item.value, {spark.right + px(10), card.top + px(28), card.right - px(6), card.bottom - px(8)}, mix(p.dim, colour_of(item.kind), 0.7F),
+            DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
     }
 }
 
@@ -229,9 +252,14 @@ Facts facts_of(const Item& item, std::wstring& subtitle) {
         }
         break;
     case Kind::gpu:
-        fact(facts, Text::tm_use, percent(s.gpu));
-        fact(facts, Text::tm_gpu_dedicated, format_gb(s.gpu_dedicated, g.point));
-        fact(facts, Text::tm_gpu_shared, format_gb(s.gpu_shared, g.point));
+        for (const GpuUse& gpu : s.gpus) {
+            if (std::to_wstring(gpu.card) == item.key) {
+                subtitle = gpu.name;
+                fact(facts, Text::tm_use, percent(gpu.load));
+                fact(facts, Text::tm_gpu_dedicated, format_gb(gpu.dedicated, g.point) + (gpu.memory != 0 ? L" / " + format_gb(gpu.memory, g.point) : L""));
+                fact(facts, Text::tm_gpu_shared, format_gb(gpu.shared, g.point));
+            }
+        }
         break;
     }
     return facts;
@@ -253,7 +281,7 @@ void paint_detail(HDC dc, const RECT& area) {
     {
         const auto old = wil::SelectObject(dc, title.get());
         const int width = std::min(text_width(dc, item.title) + px(8), right - left);
-        label(dc, item.title, {left, y, left + width, y + px(36)}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        label(dc, item.title, {left, y, left + width, y + px(36)}, colour_of(item.kind), DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
         const auto small_font = wil::SelectObject(dc, plain.get());
         label(dc, subtitle, {left + width + px(8), y, right, y + px(36)}, p.dim, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
     }
@@ -271,8 +299,8 @@ void paint_detail(HDC dc, const RECT& area) {
             // which line is which: the colours of the two lines
             const std::wstring receive(t(Text::tm_receive)), send(t(Text::tm_send));
             const int first = text_width(dc, receive) + px(16);
-            label(dc, receive, {left, y, left + first, y + px(18)}, p.accent, DT_LEFT | DT_VCENTER);
-            label(dc, send, {left + first, y, right - px(90), y + px(18)}, kWarn, DT_LEFT | DT_VCENTER);
+            label(dc, receive, {left, y, left + first, y + px(18)}, colour_of(item.kind), DT_LEFT | DT_VCENTER);
+            label(dc, send, {left + first, y, right - px(90), y + px(18)}, kSendColour, DT_LEFT | DT_VCENTER);
         }
         label(dc, t(Text::tm_minute), {left, plot.bottom, right, plot.bottom + px(18)}, p.dim, DT_LEFT | DT_VCENTER);
         label(dc, L"0", {left, plot.bottom, right, plot.bottom + px(18)}, p.dim, DT_RIGHT | DT_VCENTER);
@@ -292,7 +320,8 @@ void paint_detail(HDC dc, const RECT& area) {
             label(dc, facts[i].first, {x, top, x + column - px(8), top + px(16)}, p.dim, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
         }
         const auto old = wil::SelectObject(dc, big.get());
-        label(dc, facts[i].second, {x, top + px(16), x + column - px(8), top + px(42)}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        // the figure the graph draws stands in the graph's colour
+        label(dc, facts[i].second, {x, top + px(16), x + column - px(8), top + px(42)}, i == 0 ? colour_of(item.kind) : p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
     }
 }
 
@@ -376,7 +405,12 @@ void perf_view_add(HWND view, const PerfSample& sample) {
     g.now = sample;
     g.cpu.push(sample.cpu);
     g.memory.push(sample.memory_total > 0 ? static_cast<float>(100.0 * static_cast<double>(sample.memory_used) / static_cast<double>(sample.memory_total)) : 0.0F);
-    g.gpu.push(sample.gpu);
+    std::erase_if(g.gpus, [&](const auto& entry) {
+        return std::none_of(sample.gpus.begin(), sample.gpus.end(), [&](const GpuUse& one) { return one.card == entry.first; });
+    });
+    for (const GpuUse& gpu : sample.gpus) {
+        g.gpus[gpu.card].push(gpu.load);
+    }
     // a disk or a card that is gone loses its history; one that is back starts a new line
     std::erase_if(g.disks, [&](const auto& entry) {
         return std::none_of(sample.disks.begin(), sample.disks.end(), [&](const DiskUse& d) { return d.number == entry.first; });

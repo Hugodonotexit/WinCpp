@@ -223,19 +223,46 @@ TEST_CASE("pins: what can be pinned, the file, and where pins and windows stand 
     const std::vector<std::wstring> two = {L"C:\\a.exe1", L"C:\\b.exe2"}; // arrange only compares
     // windows: b, x, a, (unknown), a
     const std::vector<std::wstring> windows = {L"c:\\B.EXE2", L"C:\\x.exe", L"C:\\a.exe1", L"", L"C:\\a.exe1"};
-    CHECK(arrange(two, windows) == std::vector<Item>{{0, 2}, {0, 4}, {1, 0}, {-1, 1}, {-1, 3}});
+    CHECK(arrange(two, windows) == std::vector<Item>{{0, 2, {4}}, {1, 0}, {-1, 1}, {-1, 3}}); // a's two windows are one button
     CHECK(arrange(two, {}) == std::vector<Item>{{0, -1}, {1, -1}}); // nothing runs: the pins themselves
-    CHECK(arrange({}, windows).size() == 5);
+    CHECK(arrange({}, windows) == std::vector<Item>{{-1, 0}, {-1, 1}, {-1, 2, {4}}, {-1, 3}});
+    // windows whose program is unknown are never one button
+    CHECK(arrange({}, {L"", L"", L"C:\\x.exe", L"c:\\X.EXE", L"C:\\x.exe"}) == std::vector<Item>{{-1, 0}, {-1, 1}, {-1, 2, {3, 4}}});
     CHECK(arrange({}, {}).empty());
 }
 
 TEST_CASE("the bar hides only for a window that covers the whole screen", "[taskbar]") {
     const Box screen{0, 0, 2560, 1440};
     CHECK(fills({0, 0, 2560, 1440}, screen));
+    // a click on the desktop of any screen must not hide that screen's bar
+    CHECK(desktop_class(L"WinCppDesktop"));
+    CHECK(desktop_class(L"WinCppDesktopSide"));
+    CHECK(desktop_class(L"Progman"));
+    CHECK(desktop_class(L"WorkerW"));
+    CHECK(!desktop_class(L"WinCppFiles"));
+    CHECK(!desktop_class(L"Chrome_WidgetWin_1"));
+    CHECK(!desktop_class(L""));
     CHECK(fills({-8, -8, 2568, 1448}, screen));       // a borderless game that overshoots
     CHECK(!fills({0, 0, 2560, 1396}, screen));        // maximized: it ends where the bar begins
     CHECK(!fills({100, 100, 900, 700}, screen));
     CHECK(!fills({0, 0, 2560, 1440}, Box{0, 0, 0, 0})); // no screen known
+}
+
+TEST_CASE("the same picture has the same mark, and a changed pixel another", "[taskbar]") {
+    std::vector<std::uint8_t> picture(4 * 37 + 3); // a length that is no multiple of eight
+    for (std::size_t i = 0; i < picture.size(); ++i) {
+        picture[i] = static_cast<std::uint8_t>(i * 7);
+    }
+    const std::uint64_t mark = mark_of(picture.data(), picture.size());
+    CHECK(mark != 0);
+    CHECK(mark_of(picture.data(), picture.size()) == mark);
+    picture[5] ^= 1;
+    CHECK(mark_of(picture.data(), picture.size()) != mark);
+    picture[5] ^= 1;
+    picture.back() ^= 1; // the bytes after the last whole step count too
+    CHECK(mark_of(picture.data(), picture.size()) != mark);
+    CHECK(mark_of(picture.data(), 0) == 0);
+    CHECK(mark_of(nullptr, 16) == 0);
 }
 
 TEST_CASE("Win+R and Win+I are ours only when they can be, and Start stays shut after them", "[taskbar]") {
@@ -257,6 +284,38 @@ TEST_CASE("Win+R and Win+I are ours only when they can be, and Start stays shut 
     CHECK(on_key(s, 'E', false, false, true, true) == KeyResult{});
     CHECK(on_key(s, 'R', true, true, true, true) == KeyResult{}); // Win+Shift+R
     CHECK(on_key(s, kWin, false, false, true, true) == KeyResult{});
+
+    // Win+Shift+S is the screen snip; with Ctrl or Alt as well, or without Shift, it is not
+    CHECK(on_key(s, kWin, true, false, true, true) == KeyResult{});
+    CHECK(on_key(s, 'S', true, true, true, true, true) == KeyResult{KeyAction::snip, true, false});
+    {
+        // a pin dragged along the bar takes the place it is dropped on
+        std::vector<std::wstring> pins = {L"a", L"b", L"c", L"d"};
+        CHECK(move_pin(pins, 0, 2));
+        CHECK(pins == std::vector<std::wstring>{L"b", L"c", L"a", L"d"});
+        CHECK(move_pin(pins, 3, 0));
+        CHECK(pins == std::vector<std::wstring>{L"d", L"b", L"c", L"a"});
+        CHECK_FALSE(move_pin(pins, 1, 1));
+        CHECK_FALSE(move_pin(pins, 1, 4));
+        CHECK(pins == std::vector<std::wstring>{L"d", L"b", L"c", L"a"});
+    }
+    {
+        // Win+E is ours only while our file manager is installed; otherwise Windows keeps it
+        KeyState e;
+        on_key(e, 0x5B, true, false, true, true);
+        CHECK(on_key(e, 'E', true, false, true, true, false, false) == KeyResult{});
+        CHECK(on_key(e, 'E', true, false, true, true, false, true) == KeyResult{KeyAction::files, true, false});
+        // and Win+V while our clipboard list is
+        CHECK(on_key(e, 'V', true, false, true, true, false, true, false) == KeyResult{});
+        CHECK(on_key(e, 'V', true, false, true, true, false, true, true) == KeyResult{KeyAction::clip, true, false});
+        CHECK(on_key(e, 'V', false, false, true, true, false, true, true) == KeyResult{KeyAction::none, true, false});
+    }
+    CHECK(on_key(s, 'S', false, true, true, true, true) == KeyResult{KeyAction::none, true, false});
+    CHECK(on_key(s, 'S', true, true, true, true, false) == KeyResult{});
+    CHECK(on_key(s, 'S', false, true, true, true, false) == KeyResult{});
+    CHECK(on_key(s, 'S', true, false, true, true, false) == KeyResult{});
+    CHECK(on_key(s, 'S', false, false, true, true, false) == KeyResult{});
+    CHECK(on_key(s, kWin, false, false, true, true) == KeyResult{KeyAction::none, false, true});
 
     // without our program the key is left to Windows
     CHECK(on_key(s, 0x5C, true, false, false, false) == KeyResult{});

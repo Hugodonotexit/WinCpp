@@ -53,8 +53,10 @@ inst_failed = {0}: {1}
 inst_plan = {0} yüklenirse şunlar yapılır:
 inst_step_dir = {0} klasörünü oluştur
 inst_step_file = {0} dosyasını {1} konumuna kopyala
+inst_step_shortcut = Başlat menüsü kısayolunu oluştur: {0}
 inst_step_reg = {0} kayıt defteri değerini ayarla
 inst_step_taskmgr = Ctrl+Shift+Esc'yi ve Windows Görev Yöneticisi'nin diğer tüm açılışlarını bu programa ver (kaldırma geri verir)
+inst_step_files = başka programların açtığı klasörler ve sürücüler bu dosya yöneticisinde görünür (kaldırma onları geri verir)
 inst_restore_point_name = WinCpp yüklemesi
 inst_restore_point_failed = Geri yükleme noktası oluşturulmadı ({0}); yükleme yine de devam ediyor.
 inst_state_yes = yüklendi
@@ -529,6 +531,13 @@ set_title = Ayarlar
 set_personalization = Kişiselleştirme
 set_apps = Uygulamalar
 set_about = Hakkında
+set_taskbar = Görev çubuğu
+set_home_taskbar = Dock, cam, tepsi simgeleri
+set_tb_dock = Kayan dock
+set_tb_glass = Cam: ekran arkadan görünür
+set_tb_tray = Tepsi simgeleri bir okun ardındaki menüde
+set_apps_search = Yüklü programlarda ara
+tb_tip_tray = Tepsi simgelerini göster
 set_style = Stil
 set_language = Dil
 set_dark_apps = Uygulamalar için koyu mod
@@ -894,8 +903,12 @@ comp_taskbar = görev çubuğu: pencere başına bir düğme ve bir saat; bir so
 inst_step_taskbar = bir sonraki oturum açılışından itibaren WinCpp görev çubuğu Windows'unkinin yerini alır; bir gün çalışmazsa wincpp-taskbar --restore Windows görev çubuğunu geri getirir
 tb_title = WinCpp görev çubuğu
 tb_close_window = Pencereyi kapat
+tb_close_all = Tüm pencereleri kapat
 tb_exit = Önizlemeyi kapat
-tb_exit_replace = Bu görev çubuğunu kapat ve Windows'unkini geri getir
+tb_restore = Geri yükle
+tb_minimize = Simge durumuna küçült
+tb_maximize = Ekranı kapla
+tb_settings = Görev çubuğu ayarları
 tb_usage = wincpp-taskbar             bir önizleme şeridi; hiçbir şeyi değiştirmez\nwincpp-taskbar --replace   Windows görev çubuğunun yerini alır\nwincpp-taskbar --restore   Windows görev çubuğunu geri getirir
 tb_no_note = Windows görev çubuğunun durumu not edilemedi, bu yüzden olduğu gibi bırakıldı.
 tb_pin = Görev çubuğuna sabitle
@@ -955,6 +968,18 @@ fm_side_unpin = Hızlı erişimden kaldır
 fm_side_disk = Yerel disk
 fm_side_net = Ağ sürücüsü
 fm_side_drives = Sürücüler
+fm_home_folders = Klasörler
+fm_home_drives = Aygıtlar ve sürücüler
+fm_home_network = Ağ konumları
+fm_bin_restore = Geri yükle
+fm_bin_empty = Geri Dönüşüm Kutusu'nu boşalt
+fm_bin_ask_empty = Geri Dönüşüm Kutusu boşaltılsın mı ({0} öğe)? Bu işlem geri alınamaz.
+fm_bin_ask_delete = {0} öğe kalıcı olarak silinsin mi? Bu işlem geri alınamaz.
+fm_bin_col_from = Özgün konum
+fm_bin_col_deleted = Silinme tarihi
+fm_bin_not_restored = {0} öğe geri yüklenemedi. İlki: {1}
+fm_bin_not_deleted = {0} öğe silinemedi. İlki: {1}
+fm_bin_delete = Kalıcı olarak sil
 fm_m_undo = Geri al
 fm_m_zip = Zip dosyasına sıkıştır
 fm_m_unzip = Klasöre çıkar
@@ -1110,3 +1135,33 @@ setup_full = Windows'un yerine WinCpp
 setup_full_about = Windows temizliği dışında her şeyi yükler: görev çubuğu, masaüstü ve Gezgin'in yerine geçen program, arama, Görev Yöneticisi, Ayarlar ve diğer programlar. Hemen devreye girerler. WinCpp'yi kaldır, Windows'u geri getirir.
 setup_programs_only = Yalnızca programlar
 setup_done = Bitti. Windows'un yerine yüklenenler şimdi başlatılıyor; bu penceredeki WinCpp'yi kaldır, Windows'un kendi parçalarını geri getirir.
+
+# quick panel
+comp_panel = hızlı ayarlar ve takvim: Wi-Fi, Bluetooth, parlaklık, ses düzeyi ve ay; görev çubuğunun sağ ucundan açılır
+qp_title = Hızlı ayarlar
+qp_usage = wincpp-panel           Wi-Fi, Bluetooth, parlaklık ve ses düzeyi\nwincpp-panel --clock   saat ve ay
+
+# clipboard history
+comp_clip = Win+V ile pano geçmişi: son kopyalanan metinler ve resimler, yalnızca bellekte tutulur; oturum açılınca başlar
+clip_title = Pano
+clip_clear = Tümünü temizle
+clip_empty = Henüz bir şey kopyalanmadı. Bundan sonra kopyaladıklarınız burada görünür.
+clip_picture = Resim, {0} × {1}
+clip_usage = wincpp-clip          kopyalananları yalnızca bellekte tutar ve Win+V ile gösterir\nwincpp-clip --show   çalışan programın listesini açar
+
+# screenshot tool
+comp_snip = Win+Shift+S ile ekran görüntüsü: ekranın bir bölümünü sürükleyin; resim panoya ve Resimler\\Ekran Görüntüleri klasörüne gider
+snip_title = Ekran görüntüsü
+snip_hint = Saklanacak bölümü sürükleyin  ·  Enter: tüm ekran  ·  Esc: vazgeç
+snip_failed = Resim {0} konumuna yazılamadı.
+snip_usage = wincpp-snip              ekranın bir bölümünü sürükleyin: panoya ve Resimler\\Ekran Görüntüleri klasörüne\nwincpp-snip --full       işaretçinin altındaki tüm ekran, hemen\nwincpp-snip --to <dosya>  yalnızca o PNG dosyasını yazar
+
+# window snapping
+comp_snap = pencere yaslama: bir pencereyi ekranın üstüne sürükleyip bir düzenin üzerine bırakın; oturum açılınca başlar
+snap_title = Pencere yaslama
+snap_usage = wincpp-snap   arka planda kalır: bir pencereyi ekranın üstüne sürükleyip bir düzenin üzerine bırakın
+
+# quick panel: calendar events
+qp_no_events = Etkinlik yok
+qp_all_day = Tüm gün
+qp_more = {0} tane daha

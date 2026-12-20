@@ -2,6 +2,10 @@
 
 #include <windows.h>
 
+#include <shlobj.h>
+#include <wil/com.h>
+#include <wil/resource.h>
+
 #include <wincpp/files.h>
 #include <wincpp/journal.h>
 #include <wincpp/processes.h>
@@ -30,12 +34,73 @@ constexpr Component kComponents[] = {
     {L"settings", L"wincpp-settings.exe", Text::comp_settings},
     {L"search", L"wincpp-search.exe", Text::comp_search},
     {L"launcher", L"wincpp-launcher.exe", Text::comp_launcher},
+    {L"panel", L"wincpp-panel.exe", Text::comp_panel},
+    {L"clip", L"wincpp-clip.exe", Text::comp_clip},
+    {L"snip", L"wincpp-snip.exe", Text::comp_snip},
+    {L"snap", L"wincpp-snap.exe", Text::comp_snap},
     {L"updates", L"wincpp-installer.exe", Text::comp_updates},
     {L"taskbar", L"wincpp-taskbar.exe", Text::comp_taskbar},
     {L"desktop", L"wincpp-desktop.exe", Text::comp_desktop},
     {L"dock", L"wincpp-dock.exe", Text::comp_dock},
     {L"shell", L"wincpp-shell.exe", Text::comp_shell},
 };
+
+/// The programs somebody opens from Start or the search card, and what their shortcut is called there.
+constexpr std::pair<std::wstring_view, Text> kTitles[] = {
+    {L"diskmap", Text::diskmap_title}, {L"photo", Text::photo_title}, {L"calc", Text::calc_title}, {L"notepad", Text::np_title},
+    {L"regedit", Text::re_title}, {L"events", Text::ev_title}, {L"files", Text::fm_title}, {L"devices", Text::dev_title},
+    {L"player", Text::pl_title}, {L"disks", Text::dk_title}, {L"taskmgr", Text::tm_title}, {L"settings", Text::set_title},
+    {L"dock", Text::dock_title}, {L"snip", Text::snip_title},
+};
+
+/// Writes a shortcut to `target` at `file`.
+Result<void> write_shortcut(const std::filesystem::path& file, const std::filesystem::path& target) {
+    // the thread may have COM already, in either mode (the installer's worker has the other one for the restore
+    // point): then it is used as it is, and only what was opened here is closed again
+    const HRESULT opened = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const auto close = wil::scope_exit([opened] {
+        if (SUCCEEDED(opened)) {
+            CoUninitialize();
+        }
+    });
+    wil::com_ptr_nothrow<IShellLinkW> link;
+    HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link));
+    if (SUCCEEDED(hr)) {
+        hr = link->SetPath(target.c_str());
+    }
+    if (SUCCEEDED(hr)) {
+        hr = link->SetWorkingDirectory(target.parent_path().c_str());
+    }
+    wil::com_ptr_nothrow<IPersistFile> saved;
+    if (SUCCEEDED(hr)) {
+        hr = link->QueryInterface(IID_PPV_ARGS(&saved));
+    }
+    if (SUCCEEDED(hr)) {
+        hr = saved->Save(file.c_str(), TRUE);
+    }
+    return SUCCEEDED(hr) ? Result<void>{} : io_error(file.native(), static_cast<DWORD>(hr));
+}
+
+/// Start and the search card list the Start menu's shortcuts: without one a program is not found there, and
+/// Windows' program of the same name is. Made beside the journal first, so that the journal copies it into place
+/// and takes it away again on uninstall.
+Result<void> add_shortcut(journal::Journal& journal, const Component& c, const Layout& layout, const std::filesystem::path& target) {
+    const auto shortcut = layout.shortcut(c);
+    if (!shortcut) {
+        return {};
+    }
+    const std::filesystem::path made = layout.journal(c).parent_path() / (std::wstring(c.id) + L".lnk");
+    std::error_code ec;
+    std::filesystem::create_directories(made.parent_path(), ec);
+    if (const auto r = write_shortcut(made, target); !r) {
+        return r;
+    }
+    const auto gone = wil::scope_exit([&made] { DeleteFileW(made.c_str()); });
+    if (const auto r = journal.make_dir(shortcut->parent_path()); !r) {
+        return r;
+    }
+    return journal.put_file(made, *shortcut);
+}
 
 /// The index names every file on the drives, so the server answers one user only: the one at the desktop, also
 /// when the installer was elevated with another account's password.
@@ -59,6 +124,23 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
     if (const auto r = journal.set_reg(layout.app_path_key(c), L"", reg_sz(target.native())); !r) {
         return r;
     }
+    if (const auto r = add_shortcut(journal, c, layout, target); !r) {
+        return r;
+    }
+    if (c.id == L"files") {
+        // a folder another program asks Windows to open shows in this file manager. The empty DelegateExecute is on
+        // purpose: while Windows finds one it ignores the command and uses Explorer's own handler. The journal keeps
+        // what was there, so another file manager's command comes back on uninstall.
+        for (const std::wstring& key : layout.folder_keys()) {
+            if (const auto r = journal.set_reg(key, L"", reg_sz(L"\"" + target.native() + L"\" \"%1\"")); !r) {
+                return r;
+            }
+            if (const auto r = journal.set_reg(key, L"DelegateExecute", reg_sz(L"")); !r) {
+                return r;
+            }
+        }
+        return {};
+    }
     if (c.id == L"taskmgr") {
         // Windows starts the "debugger" in place of taskmgr.exe and leaves the system file alone. The journal
         // keeps what was there, so another replacement's value (Process Explorer writes the same one) comes back
@@ -68,6 +150,13 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
     if (c.id == L"launcher") {
         // Alt+Space is there from the next sign-in on, for every user
         return journal.set_reg(layout.run_key, Layout::kLauncherRun, reg_sz(L"\"" + target.native() + L"\""));
+    }
+    if (c.id == L"clip") {
+        // the history and Win+V are there from the next sign-in on, for every user
+        return journal.set_reg(layout.run_key, Layout::kClipRun, reg_sz(L"\"" + target.native() + L"\""));
+    }
+    if (c.id == L"snap") {
+        return journal.set_reg(layout.run_key, Layout::kSnapRun, reg_sz(L"\"" + target.native() + L"\""));
     }
     if (c.id == L"taskbar") {
         // from the next sign-in on, for every user. Not started here: the command line leaves that to the person
@@ -205,10 +294,29 @@ std::wstring Layout::task_manager_key() const {
     return exe_options + L"\\taskmgr.exe";
 }
 
+std::optional<std::filesystem::path> Layout::shortcut(const Component& c) const {
+    for (const auto& [id, title] : kTitles) {
+        if (id == c.id && !start_menu.empty()) {
+            return start_menu / L"WinCpp" / (std::wstring(t(title)) + L".lnk");
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<std::wstring> Layout::folder_keys() const {
+    std::vector<std::wstring> out;
+    for (const wchar_t* kind : {L"Directory", L"Folder", L"Drive"}) {
+        out.push_back(classes + L'\\' + kind + LR"(\shell\open\command)");
+    }
+    return out;
+}
+
 Layout system_layout() {
+    wil::unique_cotaskmem_string programs;
+    const std::filesystem::path start_menu = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_CommonPrograms, 0, nullptr, &programs)) ? programs.get() : L"";
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
-        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", true};
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true};
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
@@ -218,6 +326,15 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
         tf<Text::inst_step_file>((layout.source / c.exe).native(), target.native()),
         tf<Text::inst_step_reg>(layout.app_path_key(c)),
     };
+    if (const auto shortcut = layout.shortcut(c)) {
+        steps.push_back(tf<Text::inst_step_shortcut>(shortcut->native()));
+    }
+    if (c.id == L"files") {
+        for (const std::wstring& key : layout.folder_keys()) {
+            steps.push_back(tf<Text::inst_step_reg>(key));
+        }
+        steps.emplace_back(t(Text::inst_step_files));
+    }
     if (c.id == L"taskmgr") {
         steps.push_back(tf<Text::inst_step_reg>(layout.task_manager_key() + L"\\Debugger"));
         steps.emplace_back(t(Text::inst_step_taskmgr));
@@ -225,6 +342,12 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
     if (c.id == L"launcher") {
         steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kLauncherRun));
         steps.emplace_back(t(Text::inst_step_launcher));
+    }
+    if (c.id == L"clip") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kClipRun));
+    }
+    if (c.id == L"snap") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kSnapRun));
     }
     if (c.id == L"taskbar") {
         steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kTaskbarRun));
@@ -324,6 +447,9 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
         remove_saved_indexes();
     }
     RemoveDirectoryW(layout.root.c_str()); // only when nothing else of WinCpp is left
+    if (!layout.start_menu.empty()) {
+        RemoveDirectoryW((layout.start_menu / L"WinCpp").c_str()); // the same: the first component made it, the last empties it
+    }
     return {};
 }
 

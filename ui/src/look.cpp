@@ -159,10 +159,16 @@ std::vector<std::uint8_t> copy_behind(HWND window, const RECT& area) {
     const int w = area.right - area.left, h = area.bottom - area.top;
     std::vector<std::uint8_t> out;
     constexpr DWORD kNotInCopies = 0x11; // WDA_EXCLUDEFROMCAPTURE
-    if (w <= 0 || h <= 0 || !SetWindowDisplayAffinity(window, kNotInCopies)) {
+    if (w <= 0 || h <= 0) {
         return out;
     }
-    DwmFlush(); // the next picture Windows puts together is the first without the window
+    const bool shown = IsWindowVisible(window) != FALSE; // a window that is not on the screen yet need not be taken out of it
+    if (shown) {
+        if (!SetWindowDisplayAffinity(window, kNotInCopies)) {
+            return out;
+        }
+        DwmFlush(); // the next picture Windows puts together is the first without the window
+    }
     BITMAPINFO info = {};
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = w;
@@ -202,7 +208,9 @@ std::vector<std::uint8_t> copy_behind(HWND window, const RECT& area) {
             }
         }
     }
-    SetWindowDisplayAffinity(window, 0); // screenshots and screen sharing show the window as before
+    if (shown) {
+        SetWindowDisplayAffinity(window, 0); // screenshots and screen sharing show the window as before
+    }
     return out;
 }
 

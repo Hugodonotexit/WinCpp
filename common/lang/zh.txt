@@ -53,8 +53,10 @@ inst_failed = {0}: {1}
 inst_plan = 安装 {0} 将执行以下操作:
 inst_step_dir = 创建文件夹 {0}
 inst_step_file = 将 {0} 复制到 {1}
+inst_step_shortcut = 创建开始菜单快捷方式 {0}
 inst_step_reg = 设置注册表值 {0}
 inst_step_taskmgr = 把 Ctrl+Shift+Esc 以及其他所有打开 Windows 任务管理器的方式交给此程序 (卸载时还原)
+inst_step_files = 其他程序打开的文件夹和驱动器会显示在此文件管理器中（卸载后恢复）
 inst_restore_point_name = 安装 WinCpp
 inst_restore_point_failed = 未创建还原点 ({0})；安装仍会继续。
 inst_state_yes = 已安装
@@ -529,6 +531,13 @@ set_title = 设置
 set_personalization = 个性化
 set_apps = 应用
 set_about = 关于
+set_taskbar = 任务栏
+set_home_taskbar = 停靠栏、玻璃、托盘图标
+set_tb_dock = 悬浮停靠栏
+set_tb_glass = 玻璃：透出屏幕
+set_tb_tray = 托盘图标收进箭头后的菜单
+set_apps_search = 搜索已安装的程序
+tb_tip_tray = 显示托盘图标
 set_style = 样式
 set_language = 语言
 set_dark_apps = 应用的深色模式
@@ -894,8 +903,12 @@ comp_taskbar = 任务栏: 每个窗口一个按钮，外加时钟，从下次登
 inst_step_taskbar = 从下次登录起，WinCpp 任务栏取代 Windows 的任务栏；如果它出了故障，wincpp-taskbar --restore 可恢复 Windows 任务栏
 tb_title = WinCpp 任务栏
 tb_close_window = 关闭窗口
+tb_close_all = 关闭所有窗口
 tb_exit = 关闭预览
-tb_exit_replace = 关闭此任务栏并恢复 Windows 的任务栏
+tb_restore = 还原
+tb_minimize = 最小化
+tb_maximize = 最大化
+tb_settings = 任务栏设置
 tb_usage = wincpp-taskbar             一条预览栏；不更改任何内容\nwincpp-taskbar --replace   取代 Windows 任务栏\nwincpp-taskbar --restore   恢复 Windows 任务栏
 tb_no_note = 无法记下 Windows 任务栏的状态，因此保持原样。
 tb_pin = 固定到任务栏
@@ -955,6 +968,18 @@ fm_side_unpin = 从快速访问中移除
 fm_side_disk = 本地磁盘
 fm_side_net = 网络驱动器
 fm_side_drives = 驱动器
+fm_home_folders = 文件夹
+fm_home_drives = 设备和驱动器
+fm_home_network = 网络位置
+fm_bin_restore = 还原
+fm_bin_empty = 清空回收站
+fm_bin_ask_empty = 清空回收站（{0} 个项目）？此操作无法撤消。
+fm_bin_ask_delete = 永久删除 {0} 个项目？此操作无法撤消。
+fm_bin_col_from = 原位置
+fm_bin_col_deleted = 删除日期
+fm_bin_not_restored = {0} 个项目无法还原。第一个：{1}
+fm_bin_not_deleted = {0} 个项目无法删除。第一个：{1}
+fm_bin_delete = 永久删除
 fm_m_undo = 撤销
 fm_m_zip = 压缩为 zip 文件
 fm_m_unzip = 解压到文件夹
@@ -1110,3 +1135,33 @@ setup_full = 用 WinCpp 代替 Windows
 setup_full_about = 安装除 Windows 清理以外的全部内容:任务栏、桌面和资源管理器替代品、搜索、任务管理器、设置及其他程序。它们会立即接管。“移除 WinCpp”可恢复 Windows。
 setup_programs_only = 仅程序
 setup_done = 完成。代替 Windows 安装的部分正在启动;此窗口中的“移除 WinCpp”可恢复 Windows 自带的部分。
+
+# quick panel
+comp_panel = 快速设置和日历：Wi-Fi、蓝牙、亮度、音量和月历，从任务栏右端打开
+qp_title = 快速设置
+qp_usage = wincpp-panel           Wi-Fi、蓝牙、亮度和音量\nwincpp-panel --clock   时间和月历
+
+# clipboard history
+comp_clip = Win+V 剪贴板历史记录：最近复制的文字和图片，只保存在内存中；登录时启动
+clip_title = 剪贴板
+clip_clear = 全部清除
+clip_empty = 还没有复制任何内容。此后复制的内容会显示在这里。
+clip_picture = 图片，{0} × {1}
+clip_usage = wincpp-clip          保存复制的内容（仅在内存中），按 Win+V 显示\nwincpp-clip --show   打开正在运行的程序的列表
+
+# screenshot tool
+comp_snip = Win+Shift+S 截图：拖动选择屏幕的一部分；图片会放到剪贴板并保存到 图片\\屏幕截图
+snip_title = 屏幕截图
+snip_hint = 拖动选择要保留的部分  ·  Enter：整个屏幕  ·  Esc：取消
+snip_failed = 无法将图片写入 {0}。
+snip_usage = wincpp-snip              拖动选择屏幕的一部分：放到剪贴板并保存到 图片\\屏幕截图\nwincpp-snip --full       立即截取指针所在的整个屏幕\nwincpp-snip --to <文件>  只写入该 PNG 文件
+
+# window snapping
+comp_snap = 窗口贴靠：把窗口拖到屏幕顶部并放到一个布局上；登录时启动
+snap_title = 窗口贴靠
+snap_usage = wincpp-snap   在后台运行：把窗口拖到屏幕顶部并放到一个布局上
+
+# quick panel: calendar events
+qp_no_events = 没有日程
+qp_all_day = 全天
+qp_more = 还有 {0} 项

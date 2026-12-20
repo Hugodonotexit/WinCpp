@@ -7,9 +7,12 @@
 
 #include <windows.h>
 
+#include <dxgi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <psapi.h>
+
+#include <wil/com.h>
 
 #include "perf.h"
 
@@ -21,6 +24,29 @@ using Values = std::vector<std::pair<std::wstring, double>>;
 
 std::uint64_t ticks(const FILETIME& t) noexcept {
     return (static_cast<std::uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+}
+
+/// The graphics cards of the machine, in Windows' order: the one the main screen hangs on first. The software
+/// renderer every Windows has is left out.
+std::vector<GpuUse> graphics_cards() {
+    std::vector<GpuUse> out;
+    wil::com_ptr_nothrow<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+        return out;
+    }
+    wil::com_ptr_nothrow<IDXGIAdapter1> adapter;
+    for (UINT i = 0; factory->EnumAdapters1(i, &adapter) == S_OK; ++i) {
+        DXGI_ADAPTER_DESC1 about = {};
+        if (SUCCEEDED(adapter->GetDesc1(&about)) && (about.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
+            GpuUse gpu;
+            gpu.card = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(about.AdapterLuid.HighPart)) << 32) | about.AdapterLuid.LowPart;
+            gpu.name = about.Description;
+            gpu.memory = about.DedicatedVideoMemory;
+            out.push_back(std::move(gpu));
+        }
+        adapter.reset();
+    }
+    return out;
 }
 
 /// A counter value as a whole number of bytes; a broken reading counts as nothing.
@@ -80,16 +106,24 @@ struct Sampler::Counters {
         if (counter == nullptr) {
             return out;
         }
-        DWORD size = 0, count = 0;
-        if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, nullptr) != static_cast<PDH_STATUS>(PDH_MORE_DATA) || size == 0) {
+        // the room of the last reading is tried first: asking for the size is a whole reading of its own, and there
+        // are ten of these every second
+        thread_local std::vector<std::uint64_t> buffer(2048); // aligned for the structures; the names lie behind them
+        DWORD size = static_cast<DWORD>(buffer.size() * sizeof(std::uint64_t)), count = 0;
+        PDH_STATUS status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data()));
+        if (status == static_cast<PDH_STATUS>(PDH_MORE_DATA)) {
+            size = 0; // the size it names after a buffer that was too small is not to be relied on
+            if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, nullptr) != static_cast<PDH_STATUS>(PDH_MORE_DATA) || size == 0) {
+                return out;
+            }
+            buffer.resize(size / sizeof(std::uint64_t) + size / (4 * sizeof(std::uint64_t)) + 1); // a quarter more: a program that starts adds lines
+            size = static_cast<DWORD>(buffer.size() * sizeof(std::uint64_t));
+            status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data()));
+        }
+        if (status != ERROR_SUCCESS) {
             return out;
         }
-        std::vector<std::uint64_t> buffer(size / sizeof(std::uint64_t) + 1); // aligned for the structures; the names lie behind them
-        auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
-        size = static_cast<DWORD>(buffer.size() * sizeof(std::uint64_t));
-        if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, items) != ERROR_SUCCESS) {
-            return out;
-        }
+        const auto* items = reinterpret_cast<const PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
         out.reserve(count);
         for (DWORD i = 0; i < count; ++i) {
             if (items[i].szName != nullptr && items[i].FmtValue.CStatus == ERROR_SUCCESS && std::isfinite(items[i].FmtValue.doubleValue)) {
@@ -102,6 +136,12 @@ struct Sampler::Counters {
 
 Sampler::Sampler() : counters_(std::make_unique<Counters>()) {
     Counters& c = *counters_;
+    FILETIME idle_time = {}, kernel_time = {}, user_time = {};
+    if (GetSystemTimes(&idle_time, &kernel_time, &user_time)) { // the first sample has a load to tell: what was worked since here
+        c.idle = ticks(idle_time);
+        c.busy = ticks(kernel_time) + ticks(user_time) - std::min(c.idle, ticks(kernel_time) + ticks(user_time));
+        c.first = false;
+    }
     if (PdhOpenQueryW(nullptr, 0, &c.query) != ERROR_SUCCESS) {
         c.query = nullptr;
         return;
@@ -186,14 +226,36 @@ PerfSample Sampler::sample() {
     std::sort(s.adapters.begin(), s.adapters.end(), [](const AdapterUse& a, const AdapterUse& b) { return a.name < b.name; });
 
     const Values engines = Counters::all(c.gpu_engine), dedicated = Counters::all(c.gpu_dedicated), shared = Counters::all(c.gpu_shared);
-    s.has_gpu = !dedicated.empty() || !engines.empty();
-    s.gpu = gpu_load(engines);
     s.gpu_by_process = gpu_by_process(engines);
-    for (const auto& [name, value] : dedicated) {
-        s.gpu_dedicated += whole(value);
+    // the counters name a card by a number only; which cards there are, and what they are called, Windows' graphics
+    // layer says. A card that came later (a dock, a driver that was installed) is found by asking again.
+    static std::vector<GpuUse> cards = graphics_cards();
+    const auto known = [](const Values& lines) {
+        return std::all_of(lines.begin(), lines.end(), [](const auto& line) {
+            const auto card = card_of(line.first);
+            return !card || std::any_of(cards.begin(), cards.end(), [&card](const GpuUse& one) { return one.card == *card; });
+        });
+    };
+    static int asked = 0;
+    if (!known(dedicated) && ++asked % 10 == 1) { // the software renderer has a line too and is never a card: not every second
+        cards = graphics_cards();
     }
-    for (const auto& [name, value] : shared) {
-        s.gpu_shared += whole(value);
+    s.gpus = cards;
+    if (s.gpus.empty() && (!engines.empty() || !dedicated.empty())) {
+        s.gpus.push_back({}); // no names to be had: one card that stands for all the lines
+    }
+    for (GpuUse& gpu : s.gpus) {
+        const bool all = cards.empty();
+        const auto of_card = [&](const std::wstring& line) { return all || card_of(line) == gpu.card; };
+        Values own;
+        std::copy_if(engines.begin(), engines.end(), std::back_inserter(own), [&](const auto& line) { return of_card(line.first); });
+        gpu.load = gpu_load(own);
+        for (const auto& [name, value] : dedicated) {
+            gpu.dedicated += of_card(name) ? whole(value) : 0;
+        }
+        for (const auto& [name, value] : shared) {
+            gpu.shared += of_card(name) ? whole(value) : 0;
+        }
     }
     return s;
 }

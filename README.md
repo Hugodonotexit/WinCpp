@@ -28,6 +28,10 @@ uninstall that first.
 | `photo` | `wincpp-photo` | Picture viewer |
 | `player` | `wincpp-player` | Audio and video player with playlists and subtitles |
 | `notify` | `wincpp-notify` | Notification cards and a notification centre |
+| `panel` | `wincpp-panel` | Quick panel from the taskbar's network, volume and clock: Wi-Fi, Bluetooth, airplane mode, brightness, volume, networks, and a calendar with the events of the calendars Windows keeps |
+| `clip` | `wincpp-clip` | Clipboard history on Win+V: the last texts and pictures copied, kept in memory only |
+| `snip` | `wincpp-snip` | Screenshot of a part of the screen on Win+Shift+S: to the clipboard and into Pictures\Screenshots |
+| `snap` | `wincpp-snap` | Window snapping: drag a window to the top of the screen and drop it on a layout |
 | `regedit` | `wincpp-regedit` | Registry editor that backs up before it deletes |
 | `events` | `wincpp-events` | Event viewer |
 | `devices` | `wincpp-devices` | Device manager that protects the devices Windows needs |

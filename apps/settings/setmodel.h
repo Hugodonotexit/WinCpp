@@ -32,8 +32,8 @@ inline bool clickable(const Row& row) noexcept {
     return row.enabled && row.id != 0 && (row.kind == RowKind::toggle || row.kind == RowKind::choice || row.kind == RowKind::action || row.kind == RowKind::slider);
 }
 
-enum class Page { display, sound, network, wifi, bluetooth, power, personalization, menu, apps, update, security, about };
-inline constexpr Page kPages[] = {Page::display, Page::sound, Page::network, Page::wifi, Page::bluetooth, Page::power, Page::personalization, Page::menu, Page::apps, Page::update, Page::security, Page::about};
+enum class Page { display, sound, network, wifi, bluetooth, power, personalization, taskbar, menu, apps, update, security, about };
+inline constexpr Page kPages[] = {Page::display, Page::sound, Page::network, Page::wifi, Page::bluetooth, Page::power, Page::personalization, Page::taskbar, Page::menu, Page::apps, Page::update, Page::security, Page::about};
 
 /// The page a command-line argument means: a page's name ("apps") or one of Windows' ms-settings: addresses.
 /// Anything unknown, and nothing at all, is the Personalization page.

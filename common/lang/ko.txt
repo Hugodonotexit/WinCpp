@@ -53,8 +53,10 @@ inst_failed = {0}: {1}
 inst_plan = {0}을(를) 설치하면 다음을 수행합니다:
 inst_step_dir = 폴더 {0} 만들기
 inst_step_file = {0}을(를) {1}(으)로 복사
+inst_step_shortcut = 시작 메뉴 바로 가기 {0} 만들기
 inst_step_reg = 레지스트리 값 {0} 설정
 inst_step_taskmgr = Ctrl+Shift+Esc를 비롯해 Windows 작업 관리자를 여는 모든 동작을 이 프로그램에 넘김(제거하면 되돌립니다)
+inst_step_files = 다른 프로그램이 여는 폴더와 드라이브가 이 파일 관리자에 표시됩니다 (제거하면 되돌아갑니다)
 inst_restore_point_name = WinCpp 설치
 inst_restore_point_failed = 복원 지점을 만들지 못했습니다({0}). 설치는 계속됩니다.
 inst_state_yes = 설치됨
@@ -529,6 +531,13 @@ set_title = 설정
 set_personalization = 개인 설정
 set_apps = 앱
 set_about = 정보
+set_taskbar = 작업 표시줄
+set_home_taskbar = 독, 유리, 트레이 아이콘
+set_tb_dock = 떠 있는 독
+set_tb_glass = 유리: 화면이 비쳐 보임
+set_tb_tray = 트레이 아이콘을 화살표 뒤 메뉴에 넣기
+set_apps_search = 설치된 프로그램 검색
+tb_tip_tray = 트레이 아이콘 표시
 set_style = 스타일
 set_language = 언어
 set_dark_apps = 앱의 다크 모드
@@ -894,8 +903,12 @@ comp_taskbar = 작업 표시줄: 창마다 단추 하나와 시계. 다음 로�
 inst_step_taskbar = 다음 로그인부터 WinCpp 작업 표시줄이 Windows 작업 표시줄을 대신합니다. 혹시 실패하면 wincpp-taskbar --restore로 Windows 작업 표시줄을 되돌릴 수 있습니다
 tb_title = WinCpp 작업 표시줄
 tb_close_window = 창 닫기
+tb_close_all = 모든 창 닫기
 tb_exit = 미리 보기 닫기
-tb_exit_replace = 이 작업 표시줄을 닫고 Windows 작업 표시줄 되돌리기
+tb_restore = 이전 크기로
+tb_minimize = 최소화
+tb_maximize = 최대화
+tb_settings = 작업 표시줄 설정
 tb_usage = wincpp-taskbar             미리 보기 띠. 아무것도 변경하지 않습니다\nwincpp-taskbar --replace   Windows 작업 표시줄을 대신합니다\nwincpp-taskbar --restore   Windows 작업 표시줄을 되돌립니다
 tb_no_note = Windows 작업 표시줄의 상태를 기록할 수 없어 그대로 두었습니다.
 tb_pin = 작업 표시줄에 고정
@@ -955,6 +968,18 @@ fm_side_unpin = 빠른 실행에서 제거
 fm_side_disk = 로컬 디스크
 fm_side_net = 네트워크 드라이브
 fm_side_drives = 드라이브
+fm_home_folders = 폴더
+fm_home_drives = 장치 및 드라이브
+fm_home_network = 네트워크 위치
+fm_bin_restore = 복원
+fm_bin_empty = 휴지통 비우기
+fm_bin_ask_empty = 휴지통을 비우시겠습니까({0}개 항목)? 되돌릴 수 없습니다.
+fm_bin_ask_delete = {0}개 항목을 완전히 삭제하시겠습니까? 되돌릴 수 없습니다.
+fm_bin_col_from = 원래 위치
+fm_bin_col_deleted = 삭제한 날짜
+fm_bin_not_restored = {0}개 항목을 복원하지 못했습니다. 첫 항목: {1}
+fm_bin_not_deleted = {0}개 항목을 삭제하지 못했습니다. 첫 항목: {1}
+fm_bin_delete = 완전히 삭제
 fm_m_undo = 실행 취소
 fm_m_zip = zip 파일로 압축
 fm_m_unzip = 폴더에 압축 풀기
@@ -1110,3 +1135,33 @@ setup_full = Windows 대신 WinCpp
 setup_full_about = Windows 정리를 제외한 모든 것을 설치합니다: 작업 표시줄, 바탕 화면, 탐색기 대체, 검색, 작업 관리자, 설정 및 기타 프로그램. 바로 전환됩니다. [WinCpp 제거]로 Windows로 돌아갑니다.
 setup_programs_only = 프로그램만
 setup_done = 완료했습니다. Windows 대신 설치한 항목이 지금 시작됩니다. 이 창의 [WinCpp 제거]로 Windows의 것으로 돌아갑니다.
+
+# quick panel
+comp_panel = 빠른 설정과 달력: Wi-Fi, Bluetooth, 밝기, 음량, 월 달력. 작업 표시줄 오른쪽 끝에서 엽니다
+qp_title = 빠른 설정
+qp_usage = wincpp-panel           Wi-Fi, Bluetooth, 밝기, 음량\nwincpp-panel --clock   시간과 월
+
+# clipboard history
+comp_clip = Win+V 클립보드 기록: 최근에 복사한 텍스트와 그림을 메모리에만 보관합니다. 로그인할 때 시작됩니다
+clip_title = 클립보드
+clip_clear = 모두 지우기
+clip_empty = 아직 복사한 항목이 없습니다. 지금부터 복사하는 내용이 여기에 표시됩니다.
+clip_picture = 그림, {0} × {1}
+clip_usage = wincpp-clip          복사한 내용을 메모리에만 보관하고 Win+V로 표시합니다\nwincpp-clip --show   실행 중인 프로그램의 목록을 엽니다
+
+# screenshot tool
+comp_snip = Win+Shift+S 스크린샷: 화면의 일부를 끌어서 선택합니다. 그림은 클립보드와 사진\\스크린샷에 저장됩니다
+snip_title = 스크린샷
+snip_hint = 남길 부분을 끌어서 선택  ·  Enter: 전체 화면  ·  Esc: 취소
+snip_failed = 그림을 {0}에 쓸 수 없습니다.
+snip_usage = wincpp-snip              화면의 일부를 끌어서 선택: 클립보드와 사진\\스크린샷으로\nwincpp-snip --full       포인터가 있는 화면 전체를 바로 찍습니다\nwincpp-snip --to <파일>  해당 PNG 파일만 씁니다
+
+# window snapping
+comp_snap = 창 맞춤: 창을 화면 위쪽으로 끌어 레이아웃 위에 놓습니다. 로그인할 때 시작됩니다
+snap_title = 창 맞춤
+snap_usage = wincpp-snap   백그라운드에서 실행됩니다: 창을 화면 위쪽으로 끌어 레이아웃 위에 놓습니다
+
+# quick panel: calendar events
+qp_no_events = 일정 없음
+qp_all_day = 하루 종일
+qp_more = 외 {0}개

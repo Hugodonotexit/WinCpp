@@ -53,8 +53,10 @@ inst_failed = {0}: {1}
 inst_plan = Die Installation von {0} würde:
 inst_step_dir = den Ordner {0} anlegen
 inst_step_file = {0} nach {1} kopieren
+inst_step_shortcut = die Startmenü-Verknüpfung {0} anlegen
 inst_step_reg = den Registrierungswert {0} setzen
 inst_step_taskmgr = Strg+Umschalt+Esc und jeden anderen Start des Windows-Task-Managers an dieses Programm übergeben (die Deinstallation gibt ihn zurück)
+inst_step_files = Ordner und Laufwerke, die andere Programme öffnen, erscheinen in diesem Dateimanager (die Deinstallation gibt sie zurück)
 inst_restore_point_name = WinCpp-Installation
 inst_restore_point_failed = Es wurde kein Wiederherstellungspunkt erstellt ({0}); die Installation läuft trotzdem.
 inst_state_yes = installiert
@@ -529,6 +531,13 @@ set_title = Einstellungen
 set_personalization = Personalisierung
 set_apps = Apps
 set_about = Info
+set_taskbar = Taskleiste
+set_home_taskbar = Dock, Glas, Infobereich
+set_tb_dock = Schwebendes Dock
+set_tb_glass = Glas: der Bildschirm scheint durch
+set_tb_tray = Infobereichssymbole in einem Menü hinter einem Pfeil
+set_apps_search = Installierte Programme durchsuchen
+tb_tip_tray = Infobereichssymbole anzeigen
 set_style = Stil
 set_language = Sprache
 set_dark_apps = Dunkler Modus für Apps
@@ -894,8 +903,12 @@ comp_taskbar = die Taskleiste: eine Schaltfläche je Fenster und eine Uhr, ab de
 inst_step_taskbar = ab der nächsten Anmeldung tritt die WinCpp-Taskleiste an die Stelle der von Windows; falls sie je ausfällt, bringt wincpp-taskbar --restore die Windows-Taskleiste zurück
 tb_title = WinCpp-Taskleiste
 tb_close_window = Fenster schließen
+tb_close_all = Alle Fenster schließen
 tb_exit = Die Vorschau schließen
-tb_exit_replace = Diese Taskleiste schließen und die Windows-Taskleiste zurückbringen
+tb_restore = Wiederherstellen
+tb_minimize = Minimieren
+tb_maximize = Maximieren
+tb_settings = Taskleisteneinstellungen
 tb_usage = wincpp-taskbar             ein Vorschaustreifen; ändert nichts\nwincpp-taskbar --replace   tritt an die Stelle der Windows-Taskleiste\nwincpp-taskbar --restore   bringt die Windows-Taskleiste zurück
 tb_no_note = Der Zustand der Windows-Taskleiste ließ sich nicht festhalten, daher blieb sie, wie sie ist.
 tb_pin = An die Taskleiste anheften
@@ -955,6 +968,18 @@ fm_side_unpin = Aus Schnellzugriff entfernen
 fm_side_disk = Lokaler Datenträger
 fm_side_net = Netzlaufwerk
 fm_side_drives = Laufwerke
+fm_home_folders = Ordner
+fm_home_drives = Geräte und Laufwerke
+fm_home_network = Netzwerkadressen
+fm_bin_restore = Wiederherstellen
+fm_bin_empty = Papierkorb leeren
+fm_bin_ask_empty = Papierkorb leeren ({0} Elemente)? Das kann nicht rückgängig gemacht werden.
+fm_bin_ask_delete = {0} Elemente endgültig löschen? Das kann nicht rückgängig gemacht werden.
+fm_bin_col_from = Ursprünglicher Ort
+fm_bin_col_deleted = Gelöscht am
+fm_bin_not_restored = {0} Elemente konnten nicht wiederhergestellt werden. Das erste: {1}
+fm_bin_not_deleted = {0} Elemente konnten nicht gelöscht werden. Das erste: {1}
+fm_bin_delete = Endgültig löschen
 fm_m_undo = Rückgängig
 fm_m_zip = In eine ZIP-Datei komprimieren
 fm_m_unzip = In einen Ordner entpacken
@@ -1110,3 +1135,33 @@ setup_full = WinCpp anstelle von Windows
 setup_full_about = Installiert alles außer dem Aufräumen von Windows: Taskleiste, Desktop und Explorer-Ersatz, Suche, Task-Manager, Einstellungen und die übrigen Programme. Sie übernehmen sofort. WinCpp entfernen bringt Windows zurück.
 setup_programs_only = Nur Programme
 setup_done = Fertig. Was anstelle von Windows installiert wurde, startet jetzt; WinCpp entfernen in diesem Fenster bringt die Teile von Windows zurück.
+
+# quick panel
+comp_panel = Schnelleinstellungen und Kalender: WLAN, Bluetooth, Helligkeit, Lautstärke und der Monat, geöffnet vom rechten Ende der Taskleiste
+qp_title = Schnelleinstellungen
+qp_usage = wincpp-panel           WLAN, Bluetooth, Helligkeit und Lautstärke\nwincpp-panel --clock   die Uhrzeit und der Monat
+
+# clipboard history
+comp_clip = Zwischenablageverlauf auf Win+V: die zuletzt kopierten Texte und Bilder, nur im Arbeitsspeicher; startet bei der Anmeldung
+clip_title = Zwischenablage
+clip_clear = Alle löschen
+clip_empty = Noch nichts kopiert. Was Sie ab jetzt kopieren, erscheint hier.
+clip_picture = Bild, {0} × {1}
+clip_usage = wincpp-clip          behält Kopiertes, nur im Arbeitsspeicher, und zeigt es auf Win+V\nwincpp-clip --show   öffnet die Liste des laufenden Programms
+
+# screenshot tool
+comp_snip = Bildschirmfotos auf Win+Shift+S: einen Teil des Bildschirms aufziehen; das Bild kommt in die Zwischenablage und nach Bilder\\Bildschirmfotos
+snip_title = Bildschirmfoto
+snip_hint = Den gewünschten Teil aufziehen  ·  Enter: ganzer Bildschirm  ·  Esc: abbrechen
+snip_failed = Das Bild konnte nicht nach {0} geschrieben werden.
+snip_usage = wincpp-snip              einen Teil des Bildschirms aufziehen: in die Zwischenablage und nach Bilder\\Bildschirmfotos\nwincpp-snip --full       der ganze Bildschirm unter dem Zeiger, sofort\nwincpp-snip --to <Datei>  schreibt nur diese PNG-Datei
+
+# window snapping
+comp_snap = Fenster andocken: ein Fenster an den oberen Bildschirmrand ziehen und auf einem Layout ablegen; startet bei der Anmeldung
+snap_title = Fenster andocken
+snap_usage = wincpp-snap   bleibt im Hintergrund: ein Fenster an den oberen Bildschirmrand ziehen und auf einem Layout ablegen
+
+# quick panel: calendar events
+qp_no_events = Keine Termine
+qp_all_day = Ganztägig
+qp_more = {0} weitere

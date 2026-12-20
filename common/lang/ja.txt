@@ -53,8 +53,10 @@ inst_failed = {0}: {1}
 inst_plan = {0} をインストールすると次のことを行います:
 inst_step_dir = フォルダー {0} を作成
 inst_step_file = {0} を {1} にコピー
+inst_step_shortcut = スタート メニューのショートカット {0} を作成
 inst_step_reg = レジストリ値 {0} を設定
 inst_step_taskmgr = Ctrl+Shift+Esc など、Windows タスク マネージャーを開く操作をすべてこのプログラムに渡す (アンインストールで元に戻ります)
+inst_step_files = ほかのプログラムが開くフォルダーとドライブはこのファイル マネージャーに表示されます (アンインストールで元に戻ります)
 inst_restore_point_name = WinCpp のインストール
 inst_restore_point_failed = 復元ポイントは作成されませんでした ({0})。インストールは続行します。
 inst_state_yes = インストール済み
@@ -529,6 +531,13 @@ set_title = 設定
 set_personalization = 個人用設定
 set_apps = アプリ
 set_about = バージョン情報
+set_taskbar = タスク バー
+set_home_taskbar = ドック、ガラス、トレイ アイコン
+set_tb_dock = フローティング ドック
+set_tb_glass = ガラス: 画面が透けて見える
+set_tb_tray = トレイ アイコンを矢印のメニューにまとめる
+set_apps_search = インストール済みプログラムを検索
+tb_tip_tray = トレイ アイコンを表示
 set_style = スタイル
 set_language = 言語
 set_dark_apps = アプリのダーク モード
@@ -894,8 +903,12 @@ comp_taskbar = タスク バー: ウィンドウごとのボタンと時計。�
 inst_step_taskbar = 次のサインインから WinCpp のタスク バーが Windows のものに代わります。もし失敗するようになったら、wincpp-taskbar --restore で Windows のタスク バーを戻せます
 tb_title = WinCpp タスク バー
 tb_close_window = ウィンドウを閉じる
+tb_close_all = すべてのウィンドウを閉じる
 tb_exit = プレビューを閉じる
-tb_exit_replace = このタスク バーを閉じて Windows のタスク バーを戻す
+tb_restore = 元に戻す
+tb_minimize = 最小化
+tb_maximize = 最大化
+tb_settings = タスク バーの設定
 tb_usage = wincpp-taskbar             プレビュー用の帯。何も変更しません\nwincpp-taskbar --replace   Windows のタスク バーの代わりになります\nwincpp-taskbar --restore   Windows のタスク バーを戻します
 tb_no_note = Windows のタスク バーの状態を記録できなかったため、そのままにしました。
 tb_pin = タスク バーにピン留め
@@ -955,6 +968,18 @@ fm_side_unpin = クイック アクセスから外す
 fm_side_disk = ローカル ディスク
 fm_side_net = ネットワーク ドライブ
 fm_side_drives = ドライブ
+fm_home_folders = フォルダー
+fm_home_drives = デバイスとドライブ
+fm_home_network = ネットワークの場所
+fm_bin_restore = 元に戻す
+fm_bin_empty = ごみ箱を空にする
+fm_bin_ask_empty = ごみ箱を空にしますか ({0} 個)? 元に戻せません。
+fm_bin_ask_delete = {0} 個の項目を完全に削除しますか? 元に戻せません。
+fm_bin_col_from = 元の場所
+fm_bin_col_deleted = 削除日時
+fm_bin_not_restored = {0} 個の項目を元に戻せませんでした。最初の項目: {1}
+fm_bin_not_deleted = {0} 個の項目を削除できませんでした。最初の項目: {1}
+fm_bin_delete = 完全に削除
 fm_m_undo = 元に戻す
 fm_m_zip = zip ファイルに圧縮
 fm_m_unzip = フォルダーに展開
@@ -1110,3 +1135,33 @@ setup_full = Windows の代わりに WinCpp
 setup_full_about = Windows のクリーンアップ以外をすべてインストールします: タスク バー、デスクトップ、エクスプローラーの代わり、検索、タスク マネージャー、設定、その他のプログラム。すぐに切り替わります。[WinCpp を削除] で Windows に戻ります。
 setup_programs_only = プログラムのみ
 setup_done = 完了しました。Windows の代わりにインストールしたものを今起動しています。このウィンドウの [WinCpp を削除] で Windows のものに戻ります。
+
+# quick panel
+comp_panel = クイック設定とカレンダー: Wi-Fi、Bluetooth、明るさ、音量、月の表示。タスク バーの右端から開きます
+qp_title = クイック設定
+qp_usage = wincpp-panel           Wi-Fi、Bluetooth、明るさ、音量\nwincpp-panel --clock   時刻と月
+
+# clipboard history
+comp_clip = Win+V のクリップボード履歴: 最近コピーしたテキストと画像をメモリ内にのみ保持。サインイン時に起動します
+clip_title = クリップボード
+clip_clear = すべてクリア
+clip_empty = まだ何もコピーされていません。これからコピーしたものがここに表示されます。
+clip_picture = 画像、{0} × {1}
+clip_usage = wincpp-clip          コピーしたものをメモリ内にのみ保持し、Win+V で表示します\nwincpp-clip --show   実行中のプログラムの一覧を開きます
+
+# screenshot tool
+comp_snip = Win+Shift+S のスクリーンショット: 画面の一部をドラッグします。画像はクリップボードと「ピクチャ\\スクリーンショット」に入ります
+snip_title = スクリーンショット
+snip_hint = 残したい部分をドラッグ  ·  Enter: 画面全体  ·  Esc: 中止
+snip_failed = 画像を {0} に書き込めませんでした。
+snip_usage = wincpp-snip              画面の一部をドラッグ: クリップボードと「ピクチャ\\スクリーンショット」へ\nwincpp-snip --full       ポインターのある画面全体をすぐに撮ります\nwincpp-snip --to <ファイル>  その PNG ファイルだけを書き込みます
+
+# window snapping
+comp_snap = ウィンドウのスナップ: ウィンドウを画面上端へドラッグしてレイアウトの上で放します。サインイン時に起動します
+snap_title = ウィンドウのスナップ
+snap_usage = wincpp-snap   バックグラウンドで動作します: ウィンドウを画面上端へドラッグしてレイアウトの上で放します
+
+# quick panel: calendar events
+qp_no_events = 予定はありません
+qp_all_day = 終日
+qp_more = ほか {0} 件

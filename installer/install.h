@@ -30,6 +30,8 @@ struct Layout {
     std::wstring exe_options; // "Image File Execution Options": a Debugger value there starts another exe in a program's place
     std::wstring blocked_menu; // the user's list of right-click menu extensions Windows skips; wincpp-settings adds to it
     std::wstring run_key; // "Run": the programs Windows starts for every user who signs in
+    std::wstring classes; // the user's file classes: what opens a folder or a drive is said there
+    std::filesystem::path start_menu; // "Programs" of the Start menu for all users: Start and the search card list its shortcuts
     bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
@@ -39,6 +41,12 @@ struct Layout {
     std::wstring app_path_key(const Component& c) const;
     /// The key through which Windows' own Task Manager (Ctrl+Shift+Esc) is handed to ours.
     std::wstring task_manager_key() const;
+    /// The Start menu shortcut of a program with a window, named in the current language ("WinCpp\Task Manager.lnk").
+    /// Nothing for the programs that work in the background or on the command line.
+    std::optional<std::filesystem::path> shortcut(const Component& c) const;
+    /// The keys that say which program opens a folder, a drive and the shell's other folders, when another program
+    /// asks Windows to ("Reveal in File Explorer", a folder on a desktop, Win+R).
+    std::vector<std::wstring> folder_keys() const;
     /// The scheduled task that runs the search index server as SYSTEM. Only made on the real system.
     static constexpr wchar_t kSearchTask[] = L"\\WinCpp\\Search index";
     static constexpr wchar_t kTaskbarRun[] = L"WinCppTaskbar";
@@ -46,6 +54,9 @@ struct Layout {
     static constexpr wchar_t kUpdateTask[] = L"\\WinCpp\\Update";
     /// The value under run_key that starts the search card.
     static constexpr wchar_t kLauncherRun[] = L"WinCppLauncher";
+    /// The values under run_key that start the clipboard history and window snapping.
+    static constexpr wchar_t kClipRun[] = L"WinCppClip";
+    static constexpr wchar_t kSnapRun[] = L"WinCppSnap";
 };
 Layout system_layout();
 

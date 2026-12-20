@@ -25,6 +25,8 @@ TEST_CASE("a page is found by its name or by Windows' address", "[settings]") {
     CHECK(page_for(L"\"ms-settings:personalization-colors\"") == Page::personalization);
     CHECK(page_for(L"MS-SETTINGS:ABOUT") == Page::about);
     CHECK(page_for(L"--about") == Page::about);
+    CHECK(page_for(L"ms-settings:taskbar") == Page::taskbar);
+    CHECK(page_for(L"ms-settings:personalization-taskbar") == Page::taskbar);
     CHECK(page_for(L"ms-settings:") == Page::personalization); // Win+I
     CHECK(page_for(L"ms-settings:no-such-page") == Page::personalization);
     CHECK(page_for(L"C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe") == Page::personalization);

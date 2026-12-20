@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <commctrl.h>
@@ -13,8 +17,10 @@
 #include <powrprof.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <windowsx.h>
 
+#include <wil/com.h>
 #include <wil/resource.h>
 
 #include <wincpp/text.h>
@@ -53,11 +59,6 @@ struct Hot {
     bool operator==(const Hot&) const = default;
 };
 
-struct Icon {
-    wil::unique_hicon icon;
-    bool asked = false;
-};
-
 struct {
     HWND main = nullptr;
     bool glass = false;              // Windows' blur is behind the window (the GDI way)
@@ -65,11 +66,9 @@ struct {
     std::unique_ptr<gpu::Canvas> canvas;
     gpu::Picture ground;             // our own glass: the screen behind the menu through the shader
     std::vector<tb::Program> programs;
-    std::vector<Icon> icons;         // per program, asked for when its row first shows
     std::vector<std::size_t> shown;  // the programs that match what is typed
     bool busy = false;               // a menu or a question of ours is open: losing the focus to it does not close
     std::vector<Pinned> pinned;      // what the bar has pinned
-    std::vector<wil::unique_hicon> pin_icons;
     int pad = 0, row = 0;            // of the open menu, in pixels
     tb::Line box;                    // what is in the box, and where in it typing goes
     int box_scroll = 0;              // how far a text longer than the box is moved to the left, in pixels
@@ -182,6 +181,87 @@ void collect(const std::filesystem::path& folder, std::vector<tb::Program>& out)
     }
 }
 
+constexpr std::wstring_view kAppsFolder = L"shell:AppsFolder\\";
+
+/// The apps from the Store (Snipping Tool, Calculator, Photos): they have no shortcut in the Start menu folders,
+/// Windows lists them in a folder of its own, each by the id it is started with. Asking takes a fifth of a second
+/// and more: it is done beside the menu, never while it opens (store_apps()).
+std::vector<tb::Program> read_store_apps() {
+    std::vector<tb::Program> apps;
+    wil::com_ptr_nothrow<IShellItem> folder;
+    wil::com_ptr_nothrow<IEnumShellItems> items;
+    if (FAILED(SHCreateItemFromParsingName(L"shell:AppsFolder", nullptr, IID_PPV_ARGS(&folder))) || FAILED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&items)))) {
+        return apps;
+    }
+    for (wil::com_ptr_nothrow<IShellItem> item; apps.size() < 2000 && items->Next(1, &item, nullptr) == S_OK; item.reset()) {
+        wil::unique_cotaskmem_string name, id;
+        // "family!app" is a Store app; the others in that folder are the shortcuts collect() has found already
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) && SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &id)) && wcschr(id.get(), L'!') != nullptr &&
+            name.get()[0] != L'\0') {
+            apps.push_back({name.get(), std::wstring(kAppsFolder) + id.get()});
+        }
+    }
+    return apps;
+}
+
+/// The Store apps as they were last read, and the reading of them on a thread of its own.
+struct {
+    std::mutex lock;
+    std::vector<tb::Program> list;
+    ULONGLONG read_at = 0; // GetTickCount64; 0: not yet
+    bool reading = false;
+    HWND tell = nullptr;   // a bar: it gets apps_message() when a reading is done
+} g_apps;
+
+void read_apps_beside() {
+    {
+        const std::lock_guard guard(g_apps.lock);
+        if (g_apps.reading) {
+            return;
+        }
+        g_apps.reading = true;
+    }
+    std::thread([] {
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); // the shell's folders want it
+        std::vector<tb::Program> found = read_store_apps();
+        if (SUCCEEDED(com)) {
+            CoUninitialize();
+        }
+        HWND tell = nullptr;
+        {
+            const std::lock_guard guard(g_apps.lock);
+            if (!found.empty() || g_apps.read_at == 0) { // a reading that failed leaves the apps known before
+                g_apps.list = std::move(found);
+            }
+            g_apps.read_at = GetTickCount64();
+            g_apps.reading = false;
+            tell = g_apps.tell;
+        }
+        if (tell != nullptr) {
+            PostMessageW(tell, apps_message(), 0, 0);
+        }
+    }).detach();
+}
+
+/// What is known of the Store apps now. Read again beside the menu when that is older than five minutes: such an
+/// app is installed rarely, and apps_came() brings a new one into the open menu.
+std::vector<tb::Program> store_apps(HWND bar) {
+    bool old = false;
+    std::vector<tb::Program> apps;
+    {
+        const std::lock_guard guard(g_apps.lock);
+        if (bar != nullptr) {
+            g_apps.tell = bar;
+        }
+        old = g_apps.read_at == 0 || GetTickCount64() - g_apps.read_at >= 5 * 60 * 1000;
+        apps = g_apps.list;
+    }
+    if (old) {
+        read_apps_beside();
+    }
+    return apps;
+}
+
 std::filesystem::path known(REFKNOWNFOLDERID id) {
     wil::unique_cotaskmem_string path;
     return SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &path)) ? std::filesystem::path(path.get()) : std::filesystem::path();
@@ -203,13 +283,26 @@ void shut() {
     }
 }
 
+/// Starts what a row or a pin names. A Store app is started by its id through Windows' activation manager: opened
+/// as a path it is handed to Explorer, which answers "class not registered" when it is not the shell.
+void open_program(const std::wstring& path) {
+    if (path.starts_with(kAppsFolder)) {
+        DWORD process = 0;
+        const auto manager = wil::CoCreateInstanceNoThrow<IApplicationActivationManager>(CLSID_ApplicationActivationManager, CLSCTX_LOCAL_SERVER);
+        if (manager && SUCCEEDED(manager->ActivateApplication(path.c_str() + kAppsFolder.size(), nullptr, AO_NONE, &process))) {
+            return;
+        }
+    }
+    ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 void start_row(std::size_t row) {
     if (row >= g.shown.size()) {
         return;
     }
     const std::wstring path = g.programs[g.shown[row]].path;
     shut();
-    ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    open_program(path);
 }
 
 void start_pin(std::size_t pin) {
@@ -218,7 +311,7 @@ void start_pin(std::size_t pin) {
     }
     const std::wstring path = g.pinned[pin].path;
     shut();
-    ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    open_program(path);
 }
 
 /// The arrow keys while the grid shows: down into the grid, through it, and on into the list; up the same way back.
@@ -356,6 +449,20 @@ Hot spot_at(int x, int y) {
 /// The icon Windows has for a file, without the arrow it lays over a shortcut's: in the Start menu everything is
 /// a shortcut. `big`: 32 pixels, or 48 where the screen's scale would stretch those; otherwise 16.
 wil::unique_hicon shell_icon(const std::wstring& path, bool big) {
+    if (path.starts_with(kAppsFolder)) { // a Store app has no file to ask for: its picture comes as a bitmap
+        const int side = big ? px(32) : px(16);
+        wil::com_ptr_nothrow<IShellItemImageFactory> factory;
+        wil::unique_hbitmap colour;
+        if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&factory))) || FAILED(factory->GetImage(SIZE{side, side}, SIIGBF_ICONONLY, &colour))) {
+            return {};
+        }
+        const wil::unique_hbitmap mask(CreateBitmap(side, side, 1, 1, nullptr));
+        ICONINFO made = {};
+        made.fIcon = TRUE;
+        made.hbmColor = colour.get();
+        made.hbmMask = mask.get();
+        return wil::unique_hicon(mask ? CreateIconIndirect(&made) : nullptr);
+    }
     SHFILEINFOW file{};
     if (SHGetFileInfoW(path.c_str(), 0, &file, sizeof(file), SHGFI_SYSICONINDEX) == 0) {
         return {};
@@ -368,13 +475,32 @@ wil::unique_hicon shell_icon(const std::wstring& path, bool big) {
     return wil::unique_hicon(icon);
 }
 
-HICON icon_of(std::size_t program) {
-    Icon& icon = g.icons[program];
-    if (!icon.asked) { // asked for the rows in sight only: a shortcut's icon takes a moment to find, hundreds would take long
-        icon.asked = true;
-        icon.icon = shell_icon(g.programs[program].path, fluent());
+/// The pictures of programs and pins, by path and size. Kept from one opening of the menu to the next: a shortcut's
+/// icon takes a moment to find, and the same rows are in sight every time. Asked for the rows in sight only.
+std::map<std::pair<std::wstring, bool>, wil::unique_hicon> g_kept;
+int g_kept_scale = 0;       // the pixels of a 32-pixel icon they were made for
+ULONGLONG g_kept_since = 0;
+
+HICON kept_icon(const std::wstring& path, bool big) {
+    constexpr ULONGLONG kOld = 6ULL * 60 * 60 * 1000; // a program that was updated may have another picture
+    const ULONGLONG now = GetTickCount64();
+    if (g_kept_scale != px(32) || g_kept.size() > 600 || now - g_kept_since > kOld) {
+        g_kept.clear();
+        g_kept_scale = px(32);
+        g_kept_since = now;
+        if (g.canvas) {
+            g.canvas->forget_icons(); // a handle that is gone can come to mean another picture
+        }
     }
-    return icon.icon.get();
+    auto at = g_kept.find({path, big});
+    if (at == g_kept.end()) {
+        at = g_kept.emplace(std::pair{path, big}, shell_icon(path, big)).first;
+    }
+    return at->second.get();
+}
+
+HICON icon_of(std::size_t program) {
+    return kept_icon(g.programs[program].path, fluent());
 }
 
 /// Where the box's text stands.
@@ -452,8 +578,8 @@ void paint(Surface& s, const RECT& r, bool background) {
                 s.round(cell, px(8), softer);
             }
             const int icon = px(32);
-            if (i < g.pin_icons.size() && g.pin_icons[i]) {
-                s.icon(g.pin_icons[i].get(), x + (cell_w - icon) / 2, y + px(12), icon);
+            if (const HICON picture = kept_icon(g.pinned[i].path, true)) {
+                s.icon(picture, x + (cell_w - icon) / 2, y + px(12), icon);
             }
             s.label(g.pinned[i].name, RECT{x + px(4), y + px(48), x + cell_w - px(4), y + cell_h - px(8)}, p.text, DT_CENTER | DT_END_ELLIPSIS, g.plain.get());
         }
@@ -648,6 +774,8 @@ void click(const Hot& at) {
     }
 }
 
+ULONGLONG g_closed_at = 0; // when the menu was last shut
+
 LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_PAINT:
@@ -754,8 +882,6 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(h, kCaret);
             g.canvas.reset();
             g.ground.reset();
-            g.icons.clear();
-            g.pin_icons.clear();
             g.box = {};
             g.box_scroll = 0;
             g.hover = g.pressed = {};
@@ -763,6 +889,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g.pin_focus.reset();
             g.tracking = g.in_list = false;
             g.main = nullptr;
+            g_closed_at = GetTickCount64();
         }
         return 0;
     default:
@@ -772,6 +899,10 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 } // namespace
+
+ULONGLONG closed_at() noexcept {
+    return g_closed_at;
+}
 
 void set_pins(std::vector<Pinned> pins) {
     for (Pinned& pin : pins) { // under the icons stand names, not file names
@@ -783,17 +914,58 @@ void set_pins(std::vector<Pinned> pins) {
     g.pinned = std::move(pins);
 }
 
+/// Everything the menu lists: the shortcuts of the Start-menu folders and the Store apps known now.
+std::vector<tb::Program> programs_now(HWND bar) {
+    std::vector<tb::Program> own, shared;
+    // of two programs with one name the first is kept: ours come before Windows' "Task Manager" and "Settings"
+    collect(known(FOLDERID_CommonPrograms) / L"WinCpp", own);
+    collect(known(FOLDERID_Programs), own);
+    collect(known(FOLDERID_CommonPrograms), shared);
+    std::vector<tb::Program> apps = store_apps(bar);
+    shared.insert(shared.end(), std::make_move_iterator(apps.begin()), std::make_move_iterator(apps.end()));
+    return tb::arrange_programs(std::move(own), std::move(shared));
+}
+
+UINT apps_message() noexcept {
+    static const UINT message = RegisterWindowMessageW(L"WinCppStartApps");
+    return message;
+}
+
+void warm(HWND bar) {
+    (void)store_apps(bar);
+}
+
+void apps_came() {
+    if (g.main == nullptr) {
+        if (g_kept.empty()) {
+            // before the first opening: the pictures of the rows and pins it will show, so that it need not wait for them
+            const std::vector<tb::Program> programs = programs_now(nullptr);
+            const std::vector<std::size_t> first = tb::find_programs(programs, {});
+            for (std::size_t i = 0; i < first.size() && i < 16; ++i) {
+                (void)kept_icon(programs[first[i]].path, fluent());
+            }
+            for (std::size_t i = 0; fluent() && i < pins_shown(); ++i) {
+                (void)kept_icon(g.pinned[i].path, true);
+            }
+        }
+        return; // the next opening lists them
+    }
+    std::vector<tb::Program> programs = programs_now(nullptr);
+    if (programs == g.programs) {
+        return;
+    }
+    g.programs = std::move(programs);
+    g.shown = tb::find_programs(g.programs, g.box.text);
+    g.selected = g.shown.empty() ? 0 : std::min(g.selected, g.shown.size() - 1);
+    redraw();
+}
+
 void toggle(HWND bar) {
     if (g.main != nullptr) {
         DestroyWindow(g.main);
         return;
     }
-    std::vector<tb::Program> own, shared;
-    collect(known(FOLDERID_Programs), own);
-    collect(known(FOLDERID_CommonPrograms), shared);
-    g.programs = tb::arrange_programs(std::move(own), std::move(shared));
-    g.icons.clear();
-    g.icons.resize(g.programs.size());
+    g.programs = programs_now(bar);
 
     RECT bar_rect{};
     GetWindowRect(bar, &bar_rect);
@@ -818,12 +990,6 @@ void toggle(HWND bar) {
     g.row = px(wide ? 40 : kRow);
     g.strong = make_font(font_face(current_style()), 10, FW_SEMIBOLD);
     g.plain = make_font(font_face(current_style()), 9);
-    g.pin_icons.clear();
-    if (wide) {
-        for (std::size_t i = 0; i < pins_shown(); ++i) {
-            g.pin_icons.push_back(shell_icon(g.pinned[i].path, true));
-        }
-    }
     wchar_t name[257] = {};
     DWORD length = static_cast<DWORD>(std::size(name));
     g.user = GetUserNameW(name, &length) ? name : L"";

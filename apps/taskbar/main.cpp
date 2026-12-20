@@ -55,10 +55,10 @@ namespace {
 
 constexpr wchar_t kClass[] = L"WinCppTaskbar";
 constexpr UINT kAppBar = WM_APP + 1, kKey = WM_APP + 2; // kKey: the keyboard hook asks for wparam = a KeyAction
-constexpr UINT_PTR kRefresh = 1, kTick = 2, kTip = 3, kGlass = 4; // kTip: the mouse rested long enough for a tooltip; kGlass: what is behind the bars may have changed
-constexpr int kHeight = 44, kGap = 4, kStart = 44, kClock = 96, kMinButton = 44, kMaxButton = 220, kTrayIcon = 28, kStatus = 34, kBattery = 58;
+constexpr UINT_PTR kRefresh = 1, kTick = 2, kTip = 3, kGlass = 4, kPeek = 5; // kTip: the mouse rested long enough for a tooltip; kGlass: what is behind the bars may have changed
+constexpr int kHeight = 44, kGap = 4, kStart = 44, kClock = 96, kMinButton = 44, kTrayIcon = 28, kStatus = 34, kBattery = 58;
 constexpr wchar_t kTrayClass[] = L"Shell_TrayWnd";
-constexpr int kDockGap = 8, kDockButton = 170; // the dock floats this far off the edge, and wants this much per button
+constexpr int kDockGap = 8; // the dock floats this far off the edge
 
 struct Entry {
     HWND window = nullptr;
@@ -66,6 +66,7 @@ struct Entry {
     HICON icon = nullptr; // the window's own, or one of g_made_icons: not this entry's to destroy
     std::wstring program; // its exe, empty when Windows does not tell
     bool own_icon = true; // false: the window gave none, and `icon` stands in until it does
+    ULONGLONG since = 0;  // when the bar first saw it: a new window is asked for its icon again for a while
 };
 
 struct Pin {
@@ -96,7 +97,7 @@ struct {
     int battery_percent = 0;
     int ticks = 0;
     tb::KeyState keys;
-    std::filesystem::path launcher, settings; // our programs for Win+R and Win+I, empty when not installed
+    std::filesystem::path launcher, settings, files, clip, snip; // our programs for Win+R, Win+I, Win+E, Win+V and Win+Shift+S, empty when not installed
     bool stepped_aside = false;               // hidden while a full-screen window is in front
     std::vector<std::wstring> widgets;        // the texts of the mods' widgets, left of the tray
     std::vector<int> widget_widths;           // each with its gap
@@ -115,8 +116,36 @@ struct Bar {
     std::unique_ptr<gpu::Canvas> canvas; // the bar is drawn with the graphics card (g_gpu)
     gpu::Picture glass;                  // our own glass: the screen behind the bar through the shader
     bool glass_stale = true;             // the glass is made again at the next paint
+    std::uint64_t behind = 0;            // a mark of the screen the glass was made from
+    bool full = false;                   // a full-screen window is in front on this screen
+    bool covered = false;                // the floating dock: a window lies where the dock is
+    bool peek = false;                   // covered, but the mouse at the screen's edge called it up
+    int away = 0;                        // looks since the mouse left a dock that was called up
 };
 std::vector<Bar> g_bars;
+std::vector<HWND> g_over_bars; // windows that lay over a bar's glass when they were last heard of
+std::wstring g_clock;          // time and date as the bars show them
+
+/// Time and date as the clock writes them: the bars are drawn again when this is another text.
+std::wstring clock_now() {
+    wchar_t time[32] = {}, date[32] = {};
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, time, static_cast<int>(std::size(time)));
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, date, static_cast<int>(std::size(date)), nullptr);
+    return std::wstring(time) + L'\n' + date;
+}
+
+/// The windows of a button, shown small above it while the mouse is on the button or on them.
+struct Preview {
+    HWND window = nullptr, bar = nullptr;
+    int item = -1; // of g.items, when it was opened
+    std::vector<HWND> targets;
+    std::vector<HTHUMBNAIL> thumbs; // null: the window is minimized, and its icon stands for it
+    std::optional<std::size_t> hot;
+    bool hot_close = false; // the mouse is on the hot one's cross
+    int away = 0;           // looks since the mouse left
+} g_preview;
+void show_preview(HWND bar, int item);
+void close_preview();
 
 Bar* bar_of(HWND window) {
     const auto found = std::find_if(g_bars.begin(), g_bars.end(), [window](const Bar& bar) { return bar.window == window; });
@@ -301,7 +330,7 @@ int side_now();
 
 /// As wide as the dock's buttons want to be.
 int dock_wanted() {
-    return px(kGap) * 3 + px(kStart) + static_cast<int>(g.items.size()) * (px(kDockButton) + px(kGap)) + side_now();
+    return px(kGap) * 3 + px(kStart) + static_cast<int>(g.items.size()) * (px(kMinButton) + px(kGap)) + side_now();
 }
 
 RECT bar_rect() {
@@ -312,6 +341,76 @@ RECT bar_rect() {
     return RECT{area.left, area.bottom - strip_height(), area.right, area.bottom};
 }
 
+/// The screens whose work area this program cut by hand.
+std::vector<HMONITOR> g_held;
+
+/// The appbar list that keeps a bar's strip free of maximized windows lives in Explorer's taskbar. When Explorer is
+/// not the shell, or was started again after this bar, nobody keeps it: the screen's work area is cut here, and
+/// looked at again every second. Where the strip is free already nothing is done.
+void hold_strip() {
+    MONITORINFO monitor = {sizeof(monitor)};
+    const HMONITOR screen = screen_of_bar();
+    if (!g.replace || !GetMonitorInfoW(screen, &monitor)) {
+        return;
+    }
+    const bool held = std::find(g_held.begin(), g_held.end(), screen) != g_held.end();
+    // the dock floats over the windows and keeps nothing free; a strip a bar before it cut (this program in another
+    // look, or one that was ended) is given back
+    const LONG wanted = monitor.rcMonitor.bottom - (g_dock ? 0 : strip_height());
+    const bool left_over = g_dock && monitor.rcWork.bottom < wanted && monitor.rcWork.bottom >= wanted - px(64);
+    if (monitor.rcWork.bottom > wanted || left_over || (held && monitor.rcWork.bottom != wanted)) {
+        RECT work = monitor.rcWork;
+        work.bottom = wanted;
+        if (SystemParametersInfoW(SPI_SETWORKAREA, 0, &work, SPIF_SENDCHANGE) && !held) {
+            g_held.push_back(screen);
+        }
+    }
+}
+
+/// The whole screen is for windows again, where this program cut it.
+void free_strips() {
+    for (const HMONITOR screen : g_held) {
+        MONITORINFO monitor = {sizeof(monitor)};
+        if (GetMonitorInfoW(screen, &monitor)) {
+            RECT work = monitor.rcWork;
+            work.bottom = monitor.rcMonitor.bottom;
+            SystemParametersInfoW(SPI_SETWORKAREA, 0, &work, SPIF_SENDCHANGE);
+        }
+    }
+    g_held.clear();
+}
+
+HWND g_taskman = nullptr; // the bar this program told Windows about as the taskbar
+
+/// Windows puts a minimized window away only when a taskbar is known to it; without one the window stays as a small
+/// box in the corner of the screen. Explorer's taskbar says so with a call user32 exports without a header; when
+/// Explorer is not the shell nobody does, so the first bar says it. Looked at again every second.
+void hold_minimized(HWND bar) {
+    using Set = BOOL(WINAPI*)(HWND);
+    using Get = HWND(WINAPI*)();
+    const HMODULE user = GetModuleHandleW(L"user32.dll");
+    const auto set = user != nullptr ? reinterpret_cast<Set>(reinterpret_cast<void*>(GetProcAddress(user, "SetTaskmanWindow"))) : nullptr;
+    const auto get = user != nullptr ? reinterpret_cast<Get>(reinterpret_cast<void*>(GetProcAddress(user, "GetTaskmanWindow"))) : nullptr;
+    if (set == nullptr || get == nullptr) {
+        return;
+    }
+    if (bar == nullptr) { // leaving: the place is given back when it is still ours
+        if (g_taskman != nullptr && get() == g_taskman) {
+            set(nullptr);
+        }
+        g_taskman = nullptr;
+        return;
+    }
+    if (get() == nullptr && set(bar)) { // another taskbar's word stands
+        g_taskman = bar;
+    }
+    MINIMIZEDMETRICS metrics = {sizeof(metrics)};
+    if (SystemParametersInfoW(SPI_GETMINIMIZEDMETRICS, sizeof(metrics), &metrics, 0) && (metrics.iArrange & ARW_HIDE) == 0) {
+        metrics.iArrange |= ARW_HIDE; // for this session only, as Explorer does at its start
+        SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(metrics), &metrics, 0);
+    }
+}
+
 void take_place() {
     RECT r = bar_rect();
     if (g.replace) {
@@ -320,9 +419,11 @@ void take_place() {
         bar.uEdge = ABE_BOTTOM;
         bar.rc = r;
         SHAppBarMessage(ABM_QUERYPOS, &bar);
-        bar.rc.top = bar.rc.bottom - strip_height();
+        bar.rc.top = bar.rc.bottom - (g_dock ? 0 : strip_height()); // the dock floats: it asks for no strip
         SHAppBarMessage(ABM_SETPOS, &bar);
-        r = bar.rc;
+        if (!g_dock) {
+            r = bar.rc;
+        }
     }
     if (g_dock) {
         g_dock_wanted = dock_wanted();
@@ -330,6 +431,7 @@ void take_place() {
         r = RECT{dock.left, dock.top, dock.right, dock.bottom};
     }
     SetWindowPos(g.main, g.replace ? HWND_TOPMOST : HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+    hold_strip();
 }
 
 /// The tray icons that show, in their order.
@@ -377,8 +479,23 @@ void load_widgets() {
     }
 }
 
+bool g_tray_menu = true; // the tray icons wait in a menu behind an arrow; false: all of them stand on the bar
+
+/// [taskbar] tray = menu (the default) or bar, in the settings file.
+bool tray_menu_wanted() {
+    const auto config = load_config(config_path());
+    const auto value = config ? config.value().get("taskbar", "tray") : std::nullopt;
+    return !value || *value != "bar";
+}
+
+/// How many places the tray takes on the bar: one for the arrow, or one an icon.
+int tray_cells() {
+    const std::size_t icons = tray_shown().size();
+    return g_tray_menu ? (icons != 0 ? 1 : 0) : static_cast<int>(icons);
+}
+
 int side_now() {
-    return widgets_width() + tb::side_width(static_cast<int>(tray_shown().size()), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock));
+    return widgets_width() + tb::side_width(tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock));
 }
 
 tb::Layout layout_now() {
@@ -386,7 +503,7 @@ tb::Layout layout_now() {
     if (is_fluent(current_style()) && !g_dock) { // Windows 11: icons without names, in the middle of the bar
         return tb::centred(tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMinButton)), c.cx, px(kGap));
     }
-    return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMaxButton));
+    return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMinButton));
 }
 
 /// Which part of the right side is at client x.
@@ -395,7 +512,7 @@ tb::SideHit side_at(int x) {
     if (x < left) {
         return {}; // a widget: text only
     }
-    return tb::side_hit(x - left, static_cast<int>(tray_shown().size()), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock));
+    return tb::side_hit(x - left, tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock));
 }
 
 /// Network, volume and battery as they are now. True when something that shows changed.
@@ -423,19 +540,47 @@ bool read_status() {
 }
 
 /// What the tooltip says about the part under the mouse; empty for none.
+/// The windows a button stands for, the first first.
+std::vector<HWND> windows_of(const tb::Item& item) {
+    std::vector<HWND> out;
+    if (item.window >= 0 && static_cast<std::size_t>(item.window) < g.windows.size()) {
+        out.push_back(g.windows[static_cast<std::size_t>(item.window)].window);
+    }
+    for (const int other : item.others) {
+        if (other >= 0 && static_cast<std::size_t>(other) < g.windows.size()) {
+            out.push_back(g.windows[static_cast<std::size_t>(other)].window);
+        }
+    }
+    return out;
+}
+
+bool holds_active(const tb::Item& item) {
+    const std::vector<HWND> all = windows_of(item);
+    return g.active != nullptr && std::find(all.begin(), all.end(), g.active) != all.end();
+}
+
+/// Of a button's windows the one in use, or the first.
+HWND front_of(const tb::Item& item) {
+    const std::vector<HWND> all = windows_of(item);
+    return holds_active(item) ? g.active : all.empty() ? nullptr : all.front();
+}
+
 std::wstring tip_now() {
     if (g.hover.part == tb::Part::start) {
         return std::wstring(t(Text::tb_tip_search));
     }
     if (g.hover.part == tb::Part::window && static_cast<std::size_t>(g.hover.window) < g.items.size()) {
         const tb::Item item = g.items[static_cast<std::size_t>(g.hover.window)];
-        return item.window >= 0 ? g.windows[static_cast<std::size_t>(item.window)].title : g.pins[static_cast<std::size_t>(item.pin)].name;
+        return item.window >= 0 ? std::wstring() : g.pins[static_cast<std::size_t>(item.pin)].name; // a running program shows its windows
     }
     if (g.hover.part != tb::Part::clock) {
         return {};
     }
     switch (g.side.side) {
     case tb::Side::tray: {
+        if (g_tray_menu) {
+            return std::wstring(t(Text::tb_tip_tray));
+        }
         const auto shown = tray_shown();
         return static_cast<std::size_t>(g.side.tray) < shown.size() ? shown[static_cast<std::size_t>(g.side.tray)]->tip : std::wstring();
     }
@@ -474,12 +619,19 @@ void hide_tip() {
 void arm_tip() {
     hide_tip();
     if (g.tips != nullptr && g.hover.part != tb::Part::none) {
-        SetTimer(g.main, kTip, GetDoubleClickTime(), nullptr);
+        // from one button's windows to the next one's without the wait
+        SetTimer(g.main, kTip, g_preview.window != nullptr ? 120 : GetDoubleClickTime(), nullptr);
     }
 }
 
 void show_tip() {
     KillTimer(g.main, kTip);
+    if (g.hover.part == tb::Part::window && static_cast<std::size_t>(g.hover.window) < g.items.size() && g.items[static_cast<std::size_t>(g.hover.window)].window >= 0) {
+        if (g_preview.window == nullptr || g_preview.bar != g.main || g_preview.item != g.hover.window) {
+            show_preview(g.main, g.hover.window);
+        }
+        return;
+    }
     g.tip_text = tip_now();
     if (g.tips == nullptr || g.tip_text.empty()) {
         return;
@@ -540,16 +692,18 @@ tb::WindowFacts facts_of(HWND h) {
 }
 
 HICON icon_of(HWND h) {
-    for (const WPARAM kind : {static_cast<WPARAM>(ICON_SMALL2), static_cast<WPARAM>(ICON_SMALL), static_cast<WPARAM>(ICON_BIG)}) {
+    // the large one first: the buttons draw it larger than a title bar does, and a small one stretched looks
+    // blurred and of another size than its neighbours
+    for (const WPARAM kind : {static_cast<WPARAM>(ICON_BIG), static_cast<WPARAM>(ICON_SMALL2), static_cast<WPARAM>(ICON_SMALL)}) {
         DWORD_PTR icon = 0; // a hung window must not hang the bar
         if (SendMessageTimeoutW(h, WM_GETICON, kind, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &icon) != 0 && icon != 0) {
             return reinterpret_cast<HICON>(icon);
         }
     }
-    if (const ULONG_PTR icon = GetClassLongPtrW(h, GCLP_HICONSM)) {
+    if (const ULONG_PTR icon = GetClassLongPtrW(h, GCLP_HICON)) {
         return reinterpret_cast<HICON>(icon);
     }
-    return reinterpret_cast<HICON>(GetClassLongPtrW(h, GCLP_HICON));
+    return reinterpret_cast<HICON>(GetClassLongPtrW(h, GCLP_HICONSM));
 }
 
 /// Pictures the bar made for windows that have none of their own, by app id or program path; kept while it runs.
@@ -699,7 +853,7 @@ void load_pins() {
     }
 }
 
-void refresh();
+void refresh(bool redraw = true);
 
 void change_pin(const std::wstring& program, bool on) {
     std::vector<std::wstring> paths = pin_paths();
@@ -723,56 +877,109 @@ BOOL CALLBACK collect(HWND h, LPARAM lp) {
     return TRUE;
 }
 
-/// The windows as they are now. A window keeps its place on the bar; new ones go to the end.
-void refresh() {
-    for (Bar& bar : g_bars) {
-        if (bar.canvas) {
-            bar.canvas->forget_icons(); // an icon's handle can come to mean another picture
-        }
-    }
+bool lies_behind(HWND window);
+
+/// The windows as they are now. A window keeps its place on the bar; new ones go to the end. `redraw` false: the
+/// bars are drawn again only when they would show something else (a title that changed is nothing they show).
+void refresh(bool redraw) {
+    constexpr ULONGLONG kIconWait = 10000; // some windows get their icon a moment after they open; asking costs a message each
     std::vector<HWND> now;
     EnumWindows(collect, reinterpret_cast<LPARAM>(&now));
+    const std::size_t before = g.windows.size();
     std::erase_if(g.windows, [&now](const Entry& e) { return std::find(now.begin(), now.end(), e.window) == now.end(); });
+    bool pictures = g.windows.size() != before; // a window went, came, or has another icon
+    const ULONGLONG tick = GetTickCount64();
     for (const HWND h : now) {
         auto at = std::find_if(g.windows.begin(), g.windows.end(), [h](const Entry& e) { return e.window == h; });
-        if (at == g.windows.end()) {
-            g.windows.push_back({h, {}, icon_of(h), program_of(h)});
+        const bool fresh = at == g.windows.end();
+        if (fresh) {
+            g.windows.push_back({h, {}, nullptr, program_of(h), false, tick});
             at = g.windows.end() - 1;
-        } else if (!at->own_icon) {
-            at->icon = icon_of(h); // some windows get their icon a moment after they open
         }
-        at->own_icon = at->icon != nullptr;
-        if (!at->own_icon) {
-            at->icon = stand_in_icon(h, at->program);
+        if (fresh || (!at->own_icon && tick - at->since < kIconWait)) {
+            HICON icon = icon_of(h);
+            const bool own = icon != nullptr;
+            if (!own) {
+                icon = stand_in_icon(h, at->program);
+            }
+            pictures = pictures || fresh || icon != at->icon;
+            at->icon = icon;
+            at->own_icon = own;
         }
         wchar_t title[200] = {};
         GetWindowTextW(h, title, static_cast<int>(std::size(title)));
         at->title = title;
+        if (g_gpu && g_glass) {
+            (void)lies_behind(h); // so that its moving away from a bar is known for what it is
+        }
+    }
+    if (pictures) {
+        for (Bar& bar : g_bars) {
+            if (bar.canvas) {
+                bar.canvas->forget_icons(); // an icon's handle can come to mean another picture
+            }
+        }
     }
     std::vector<std::wstring> programs;
     for (const Entry& e : g.windows) {
         programs.push_back(e.program);
     }
-    g.items = tb::arrange(pin_paths(), programs);
-    g.active = GetForegroundWindow();
+    std::vector<tb::Item> items = tb::arrange(pin_paths(), programs);
+    const HWND active = GetForegroundWindow();
+    const bool same = !redraw && !pictures && items == g.items && active == g.active;
+    g.items = std::move(items);
+    g.active = active;
     if (g.replace) {
         // a film or a game that covers a whole screen: that screen's bar is out of its way while it is in front
         wchar_t name[64] = {};
         RECT window{};
-        const bool candidate = g.active != nullptr && GetClassNameW(g.active, name, static_cast<int>(std::size(name))) != 0 && std::wstring_view(name) != L"Progman" &&
-                               std::wstring_view(name) != L"WorkerW" && GetWindowRect(g.active, &window);
+        DWORD cloaked = 0; // a window Windows keeps unseen (a Store app's shell in waiting) is no film either
+        const bool unseen = g.active != nullptr && SUCCEEDED(DwmGetWindowAttribute(g.active, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0;
+        const bool candidate = !unseen && g.active != nullptr && GetClassNameW(g.active, name, static_cast<int>(std::size(name))) != 0 && !tb::desktop_class(name) && g.active != GetShellWindow() &&
+                               GetWindowRect(g.active, &window); // a desktop covers its screen and is no film
+        // a maximized window can have the whole screen too (under a floating dock, or before Windows has moved it out
+        // of a new bar's strip): only a window without a frame is a film or a game
+        const bool framed = g.active != nullptr && IsZoomed(g.active) && (GetWindowLongPtrW(g.active, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)) != 0;
         for (const HWND bar : bar_windows()) {
             const Use use(bar);
-            bool aside = false;
+            bool full = false, covered = false;
             MONITORINFO monitor = {sizeof(monitor)};
-            if (candidate && GetMonitorInfoW(screen_of_bar(), &monitor) && MonitorFromWindow(g.active, MONITOR_DEFAULTTONULL) == screen_of_bar()) {
+            if (candidate && !framed && GetMonitorInfoW(screen_of_bar(), &monitor) && MonitorFromWindow(g.active, MONITOR_DEFAULTTONULL) == screen_of_bar()) {
                 const RECT& s = monitor.rcMonitor;
-                aside = tb::fills({window.left, window.top, window.right, window.bottom}, {s.left, s.top, s.right, s.bottom});
+                full = tb::fills({window.left, window.top, window.right, window.bottom}, {s.left, s.top, s.right, s.bottom});
+            }
+            RECT dock{};
+            if (g_dock && GetWindowRect(g.main, &dock)) {
+                // the dock floats over the windows; where one lies under it, it is out of the way until the mouse
+                // touches the screen's lower edge
+                for (const Entry& e : g.windows) {
+                    RECT place{}, both{};
+                    if (IsWindowVisible(e.window) && !IsIconic(e.window) && GetWindowRect(e.window, &place) && IntersectRect(&both, &place, &dock)) {
+                        covered = true;
+                        break;
+                    }
+                }
+            }
+            bool aside = full;
+            if (Bar* state = bar_of(g.main)) {
+                state->full = full;
+                state->covered = covered;
+                state->peek = state->peek && (covered || full);
+                aside = (full || covered) && !state->peek;
             }
             if (aside != g.stepped_aside) {
                 g.stepped_aside = aside;
                 ShowWindow(g.main, aside ? SW_HIDE : SW_SHOWNOACTIVATE);
             }
+        }
+    }
+    if (g.replace && !g_bars.empty()) {
+        // the mouse is watched only while a bar is out of the way: ten looks a second are not for nothing
+        const bool watch = std::any_of(g_bars.begin(), g_bars.end(), [](const Bar& bar) { return bar.covered || bar.full; });
+        if (watch) {
+            SetTimer(g_bars.front().window, kPeek, 100, nullptr);
+        } else {
+            KillTimer(g_bars.front().window, kPeek);
         }
     }
     if (g_dock && dock_wanted() != g_dock_wanted) {
@@ -782,7 +989,9 @@ void refresh() {
             take_place();
         }
     }
-    redraw_all();
+    if (!same) {
+        redraw_all();
+    }
 }
 
 /// `background`: false when the bar's ground (glass, or a pill) is drawn already.
@@ -803,14 +1012,12 @@ void paint(Surface& s, const RECT& r, bool background) {
     if (g.hover.part == tb::Part::start) {
         s.round(start, px(fluent ? 8 : 6), fluent ? soft : p.hover);
     }
-    if (fluent) { // four tiles of the accent colour
+    { // four tiles of the accent colour, in every look
         const int tile = px(9), gap = px(2), x0 = (start.left + start.right) / 2 - tile - gap / 2, y0 = (top + bottom) / 2 - tile - gap / 2;
         for (int i = 0; i < 4; ++i) {
             const int x = x0 + (i % 2) * (tile + gap), y = y0 + (i / 2) * (tile + gap);
             s.round(RECT{x, y, x + tile, y + tile}, px(3), p.accent);
         }
-    } else {
-        s.glyph(L"\xE700", start, p.accent, 14);
     }
 
     for (int i = 0; i < lay.shown; ++i) {
@@ -821,8 +1028,9 @@ void paint(Surface& s, const RECT& r, bool background) {
         const int left = lay.first + i * (lay.button + px(kGap));
         const RECT button{left, top, left + lay.button, bottom};
         const bool hovered = g.hover == tb::Hit{tb::Part::window, i};
+        const bool in_use = holds_active(item), many = !item.others.empty();
         if (fluent) {
-            const bool active = item.window >= 0 && e.window == g.active;
+            const bool active = in_use;
             if (active || hovered) {
                 s.round(button, px(8), hovered ? soft : softer, active ? std::optional<Colour>(soft) : std::nullopt);
             }
@@ -831,23 +1039,24 @@ void paint(Surface& s, const RECT& r, bool background) {
                 s.icon(e.icon, middle - big / 2, (top + bottom - big) / 2 - px(1), big);
             }
             if (item.window >= 0) { // a running program has a mark under it: long and coloured for the one in use
-                const int half = active ? px(8) : px(3);
+                const int half = active ? px(8) : many ? px(6) : px(3); // wider for a program with several windows
                 s.round(RECT{middle - half, bottom - px(3), middle + half, bottom}, px(3), active ? p.accent : p.dim);
             }
             continue;
         }
-        if (item.window >= 0 && e.window == g.active) {
+        if (in_use) {
             s.round(button, px(6), p.active);
             s.fill(RECT{left + px(14), bottom - px(3), left + lay.button - px(14), bottom - 1}, p.accent);
         } else if (hovered) {
             s.round(button, px(6), p.hover);
         }
-        const int icon = px(20);
+        const int icon = px(24); // a button is its icon: the name is in the tooltip
         if (e.icon != nullptr) {
-            s.icon(e.icon, left + px(10), (top + bottom - icon) / 2, icon);
+            s.icon(e.icon, left + (lay.button - icon) / 2, (top + bottom - icon) / 2, icon);
         }
-        if (lay.button > px(70)) {
-            s.label(e.title, RECT{left + px(10) + icon + px(8), top, left + lay.button - px(8), bottom}, item.window < 0 ? p.dim : p.text, DT_END_ELLIPSIS);
+        if (item.window >= 0 && !in_use) { // a program that runs has a mark under it, wider for several windows; the one in use has the line
+            const int middle = left + lay.button / 2, half = many ? px(6) : px(3);
+            s.round(RECT{middle - half, bottom - px(3), middle + half, bottom}, px(3), p.dim);
         }
     }
 
@@ -862,7 +1071,15 @@ void paint(Surface& s, const RECT& r, bool background) {
     }
     const auto hovered_side = [&](tb::Side side, int tray = 0) { return g.hover.part == tb::Part::clock && g.side == tb::SideHit{side, tray}; };
     int number = 0;
-    for (const tb::TrayIcon* icon : tray_shown()) {
+    if (g_tray_menu && tray_cells() != 0) { // the arrow the icons wait behind
+        const RECT cell{x, top, x + px(kTrayIcon), bottom};
+        if (hovered_side(tb::Side::tray, 0)) {
+            s.round(cell, px(6), p.hover);
+        }
+        s.glyph(L"\xE70E", cell, p.text, 8);
+        x += px(kTrayIcon);
+    }
+    for (const tb::TrayIcon* icon : g_tray_menu ? std::vector<const tb::TrayIcon*>() : tray_shown()) {
         const RECT cell{x, top, x + px(kTrayIcon), bottom};
         if (hovered_side(tb::Side::tray, number)) {
             s.round(cell, px(6), p.hover);
@@ -929,7 +1146,8 @@ LRESULT CALLBACK key_hook(int code, WPARAM wp, LPARAM lp) {
         if ((key->flags & LLKHF_INJECTED) == 0) { // our own masking key, and what other programs send, pass untouched
             const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
             const bool others = GetAsyncKeyState(VK_CONTROL) < 0 || GetAsyncKeyState(VK_SHIFT) < 0 || GetAsyncKeyState(VK_MENU) < 0;
-            const tb::KeyResult result = tb::on_key(g.keys, key->vkCode, down, others, !g.launcher.empty(), !g.settings.empty());
+            const bool shift_alone = GetAsyncKeyState(VK_SHIFT) < 0 && GetAsyncKeyState(VK_CONTROL) >= 0 && GetAsyncKeyState(VK_MENU) >= 0;
+            const tb::KeyResult result = tb::on_key(g.keys, key->vkCode, down, others, !g.launcher.empty(), !g.settings.empty(), shift_alone, !g.files.empty(), !g.clip.empty());
             if (result.action != tb::KeyAction::none) {
                 PostMessageW(g.main, kKey, static_cast<WPARAM>(result.action), 0);
             }
@@ -965,57 +1183,166 @@ void open_search() {
 void menu(const tb::Hit& at) {
     POINT where{};
     GetCursorPos(&where);
+    close_preview();
     if (at.part == tb::Part::window && static_cast<std::size_t>(at.window) < g.items.size()) {
         const tb::Item item = g.items[static_cast<std::size_t>(at.window)];
         if (item.window < 0) {
             const std::wstring program = g.pins[static_cast<std::size_t>(item.pin)].path;
-            const std::wstring items[] = {std::wstring(t(Text::tb_unpin))};
-            if (pick(g.main, items, std::nullopt, where.x, where.y)) {
+            const std::wstring items[] = {std::wstring(t(Text::tm_open)), std::wstring(t(Text::tb_unpin))};
+            const auto picked = pick(g.main, items, std::nullopt, where.x, where.y);
+            if (picked == 0U) {
+                ShellExecuteW(nullptr, L"open", program.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (picked == 1U) {
                 change_pin(program, false);
             }
             return;
         }
-        const HWND target = g.windows[static_cast<std::size_t>(item.window)].window;
+        // what a window's own menu offers, and what the bar adds: another window of the program, and its pin
+        enum class Do { again, restore, minimize, maximize, pin, close, close_all };
+        const std::vector<HWND> all = windows_of(item);
+        const HWND target = front_of(item); // of several windows the one in use, or the first
         const std::wstring program = g.windows[static_cast<std::size_t>(item.window)].program;
-        std::vector<std::wstring> items = {std::wstring(t(Text::tb_close_window))};
+        const LONG_PTR style = GetWindowLongPtrW(target, GWL_STYLE);
+        const bool tiny = IsIconic(target) != FALSE, big = IsZoomed(target) != FALSE;
+        std::vector<std::wstring> items;
+        std::vector<Do> what;
+        const auto offer = [&](Text label, Do one) {
+            items.emplace_back(t(label));
+            what.push_back(one);
+        };
+        if (tb::can_pin(program)) {
+            offer(Text::fm_m_new_window, Do::again);
+        }
+        if (tiny || big) {
+            offer(Text::tb_restore, Do::restore);
+        }
+        if (!tiny && (style & WS_MINIMIZEBOX) != 0) {
+            offer(Text::tb_minimize, Do::minimize);
+        }
+        if (!big && (style & WS_MAXIMIZEBOX) != 0) {
+            offer(Text::tb_maximize, Do::maximize);
+        }
         if (item.pin >= 0) {
-            items.emplace_back(t(Text::tb_unpin));
+            offer(Text::tb_unpin, Do::pin);
         } else if (tb::can_pin(program)) {
-            items.emplace_back(t(Text::tb_pin));
+            offer(Text::tb_pin, Do::pin);
+        }
+        offer(Text::tb_close_window, Do::close);
+        if (all.size() > 1) {
+            offer(Text::tb_close_all, Do::close_all);
         }
         const auto picked = pick(g.main, items, std::nullopt, where.x, where.y);
-        if (picked == 0U) {
-            PostMessageW(target, WM_SYSCOMMAND, SC_CLOSE, 0); // asks, as the window's own cross does: unsaved work gets its question
-        } else if (picked == 1U) {
+        if (!picked || !IsWindow(target)) {
+            return;
+        }
+        switch (what[*picked]) {
+        case Do::again:
+            ShellExecuteW(nullptr, L"open", program.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        case Do::restore:
+            ShowWindowAsync(target, SW_RESTORE);
+            SetForegroundWindow(target);
+            break;
+        case Do::minimize:
+            ShowWindowAsync(target, SW_MINIMIZE);
+            break;
+        case Do::maximize:
+            ShowWindowAsync(target, SW_MAXIMIZE);
+            SetForegroundWindow(target);
+            break;
+        case Do::pin:
             change_pin(program, item.pin < 0);
+            break;
+        case Do::close:
+            PostMessageW(target, WM_SYSCOMMAND, SC_CLOSE, 0); // asks, as the window's own cross does: unsaved work gets its question
+            break;
+        case Do::close_all:
+            for (const HWND one : all) {
+                PostMessageW(one, WM_SYSCOMMAND, SC_CLOSE, 0);
+            }
+            break;
         }
         return;
     }
-    const std::wstring items[] = {std::wstring(t(Text::tb_search)), std::wstring(t(g.replace ? Text::tb_exit_replace : Text::tb_exit))};
+    // the bar itself. The bar that stands in for Windows' has no "close" here: that is "wincpp-taskbar --restore",
+    // or Remove WinCpp in the installer
+    enum class Do { search, tasks, settings, close };
+    const std::filesystem::path tasks = our_program(L"taskmgr", L"wincpp-taskmgr.exe"), settings = our_program(L"settings", L"wincpp-settings.exe");
+    std::vector<std::wstring> items = {std::wstring(t(Text::tb_search))};
+    std::vector<Do> what = {Do::search};
+    if (!tasks.empty()) {
+        items.emplace_back(t(Text::tm_title));
+        what.push_back(Do::tasks);
+    }
+    if (!settings.empty()) {
+        items.emplace_back(t(Text::tb_settings));
+        what.push_back(Do::settings);
+    }
+    if (!g.replace) {
+        items.emplace_back(t(Text::tb_exit));
+        what.push_back(Do::close);
+    }
     const auto picked = pick(g.main, items, std::nullopt, where.x, where.y);
-    if (picked == 0U) {
+    if (!picked) {
+        return;
+    }
+    switch (what[*picked]) {
+    case Do::search:
         open_search();
-    } else if (picked == 1U && !g_bars.empty()) {
-        DestroyWindow(g_bars.front().window); // the first bar takes the others with it
+        break;
+    case Do::tasks:
+        ShellExecuteW(nullptr, L"open", tasks.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    case Do::settings:
+        ShellExecuteW(nullptr, L"open", settings.c_str(), L"taskbar", nullptr, SW_SHOWNORMAL); // its Taskbar page
+        break;
+    case Do::close:
+        if (!g_bars.empty()) {
+            DestroyWindow(g_bars.front().window); // the first bar takes the others with it
+        }
+        break;
     }
 }
 
-/// A click on the right side. Tray icons get the mouse messages their owner asked for; the rest opens its Settings page.
+void toggle_tray_menu();
+void tray_send(const tb::TrayIcon& icon, bool right);
+
+/// A click on the right side. Tray icons get the mouse messages their owner asked for; network, volume and clock
+/// open the quick panel, or their Settings page where the panel is not installed (and with the right button).
 void side_click(const tb::SideHit& at, bool right) {
+    if (at.side == tb::Side::network || at.side == tb::Side::volume || at.side == tb::Side::clock) {
+        if (const std::filesystem::path panel = our_program(L"panel", L"wincpp-panel.exe"); !panel.empty() && !right) {
+            ShellExecuteW(nullptr, L"open", panel.c_str(), at.side == tb::Side::clock ? L"--clock" : nullptr, nullptr, SW_SHOWNORMAL);
+            return;
+        }
+    }
     const wchar_t* page = at.side == tb::Side::network ? L"ms-settings:network-status"
         : at.side == tb::Side::volume ? L"ms-settings:sound"
         : at.side == tb::Side::battery ? L"ms-settings:powersleep"
         : at.side == tb::Side::clock ? L"ms-settings:dateandtime"
         : nullptr;
     if (page != nullptr) {
-        ShellExecuteW(nullptr, L"open", page, nullptr, nullptr, SW_SHOWNORMAL);
+        // our Settings reads Windows' addresses and has these pages; it has none for the date and time
+        if (!g.settings.empty() && at.side != tb::Side::clock) {
+            ShellExecuteW(nullptr, L"open", g.settings.c_str(), page, nullptr, SW_SHOWNORMAL);
+        } else {
+            ShellExecuteW(nullptr, L"open", page, nullptr, nullptr, SW_SHOWNORMAL);
+        }
         return;
     }
     const std::vector<const tb::TrayIcon*> shown = tray_shown();
+    if (at.side == tb::Side::tray && g_tray_menu) {
+        toggle_tray_menu();
+        return;
+    }
     if (at.side != tb::Side::tray || static_cast<std::size_t>(at.tray) >= shown.size()) {
         return;
     }
-    const tb::TrayIcon& icon = *shown[static_cast<std::size_t>(at.tray)];
+    tray_send(*shown[static_cast<std::size_t>(at.tray)], right);
+}
+
+/// A tray icon gets the mouse messages its owner asked for.
+void tray_send(const tb::TrayIcon& icon, bool right) {
     const HWND owner = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(icon.window));
     POINT where{};
     GetCursorPos(&where);
@@ -1033,6 +1360,121 @@ void side_click(const tb::SideHit& at, bool right) {
     }
 }
 
+// ---- the menu of tray icons: a small window over the arrow ----
+
+constexpr wchar_t kTrayMenuClass[] = L"WinCppTrayMenu";
+constexpr int kMenuCell = 40, kMenuColumns = 5, kMenuPad = 8, kMenuTip = 26;
+HWND g_tray_window = nullptr;
+int g_tray_hot = -1;
+
+int tray_menu_at(int x, int y) {
+    const int column = (x - px(kMenuPad)) / px(kMenuCell), row = (y - px(kMenuPad)) / px(kMenuCell);
+    const int index = row * kMenuColumns + column;
+    return x >= px(kMenuPad) && y >= px(kMenuPad) && column < kMenuColumns && index < static_cast<int>(tray_shown().size()) ? index : -1;
+}
+
+LRESULT CALLBACK tray_menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+        paint_buffered(h, [](HDC dc, const RECT& all) {
+            const Palette& p = palette();
+            round_rect(dc, all, 0, p.bg, p.line);
+            const std::vector<const tb::TrayIcon*> shown = tray_shown();
+            for (int i = 0; i < static_cast<int>(shown.size()); ++i) {
+                const int x = px(kMenuPad) + (i % kMenuColumns) * px(kMenuCell), y = px(kMenuPad) + (i / kMenuColumns) * px(kMenuCell);
+                if (i == g_tray_hot) {
+                    round_rect(dc, {x + px(2), y + px(2), x + px(kMenuCell) - px(2), y + px(kMenuCell) - px(2)}, px(8), p.hover);
+                }
+                const int size = px(20);
+                DrawIconEx(dc, x + (px(kMenuCell) - size) / 2, y + (px(kMenuCell) - size) / 2, reinterpret_cast<HICON>(static_cast<ULONG_PTR>(shown[static_cast<std::size_t>(i)]->icon)), size, size, 0,
+                    nullptr, DI_NORMAL);
+            }
+            if (g_tray_hot >= 0 && g_tray_hot < static_cast<int>(shown.size())) { // what the icon under the pointer is
+                const auto old = wil::SelectObject(dc, ui_font());
+                label(dc, shown[static_cast<std::size_t>(g_tray_hot)]->tip, {px(kMenuPad) + px(4), all.bottom - px(kMenuTip), all.right - px(kMenuPad), all.bottom - px(2)}, p.dim,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            }
+        });
+        return 0;
+    case WM_MOUSEMOVE: {
+        const int hot = tray_menu_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        if (hot != g_tray_hot) {
+            g_tray_hot = hot;
+            InvalidateRect(h, nullptr, FALSE);
+        }
+        TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, h, 0};
+        TrackMouseEvent(&track);
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        g_tray_hot = -1;
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP: {
+        const std::vector<const tb::TrayIcon*> shown = tray_shown();
+        if (const int index = tray_menu_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); index >= 0) {
+            const tb::TrayIcon icon = *shown[static_cast<std::size_t>(index)]; // a copy: the list may change while its owner answers
+            tray_send(icon, msg == WM_RBUTTONUP); // the owner's window or menu takes the front, and this one closes
+        }
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) {
+            DestroyWindow(h);
+        }
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) == WA_INACTIVE) {
+            DestroyWindow(h);
+        }
+        return 0;
+    case WM_DESTROY:
+        g_tray_window = nullptr;
+        g_tray_hot = -1;
+        return 0;
+    default:
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+}
+
+/// Opens the menu over the pointer's place on the bar, or closes it.
+void toggle_tray_menu() {
+    if (g_tray_window != nullptr) {
+        DestroyWindow(g_tray_window);
+        return;
+    }
+    const int icons = static_cast<int>(tray_shown().size());
+    if (icons == 0) {
+        return;
+    }
+    static const ATOM made = [] {
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = tray_menu_proc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = kTrayMenuClass;
+        return RegisterClassW(&wc);
+    }();
+    POINT pointer{};
+    GetCursorPos(&pointer);
+    RECT bar{};
+    GetWindowRect(g.main, &bar);
+    MONITORINFO screen = {sizeof(screen)};
+    GetMonitorInfoW(MonitorFromWindow(g.main, MONITOR_DEFAULTTONEAREST), &screen);
+    const int width = px(kMenuPad) * 2 + std::min(icons, kMenuColumns) * px(kMenuCell);
+    const int height = px(kMenuPad) + ((icons + kMenuColumns - 1) / kMenuColumns) * px(kMenuCell) + px(kMenuTip);
+    const int x = std::clamp(static_cast<int>(pointer.x) - width / 2, static_cast<int>(screen.rcMonitor.left) + px(8), std::max(static_cast<int>(screen.rcMonitor.right) - width - px(8), static_cast<int>(screen.rcMonitor.left)));
+    g_tray_window = made == 0 ? nullptr : CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kTrayMenuClass, L"", WS_POPUP, x, bar.top - height - px(8), width, height, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (g_tray_window != nullptr) {
+        round_window(g_tray_window, true);
+        ShowWindow(g_tray_window, SW_SHOW);
+        SetForegroundWindow(g_tray_window); // so that a click elsewhere closes it
+    }
+}
+
 /// Our own "Shell_TrayWnd": programs look for a window of this class and send it their icons.
 LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_COPYDATA) {
@@ -1045,6 +1487,11 @@ LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return FALSE;
         }
         if (tb::apply_tray(g.tray, *message)) {
+            for (Bar& bar : g_bars) {
+                if (bar.canvas) {
+                    bar.canvas->forget_icons(); // a program may send another picture under the handle of its last
+                }
+            }
             redraw_all();
         }
         return TRUE;
@@ -1074,10 +1521,101 @@ void stop_tray() {
     }
 }
 
-void CALLBACK on_event(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG child, DWORD, DWORD) {
+/// A floating dock that a window covers comes up while the mouse is at the lower edge of its screen, and goes again
+/// half a second after the mouse left it. While a menu of the bar is open it stays.
+void peek_docks() {
+    if (!g.replace) {
+        return;
+    }
+    POINT at{};
+    DWORD process = 0;
+    if (!GetCursorPos(&at)) {
+        return;
+    }
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    const bool ours = process == GetCurrentProcessId() || g_preview.window != nullptr; // a menu or the windows' pictures are open
+    store_bar(); // the bar in g is one of them: its state is changed where it is kept
+    for (Bar& bar : g_bars) {
+        MONITORINFO monitor = {sizeof(monitor)};
+        RECT place{};
+        if ((!bar.covered && !bar.full) || !GetMonitorInfoW(bar.screen, &monitor) || !GetWindowRect(bar.window, &place)) {
+            continue;
+        }
+        if (!bar.peek) {
+            // a film or a game keeps its lower edge: only the Windows key calls the bar up over it
+            if (!bar.full && PtInRect(&monitor.rcMonitor, at) && at.y >= monitor.rcMonitor.bottom - 2) {
+                bar.peek = true;
+                bar.away = 0;
+                bar.stepped_aside = false;
+                ShowWindow(bar.window, SW_SHOWNOACTIVATE);
+            }
+            continue;
+        }
+        const RECT close{place.left - px(16), place.top - px(16), place.right + px(16), monitor.rcMonitor.bottom};
+        if (ours || PtInRect(&close, at)) {
+            bar.away = 0;
+        } else if (++bar.away >= 5) {
+            bar.peek = false;
+            bar.stepped_aside = true;
+            ShowWindow(bar.window, SW_HIDE);
+        }
+    }
+    if (const Bar* now = bar_of(g.main)) {
+        g.stepped_aside = now->stepped_aside;
+    }
+}
+
+/// The Windows key shows the main screen's bar where a window keeps it out of the way; it goes again once the Start
+/// menu is shut and the mouse is elsewhere.
+void call_up_bar() {
+    if (g_bars.empty()) {
+        return;
+    }
+    store_bar();
+    Bar& bar = g_bars.front();
+    if (bar.stepped_aside) {
+        bar.peek = true;
+        bar.away = 0;
+        bar.stepped_aside = false;
+        ShowWindow(bar.window, SW_SHOWNOACTIVATE);
+    }
+    if (const Bar* now = bar_of(g.main)) {
+        g.stepped_aside = now->stepped_aside;
+    }
+}
+
+/// True when the window lies over a bar's glass, or did when it was last heard of: only then can what it did have
+/// changed the screen behind a bar. What this misses (a wallpaper, a window never heard of) the look every five
+/// seconds finds.
+bool lies_behind(HWND window) {
+    RECT place{};
+    bool over = false;
+    if (IsWindowVisible(window) && !IsIconic(window) && GetWindowRect(window, &place)) {
+        for (const Bar& bar : g_bars) {
+            RECT glass{}, both{};
+            if (GetWindowRect(bar.window, &glass)) {
+                InflateRect(&glass, 64, 64); // the glass shows a little of what is around the bar
+                over = over || IntersectRect(&both, &place, &glass) != FALSE;
+            }
+        }
+    }
+    const auto at = std::find(g_over_bars.begin(), g_over_bars.end(), window);
+    const bool was = at != g_over_bars.end();
+    if (over && !was) {
+        if (g_over_bars.size() >= 256) {
+            g_over_bars.clear(); // windows that went without a word must not pile up
+        }
+        g_over_bars.push_back(window);
+    } else if (!over && was) {
+        g_over_bars.erase(at);
+    }
+    return over || was;
+}
+
+void CALLBACK on_event(HWINEVENTHOOK, DWORD event, HWND window, LONG object, LONG child, DWORD, DWORD) {
     if (object == OBJID_WINDOW && child == 0 && window != nullptr && GetAncestor(window, GA_ROOT) == window) {
         SetTimer(g.main, kRefresh, 120, nullptr); // many events at once make one refresh
-        if (g_gpu && g_glass) {
+        if (g_gpu && g_glass && event != EVENT_OBJECT_NAMECHANGE && lies_behind(window)) {
             SetTimer(g.main, kGlass, 400, nullptr); // a window moved, came or went: once it rests, the glass shows it
         }
     }
@@ -1092,30 +1630,314 @@ void leave_place() {
         g.appbar = false;
     }
     if (g.replace) {
+        hold_minimized(nullptr);
+        free_strips(); // before Windows' taskbar is back: it takes its own strip then
         restore_windows_taskbar();
     }
 }
 
 LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 
+// ---- the windows of a button as small pictures above it ----
+
+constexpr wchar_t kPreviewClass[] = L"WinCppTaskbarPreview";
+constexpr UINT_PTR kPreviewWatch = 1;
+constexpr int kPreviewPad = 8, kPreviewTitle = 30, kPreviewPicture = 132, kPreviewWide = 232;
+
+void close_preview() {
+    for (const HTHUMBNAIL thumb : g_preview.thumbs) {
+        if (thumb != nullptr) {
+            DwmUnregisterThumbnail(thumb);
+        }
+    }
+    const HWND window = g_preview.window;
+    g_preview = {};
+    if (window != nullptr) {
+        DestroyWindow(window);
+    }
+}
+
+/// The place of window `i` in the preview: its title's line and the picture under it.
+RECT preview_cell(HWND h, std::size_t i) {
+    const int count = static_cast<int>(std::max<std::size_t>(g_preview.targets.size(), 1)), pad = px(kPreviewPad);
+    const int wide = (static_cast<int>(client(h).cx) - pad) / count - pad;
+    const int left = pad + static_cast<int>(i) * (wide + pad);
+    return RECT{left, pad, left + wide, pad + px(kPreviewTitle) + px(kPreviewPicture)};
+}
+
+RECT preview_cross(const RECT& cell) {
+    return RECT{cell.right - px(28), cell.top + px(2), cell.right - px(2), cell.top + px(kPreviewTitle) - px(2)};
+}
+
+const Entry* entry_of(HWND window) {
+    const auto found = std::find_if(g.windows.begin(), g.windows.end(), [window](const Entry& e) { return e.window == window; });
+    return found != g.windows.end() ? &*found : nullptr;
+}
+
+void paint_preview(HDC dc, const RECT& all) {
+    const Palette& p = palette();
+    fill(dc, all, p.bg);
+    for (std::size_t i = 0; i < g_preview.targets.size(); ++i) {
+        const RECT cell = preview_cell(g_preview.window, i);
+        const bool hot = g_preview.hot == i;
+        if (hot) {
+            round_rect(dc, cell, px(8), p.hover);
+        }
+        const Entry* e = entry_of(g_preview.targets[i]);
+        const int line = px(kPreviewTitle);
+        if (e != nullptr && e->icon != nullptr) {
+            DrawIconEx(dc, cell.left + px(8), cell.top + (line - px(16)) / 2, e->icon, px(16), px(16), 0, nullptr, DI_NORMAL);
+            if (g_preview.thumbs[i] == nullptr) { // minimized: Windows has no picture of it
+                const int big = px(48);
+                DrawIconEx(dc, (cell.left + cell.right - big) / 2, cell.top + line + (px(kPreviewPicture) - big) / 2, e->icon, big, big, 0, nullptr, DI_NORMAL);
+            }
+        }
+        label(dc, e != nullptr ? e->title : std::wstring(), {cell.left + px(30), cell.top, cell.right - px(hot ? 30 : 6), cell.top + line}, p.text,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (hot) {
+            const RECT cross = preview_cross(cell);
+            if (g_preview.hot_close) {
+                round_rect(dc, cross, px(6), kBad);
+            }
+            glyph(dc, L"\xE8BB", cross, p.text, 8);
+        }
+    }
+}
+
+LRESULT CALLBACK preview_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+        paint_buffered(h, paint_preview);
+        return 0;
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_MOUSEMOVE: {
+        const POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        std::optional<std::size_t> hot;
+        bool cross = false;
+        for (std::size_t i = 0; i < g_preview.targets.size(); ++i) {
+            const RECT cell = preview_cell(h, i), close = preview_cross(cell);
+            if (PtInRect(&cell, at)) {
+                hot = i;
+                cross = PtInRect(&close, at) != FALSE;
+            }
+        }
+        if (hot != g_preview.hot || cross != g_preview.hot_close) {
+            g_preview.hot = hot;
+            g_preview.hot_close = cross;
+            InvalidateRect(h, nullptr, FALSE);
+        }
+        TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, h, 0};
+        TrackMouseEvent(&track);
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        g_preview.hot.reset();
+        g_preview.hot_close = false;
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    case WM_LBUTTONUP:
+    case WM_MBUTTONUP:
+        if (g_preview.hot && *g_preview.hot < g_preview.targets.size()) {
+            const HWND target = g_preview.targets[*g_preview.hot];
+            const bool shut = g_preview.hot_close || msg == WM_MBUTTONUP;
+            close_preview();
+            if (shut) {
+                PostMessageW(target, WM_SYSCOMMAND, SC_CLOSE, 0); // asks, as the window's own cross does
+            } else {
+                if (IsIconic(target)) {
+                    ShowWindow(target, SW_RESTORE);
+                }
+                SetForegroundWindow(target);
+            }
+        }
+        return 0;
+    case WM_TIMER:
+        if (wp == kPreviewWatch && h == g_preview.window) {
+            // gone with a window of it, and a little after the mouse left both it and its button
+            if (!std::all_of(g_preview.targets.begin(), g_preview.targets.end(), [](HWND one) { return IsWindow(one) != FALSE; })) {
+                close_preview();
+                return 0;
+            }
+            POINT at{};
+            RECT place{};
+            GetCursorPos(&at);
+            GetWindowRect(h, &place);
+            InflateRect(&place, px(4), px(10)); // the gap down to the bar belongs to it
+            bool close_by = PtInRect(&place, at) != FALSE;
+            if (!close_by && WindowFromPoint(at) == g_preview.bar) {
+                const Use use(g_preview.bar);
+                POINT in = at;
+                ScreenToClient(g_preview.bar, &in);
+                close_by = tb::hit(layout_now(), client(g_preview.bar).cx, px(kGap), in.x) == tb::Hit{tb::Part::window, g_preview.item};
+            }
+            if (close_by) {
+                g_preview.away = 0;
+            } else if (++g_preview.away >= 3) {
+                close_preview();
+            }
+        }
+        return 0;
+    default:
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+}
+
+void show_preview(HWND bar, int item) {
+    close_preview();
+    hide_tip();
+    if (item < 0 || static_cast<std::size_t>(item) >= g.items.size() || g.items[static_cast<std::size_t>(item)].window < 0) {
+        return;
+    }
+    static const bool registered = [] {
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = preview_proc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = kPreviewClass;
+        return RegisterClassW(&wc) != 0;
+    }();
+    if (!registered) {
+        return;
+    }
+    const std::vector<HWND> targets = windows_of(g.items[static_cast<std::size_t>(item)]);
+    RECT of_bar{};
+    GetWindowRect(bar, &of_bar);
+    MONITORINFO screen = {sizeof(screen)};
+    GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &screen);
+    const int count = static_cast<int>(targets.size()), pad = px(kPreviewPad), room = screen.rcMonitor.right - screen.rcMonitor.left - px(16);
+    const int wide = std::clamp((room - pad) / count - pad, px(90), px(kPreviewWide)); // many windows: narrower pictures
+    const int width = pad + count * (wide + pad), height = pad * 2 + px(kPreviewTitle) + px(kPreviewPicture);
+    // over the middle of its button, inside the screen; under the bar when the bar lies at the top
+    const tb::Layout lay = layout_now();
+    const int middle = of_bar.left + lay.first + item * (lay.button + px(kGap)) + lay.button / 2;
+    const int x = std::clamp(middle - width / 2, static_cast<int>(screen.rcMonitor.left) + px(8), std::max(static_cast<int>(screen.rcMonitor.right) - px(8) - width, static_cast<int>(screen.rcMonitor.left) + px(8)));
+    const int above = of_bar.top - height - px(8);
+    const int y = above >= screen.rcMonitor.top ? above : of_bar.bottom + px(8);
+    const HWND made = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kPreviewClass, L"", WS_POPUP, x, y, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (made == nullptr) {
+        return;
+    }
+    round_window(made, true);
+    g_preview.window = made;
+    g_preview.bar = bar;
+    g_preview.item = item;
+    g_preview.targets = targets;
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        HTHUMBNAIL thumb = nullptr;
+        SIZE source{};
+        if (IsIconic(targets[i]) || FAILED(DwmRegisterThumbnail(made, targets[i], &thumb)) || FAILED(DwmQueryThumbnailSourceSize(thumb, &source)) || source.cx <= 0 || source.cy <= 0) {
+            if (thumb != nullptr) {
+                DwmUnregisterThumbnail(thumb);
+            }
+            g_preview.thumbs.push_back(nullptr);
+            continue;
+        }
+        // the whole window, as large as fits under its title, never larger than it is
+        const RECT cell = preview_cell(made, i);
+        const int room_w = cell.right - cell.left - px(12), room_h = px(kPreviewPicture) - px(8);
+        const double scale = std::min({static_cast<double>(room_w) / source.cx, static_cast<double>(room_h) / source.cy, 1.0});
+        const int w = std::max(static_cast<int>(source.cx * scale), 1), hgt = std::max(static_cast<int>(source.cy * scale), 1);
+        const int left = (cell.left + cell.right - w) / 2, top = cell.top + px(kPreviewTitle) + (px(kPreviewPicture) - px(4) - hgt) / 2;
+        DWM_THUMBNAIL_PROPERTIES how = {};
+        how.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY;
+        how.rcDestination = RECT{left, top, left + w, top + hgt};
+        how.fVisible = TRUE;
+        how.fSourceClientAreaOnly = FALSE;
+        DwmUpdateThumbnailProperties(thumb, &how);
+        g_preview.thumbs.push_back(thumb);
+    }
+    ShowWindow(made, SW_SHOWNOACTIVATE);
+    SetTimer(made, kPreviewWatch, 100, nullptr);
+}
+
+// ---- dragging a button along the bar ----
+
+ULONGLONG g_pressed_at = 0; // when the left mouse button last went down on a bar
+int g_drag = -1;         // the button the left mouse button went down on, of g.items
+int g_drag_from = 0;     // where, in the bar's x
+bool g_dragging = false; // it was moved far enough: the release is no click
+
+/// Puts the button `from` where the button `to` stands. Pins change places among pins, and the order is written
+/// to the pins file; the windows of one program, and those of programs that are not pinned, among themselves, for
+/// as long as the bar runs. The value is where the moved button is now; nothing when it could not go there.
+std::optional<int> move_button(int from, int to) {
+    if (from < 0 || to < 0 || static_cast<std::size_t>(from) >= g.items.size() || static_cast<std::size_t>(to) >= g.items.size() || from == to) {
+        return std::nullopt;
+    }
+    const tb::Item a = g.items[static_cast<std::size_t>(from)], b = g.items[static_cast<std::size_t>(to)];
+    const HWND moved = a.window >= 0 ? g.windows[static_cast<std::size_t>(a.window)].window : nullptr;
+    std::wstring pinned;
+    if (a.pin != b.pin) {
+        if (a.pin < 0 || b.pin < 0) {
+            return std::nullopt; // the pins stand before the other windows
+        }
+        std::vector<std::wstring> paths = pin_paths();
+        pinned = paths[static_cast<std::size_t>(a.pin)];
+        const std::filesystem::path file = pins_file();
+        if (!g.pins_readable || file.empty() || !tb::move_pin(paths, static_cast<std::size_t>(a.pin), static_cast<std::size_t>(b.pin))) {
+            return std::nullopt;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(file.parent_path(), ec);
+        if (!write_file_atomic(file, tb::format_pins(paths))) {
+            return std::nullopt;
+        }
+        show_pins(paths);
+    } else if (a.pin < 0 && a.window >= 0 && b.window >= 0) {
+        // all windows of the moved program go together, to just behind or just before the other's first window
+        std::vector<int> block = a.others;
+        block.push_back(a.window);
+        const HWND anchor = g.windows[static_cast<std::size_t>(b.window)].window;
+        std::vector<Entry> rest, taken;
+        for (std::size_t i = 0; i < g.windows.size(); ++i) {
+            (std::find(block.begin(), block.end(), static_cast<int>(i)) != block.end() ? taken : rest).push_back(g.windows[i]);
+        }
+        auto at = std::find_if(rest.begin(), rest.end(), [anchor](const Entry& e) { return e.window == anchor; });
+        if (at == rest.end()) {
+            return std::nullopt;
+        }
+        rest.insert(from < to ? at + 1 : at, taken.begin(), taken.end());
+        g.windows = std::move(rest);
+    } else {
+        return std::nullopt;
+    }
+    refresh();
+    for (std::size_t i = 0; i < g.items.size(); ++i) {
+        const tb::Item& item = g.items[i];
+        const bool same = moved != nullptr ? item.window >= 0 && g.windows[static_cast<std::size_t>(item.window)].window == moved
+                                           : item.window < 0 && item.pin >= 0 && g.pins[static_cast<std::size_t>(item.pin)].path == pinned;
+        if (same) {
+            return static_cast<int>(i);
+        }
+    }
+    return std::nullopt;
+}
+
 DWORD bar_ex() {
     return static_cast<DWORD>(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (g.replace ? WS_EX_TOPMOST : 0) | (g_gpu ? WS_EX_NOREDIRECTIONBITMAP : 0));
 }
 
 /// Our own glass for one bar: the screen behind it and a little around it, through the shader. Nothing where that
-/// cannot be done: the bar is solid then.
-void make_bar_glass(Bar& bar) {
+/// cannot be done: the bar is solid then. `only_new`: the glass stays as it is where the screen behind the bar is
+/// what it was made from. True when the bar has another glass now.
+bool make_bar_glass(Bar& bar, bool only_new) {
+    RECT r{};
+    const bool can = g_glass && IsWindowVisible(bar.window) && GetWindowRect(bar.window, &r);
+    const int margin = px(24); // the glass bends what is close_by its outline, from a little outside it too
+    const RECT area{r.left - margin, r.top - margin, r.right + margin, r.bottom + margin};
+    const std::vector<std::uint8_t> screen = can ? copy_behind(bar.window, area) : std::vector<std::uint8_t>();
+    const std::uint64_t mark = tb::mark_of(screen.data(), screen.size());
+    if (only_new && (screen.empty() || (bar.glass && mark == bar.behind))) {
+        return false;
+    }
     bar.glass.reset();
     bar.glass_stale = false;
-    RECT r{};
-    if (!g_glass || !IsWindowVisible(bar.window) || !GetWindowRect(bar.window, &r)) {
-        return;
-    }
-    const int margin = px(24); // the glass bends what is near its outline, from a little outside it too
-    const RECT area{r.left - margin, r.top - margin, r.right + margin, r.bottom + margin};
-    const std::vector<std::uint8_t> screen = copy_behind(bar.window, area);
+    bar.behind = mark;
     if (screen.empty()) {
-        return;
+        return true;
     }
     gpu::Glass look;
     look.tint = palette().bg;
@@ -1124,6 +1946,19 @@ void make_bar_glass(Bar& bar) {
     look.bezel = static_cast<float>(px(12));
     look.bend = static_cast<float>(px(10));
     bar.glass = gpu::glass(screen.data(), area.right - area.left, area.bottom - area.top, margin, look);
+    return true;
+}
+
+/// What lies behind the bars may be something else now: each bar whose piece of the screen changed gets its glass
+/// anew and is drawn again, the others are left alone.
+void check_glass() {
+    for (Bar& bar : g_bars) {
+        if (!IsWindowVisible(bar.window)) {
+            bar.glass_stale = true; // when it shows again
+        } else if (!bar.glass_stale && make_bar_glass(bar, true)) {
+            InvalidateRect(bar.window, nullptr, FALSE);
+        }
+    }
 }
 
 void paint(Surface& s, const RECT& r, bool background);
@@ -1137,7 +1972,7 @@ void paint_gpu(Bar& bar) {
         }
     }
     if (bar.glass_stale) {
-        make_bar_glass(bar);
+        make_bar_glass(bar, false);
     }
     gpu::Canvas& canvas = *bar.canvas;
     if (!canvas.begin()) {
@@ -1169,6 +2004,7 @@ void paint_gpu(Bar& bar) {
 
 /// The look from the settings, for every bar: glass or solid, a dock or a bar from edge to edge.
 void apply_look() {
+    g_tray_menu = tray_menu_wanted();
     const Look look = current_look();
     const Style style = current_style();
     const bool glass = glass_on(look, style), dock = dock_on(look, style), moved = dock != g_dock;
@@ -1195,6 +2031,7 @@ void apply_look() {
         }
     }
     redraw_all();
+    SetTimer(g_bars.front().window, kRefresh, 120, nullptr); // a dock is as wide as its buttons, and hides where a bar does not
 }
 
 void close_other_bars() {
@@ -1247,6 +2084,10 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
+    if (msg == tb::start::apps_message()) {
+        tb::start::apps_came();
+        return 0;
+    }
     if (msg == settings_message()) {
         if (!g_bars.empty() && h == g_bars.front().window) {
             apply_look(); // once for all bars
@@ -1296,12 +2137,14 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kRefresh) {
             KillTimer(h, kRefresh);
-            refresh();
+            refresh(false);
         } else if (wp == kGlass) {
             KillTimer(h, kGlass);
-            glass_stale();
+            check_glass();
         } else if (wp == kTip) {
             show_tip();
+        } else if (wp == kPeek) {
+            peek_docks();
         } else if (wp == kTick) {
             if (g.replace) {
                 // Explorer shows its taskbar again now and then (a new screen, Explorer restarted)
@@ -1309,23 +2152,43 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (tray != nullptr && IsWindowVisible(tray)) {
                     show_windows_taskbars(SW_HIDE);
                 }
+                hold_minimized(g_bars.front().window);
+                for (const HWND bar : bar_windows()) {
+                    const Use of_bar(bar);
+                    hold_strip();
+                }
             }
             ++g.ticks;
             if (g.ticks % 30 == 0) {
                 open_speakers();
             }
             // an icon whose program is gone without a word
+            const std::size_t icons = g.tray.size();
             std::erase_if(g.tray, [](const tb::TrayIcon& icon) { return !IsWindow(reinterpret_cast<HWND>(static_cast<ULONG_PTR>(icon.window))); });
-            read_status();
+            bool changed = read_status() || g.tray.size() != icons;
+            if (std::wstring clock = clock_now(); clock != g_clock) {
+                g_clock = std::move(clock);
+                changed = true;
+            }
             if (g_gpu && g_glass && g.ticks % 5 == 0) {
-                glass_stale(); // what no event tells of: a video playing behind the dock, a wallpaper that changes
-            } else {
-                redraw_all(); // the clock
+                check_glass(); // what no event tells of: a video playing behind the dock, a wallpaper that changes
+            }
+            if (changed) {
+                redraw_all(); // most seconds leave the bar as it is
             }
         }
         return 0;
     case WM_MOUSEMOVE: {
         const tb::Hit now = tb::hit(layout_now(), client(h).cx, px(kGap), GET_X_LPARAM(lp));
+        if (g_drag >= 0 && (wp & MK_LBUTTON) != 0) {
+            g_dragging = g_dragging || std::abs(GET_X_LPARAM(lp) - g_drag_from) > GetSystemMetrics(SM_CXDRAG) * 2;
+            if (g_dragging && now.part == tb::Part::window && now.window != g_drag) {
+                // the buttons are all as wide: the moved one is under the mouse again, and stays until the next one
+                if (const auto at = move_button(g_drag, now.window)) {
+                    g_drag = *at;
+                }
+            }
+        }
         const tb::SideHit side = now.part == tb::Part::clock ? side_at(GET_X_LPARAM(lp)) : tb::SideHit{};
         if (now != g.hover || side != g.side) {
             g.hover = now;
@@ -1345,17 +2208,46 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         hide_tip();
         InvalidateRect(h, nullptr, FALSE);
         return 0;
-    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDOWN: {
+        hide_tip();
+        g_pressed_at = GetTickCount64();
+        const tb::Hit at = tb::hit(layout_now(), client(h).cx, px(kGap), GET_X_LPARAM(lp));
+        if (at.part == tb::Part::window) { // it may be the start of a drag along the bar
+            g_drag = at.window;
+            g_drag_from = GET_X_LPARAM(lp);
+            g_dragging = false;
+            SetCapture(h);
+        }
+        return 0;
+    }
     case WM_RBUTTONDOWN:
         hide_tip();
         return 0;
+    case WM_CAPTURECHANGED:
+        g_drag = -1;
+        g_dragging = false;
+        return 0;
     case WM_LBUTTONUP: {
+        const bool dragged = g_dragging;
+        const ULONGLONG pressed = g_pressed_at;
+        if (g_drag >= 0) {
+            ReleaseCapture(); // forgets the drag
+        }
+        if (dragged) {
+            return 0; // the button was moved: no click
+        }
         const tb::Hit at = tb::hit(layout_now(), client(h).cx, px(kGap), GET_X_LPARAM(lp));
         if (at.part == tb::Part::start) {
-            tb::start::toggle(h);
+            // the press on the button took the front from an open menu, which shut it: the release must not open it again
+            if (tb::start::closed_at() + 200 < pressed) {
+                tb::start::toggle(h);
+            }
         } else if (at.part == tb::Part::window && static_cast<std::size_t>(at.window) < g.items.size()) {
             const tb::Item item = g.items[static_cast<std::size_t>(at.window)];
-            if (item.window >= 0) {
+            if (item.window >= 0 && !item.others.empty()) {
+                show_preview(h, at.window); // several windows: which one is chosen from their pictures
+            } else if (item.window >= 0) {
+                close_preview();
                 activate(g.windows[static_cast<std::size_t>(item.window)].window);
             } else {
                 ShellExecuteW(nullptr, L"open", g.pins[static_cast<std::size_t>(item.pin)].path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -1406,7 +2298,18 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             ShellExecuteW(nullptr, L"open", g.launcher.c_str(), L"--run", nullptr, SW_SHOWNORMAL);
         } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::settings) {
             ShellExecuteW(nullptr, L"open", g.settings.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::files) {
+            ShellExecuteW(nullptr, L"open", g.files.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::snip) {
+            if (!g.snip.empty()) {
+                ShellExecuteW(nullptr, L"open", g.snip.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else {
+                ShellExecuteW(nullptr, L"open", L"ms-screenclip:", nullptr, nullptr, SW_SHOWNORMAL); // Windows' own snip of the screen
+            }
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::clip) {
+            ShellExecuteW(nullptr, L"open", g.clip.c_str(), L"--show", nullptr, SW_SHOWNORMAL);
         } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::start && !g_bars.empty()) {
+            call_up_bar();
             tb::start::toggle(g_bars.front().window); // the Windows key: the menu of the main screen's bar
         }
         return 0;
@@ -1482,6 +2385,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     paints_itself(g.main);
     g_bars.push_back({g.main, MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), {}, {}, false, false, false, nullptr, nullptr, true});
     g_dock = dock_on(current_look(), current_style()); // before the bar takes its place: the dock's strip is higher
+    g_tray_menu = tray_menu_wanted();
     g.clock_font = make_font(font_face(current_style()), 8);
     if (g.replace) {
         if (!hide_windows_taskbar()) {
@@ -1494,12 +2398,16 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         bar.hWnd = g.main;
         bar.uCallbackMessage = kAppBar;
         g.appbar = SHAppBarMessage(ABM_NEW, &bar) != 0;
+        hold_minimized(g.main);
     }
     wil::unique_hhook keyboard;
     if (g.replace) {
         start_tray();
         g.launcher = our_program(L"launcher", L"wincpp-launcher.exe");
         g.settings = our_program(L"settings", L"wincpp-settings.exe");
+        g.files = our_program(L"files", L"wincpp-files.exe");
+        g.clip = our_program(L"clip", L"wincpp-clip.exe");
+        g.snip = our_program(L"snip", L"wincpp-snip.exe");
         keyboard.reset(SetWindowsHookExW(WH_KEYBOARD_LL, key_hook, GetModuleHandleW(nullptr), 0));
     }
     start_tips();
@@ -1513,6 +2421,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     const wil::unique_hwineventhook windows(SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, nullptr, on_event, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
     const wil::unique_hwineventhook objects(SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_NAMECHANGE, nullptr, on_event, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
     SetTimer(g.main, kTick, 1000, nullptr);
+    tb::start::warm(g.main);
     ShowWindow(g.main, SW_SHOWNOACTIVATE);
     open_other_bars();
     if (!g.replace && GetEnvironmentVariableW(L"WINCPP_TASKBAR_START", nullptr, 0) != 0) {

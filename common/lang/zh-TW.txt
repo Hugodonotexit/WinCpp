@@ -53,8 +53,10 @@ inst_failed = {0}: {1}
 inst_plan = 安裝 {0} 將執行下列動作:
 inst_step_dir = 建立資料夾 {0}
 inst_step_file = 將 {0} 複製到 {1}
+inst_step_shortcut = 建立「開始」功能表捷徑 {0}
 inst_step_reg = 設定登錄值 {0}
 inst_step_taskmgr = 把 Ctrl+Shift+Esc 以及其他所有開啟 Windows 工作管理員的方式交給此程式 (解除安裝時還原)
+inst_step_files = 其他程式開啟的資料夾和磁碟機會顯示在此檔案管理員中（解除安裝後還原）
 inst_restore_point_name = 安裝 WinCpp
 inst_restore_point_failed = 未建立還原點 ({0})；安裝仍會繼續。
 inst_state_yes = 已安裝
@@ -529,6 +531,13 @@ set_title = 設定
 set_personalization = 個人化
 set_apps = 應用程式
 set_about = 關於
+set_taskbar = 工作列
+set_home_taskbar = 停駐列、玻璃、系統匣圖示
+set_tb_dock = 懸浮停駐列
+set_tb_glass = 玻璃：透出螢幕
+set_tb_tray = 系統匣圖示收進箭頭後的選單
+set_apps_search = 搜尋已安裝的程式
+tb_tip_tray = 顯示系統匣圖示
 set_style = 樣式
 set_language = 語言
 set_dark_apps = 應用程式的深色模式
@@ -894,8 +903,12 @@ comp_taskbar = 工作列: 每個視窗一個按鈕，外加時鐘，從下次登
 inst_step_taskbar = 從下次登入起，WinCpp 工作列取代 Windows 的工作列；如果它發生問題，wincpp-taskbar --restore 可恢復 Windows 工作列
 tb_title = WinCpp 工作列
 tb_close_window = 關閉視窗
+tb_close_all = 關閉所有視窗
 tb_exit = 關閉預覽
-tb_exit_replace = 關閉此工作列並恢復 Windows 的工作列
+tb_restore = 還原
+tb_minimize = 最小化
+tb_maximize = 最大化
+tb_settings = 工作列設定
 tb_usage = wincpp-taskbar             一條預覽列；不變更任何內容\nwincpp-taskbar --replace   取代 Windows 工作列\nwincpp-taskbar --restore   恢復 Windows 工作列
 tb_no_note = 無法記下 Windows 工作列的狀態，因此保持原狀。
 tb_pin = 釘選到工作列
@@ -955,6 +968,18 @@ fm_side_unpin = 從快速存取移除
 fm_side_disk = 本機磁碟
 fm_side_net = 網路磁碟機
 fm_side_drives = 磁碟機
+fm_home_folders = 資料夾
+fm_home_drives = 裝置和磁碟機
+fm_home_network = 網路位置
+fm_bin_restore = 還原
+fm_bin_empty = 清理資源回收筒
+fm_bin_ask_empty = 確定要清理資源回收筒（{0} 個項目）嗎？此動作無法復原。
+fm_bin_ask_delete = 永久刪除 {0} 個項目？此動作無法復原。
+fm_bin_col_from = 原始位置
+fm_bin_col_deleted = 刪除日期
+fm_bin_not_restored = {0} 個項目無法還原。第一個：{1}
+fm_bin_not_deleted = {0} 個項目無法刪除。第一個：{1}
+fm_bin_delete = 永久刪除
 fm_m_undo = 復原
 fm_m_zip = 壓縮成 zip 檔
 fm_m_unzip = 解壓縮到資料夾
@@ -1110,3 +1135,33 @@ setup_full = 以 WinCpp 取代 Windows
 setup_full_about = 安裝 Windows 清理以外的所有內容:工作列、桌面和檔案總管替代品、搜尋、工作管理員、設定及其他程式。它們會立即接手。「移除 WinCpp」可還原 Windows。
 setup_programs_only = 僅程式
 setup_done = 完成。取代 Windows 安裝的部分正在啟動;此視窗中的「移除 WinCpp」可還原 Windows 內建的部分。
+
+# quick panel
+comp_panel = 快速設定和行事曆：Wi-Fi、藍牙、亮度、音量和月曆，從工作列右端開啟
+qp_title = 快速設定
+qp_usage = wincpp-panel           Wi-Fi、藍牙、亮度和音量\nwincpp-panel --clock   時間和月曆
+
+# clipboard history
+comp_clip = Win+V 剪貼簿歷程記錄：最近複製的文字和圖片，只保存在記憶體中；登入時啟動
+clip_title = 剪貼簿
+clip_clear = 全部清除
+clip_empty = 尚未複製任何內容。之後複製的內容會顯示在這裡。
+clip_picture = 圖片，{0} × {1}
+clip_usage = wincpp-clip          保存複製的內容（僅在記憶體中），按 Win+V 顯示\nwincpp-clip --show   開啟執行中程式的清單
+
+# screenshot tool
+comp_snip = Win+Shift+S 螢幕擷取：拖曳選取螢幕的一部分；圖片會放到剪貼簿並儲存到 圖片\\螢幕擷取畫面
+snip_title = 螢幕擷取畫面
+snip_hint = 拖曳選取要保留的部分  ·  Enter：整個螢幕  ·  Esc：取消
+snip_failed = 無法將圖片寫入 {0}。
+snip_usage = wincpp-snip              拖曳選取螢幕的一部分：放到剪貼簿並儲存到 圖片\\螢幕擷取畫面\nwincpp-snip --full       立即擷取指標所在的整個螢幕\nwincpp-snip --to <檔案>  只寫入該 PNG 檔案
+
+# window snapping
+comp_snap = 視窗貼齊：把視窗拖到螢幕頂端並放到一個版面配置上；登入時啟動
+snap_title = 視窗貼齊
+snap_usage = wincpp-snap   在背景執行：把視窗拖到螢幕頂端並放到一個版面配置上
+
+# quick panel: calendar events
+qp_no_events = 沒有行程
+qp_all_day = 全天
+qp_more = 還有 {0} 項

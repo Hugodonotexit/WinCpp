@@ -6,7 +6,9 @@
 
 #include <wincpp/utf16.h>
 
+#include "bin.h"
 #include "filecore.h"
+#include "helpers.h"
 
 using namespace wincpp;
 namespace fm = wincpp::files;
@@ -242,6 +244,111 @@ TEST_CASE("the side panel: pinned folders, a drive's name and how full it is", "
     CHECK(fm::used_share(0, 0) == 0.0);
     CHECK(fm::used_share(100, 400) == 0.0); // a share that reports more free space than it has
     CHECK(fm::used_share(100, 0) == 1.0);
+}
+
+namespace {
+
+/// An "$I" file as Windows 10 writes it.
+std::string info_bytes(std::uint64_t size, std::uint64_t deleted, std::wstring_view path, std::uint64_t version = 2) {
+    std::string out;
+    const auto put = [&out](std::uint64_t value, int bytes) {
+        for (int i = 0; i < bytes; ++i) {
+            out.push_back(static_cast<char>(value >> (8 * i)));
+        }
+    };
+    put(version, 8);
+    put(size, 8);
+    put(deleted, 8);
+    if (version == 2) {
+        put(path.size() + 1, 4);
+    }
+    for (const wchar_t c : path) {
+        put(c, 2);
+    }
+    put(0, 2);
+    if (version == 1) {
+        out.resize(24 + 520, '\0');
+    }
+    return out;
+}
+
+std::optional<fm::bin::Info> parsed(const std::string& bytes) {
+    return fm::bin::parse_info({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+}
+
+void write(const std::filesystem::path& file, const std::string& bytes) {
+    std::ofstream(file, std::ios::binary) << bytes;
+}
+
+} // namespace
+
+TEST_CASE("the Recycle Bin's records are read with care", "[files]") {
+    const fm::bin::Info wanted{1234, 0x01DB000000000000ULL, L"C:\\Users\\me\\Отчёт.txt"};
+    CHECK(parsed(info_bytes(1234, 0x01DB000000000000ULL, wanted.original)) == wanted);
+    CHECK(parsed(info_bytes(1234, 0x01DB000000000000ULL, wanted.original, 1)) == wanted);
+    CHECK(!parsed(""));
+    CHECK(!parsed(info_bytes(1, 2, L"C:\\a.txt", 3)));          // a layout nobody has written yet
+    CHECK(!parsed(info_bytes(1, 2, L"a.txt")));                   // no full path
+    CHECK(!parsed(info_bytes(1, 2, L"C:\\")));                  // a drive is not put back
+    CHECK(!parsed(info_bytes(1, 2, L"C:\\a\\..\\..\\b*"))); // nothing a name cannot hold
+    std::string cut = info_bytes(1, 2, L"C:\\folder\\file.txt");
+    cut.resize(cut.size() - 6); // the path says it is longer than the file
+    CHECK(!parsed(cut));
+    const std::string good = info_bytes(7, 8, L"D:\\x\\y.bin");
+    for (std::size_t length = 0; length < good.size(); ++length) { // any piece of a record: never a crash
+        (void)parsed(good.substr(0, length));
+    }
+    CHECK(fm::bin::data_name(L"$IAB12CD.txt") == L"$RAB12CD.txt");
+    CHECK(fm::bin::data_name(L"$IAB12CD") == L"$RAB12CD");
+    CHECK(!fm::bin::data_name(L"$RAB12CD.txt"));
+    CHECK(!fm::bin::data_name(L"desktop.ini"));
+}
+
+TEST_CASE("a thing in the Recycle Bin is put back, under a free name when its place is taken, or removed for good", "[files]") {
+    const test::TempDir dir;
+    const std::filesystem::path bin = dir.path / L"bin", home = dir.path / L"home" / L"deep";
+    std::filesystem::create_directories(bin);
+    // a file, a folder with a read-only file in it, a record without its thing, and a file that is no record
+    write(bin / L"$IAAAAAA.txt", info_bytes(5, 100, (home / L"note.txt").native()));
+    write(bin / L"$RAAAAAA.txt", "hello");
+    write(bin / L"$IBBBBBB", info_bytes(3, 200, (home / L"stuff").native()));
+    std::filesystem::create_directories(bin / L"$RBBBBBB" / L"inner");
+    write(bin / L"$RBBBBBB" / L"inner" / L"locked.txt", "abc");
+    SetFileAttributesW((bin / L"$RBBBBBB" / L"inner" / L"locked.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+    write(bin / L"$ICCCCCC.txt", info_bytes(1, 300, (home / L"gone.txt").native()));
+    write(bin / L"desktop.ini", "x");
+
+    std::vector<fm::bin::Item> items = fm::bin::list(bin);
+    std::sort(items.begin(), items.end(), [](const fm::bin::Item& a, const fm::bin::Item& b) { return a.what.deleted < b.what.deleted; });
+    REQUIRE(items.size() == 2);
+    CHECK(!items[0].folder);
+    CHECK(items[1].folder);
+    CHECK(items[0].what.size == 5);
+
+    // the folder it was in is gone: it is made again
+    const auto back = fm::bin::restore(items[0]);
+    REQUIRE(back);
+    CHECK(back.value() == home / L"note.txt");
+    CHECK(std::filesystem::exists(home / L"note.txt"));
+    CHECK(!std::filesystem::exists(bin / L"$IAAAAAA.txt"));
+    CHECK(!std::filesystem::exists(bin / L"$RAAAAAA.txt"));
+
+    // deleted again while another file took its name: the newer file is not written over
+    write(bin / L"$IDDDDDD.txt", info_bytes(3, 400, (home / L"note.txt").native()));
+    write(bin / L"$RDDDDDD.txt", "old");
+    const auto again = fm::bin::list(bin);
+    const auto old = std::find_if(again.begin(), again.end(), [](const fm::bin::Item& item) { return item.what.deleted == 400; });
+    REQUIRE(old != again.end());
+    const auto second = fm::bin::restore(*old);
+    REQUIRE(second);
+    CHECK(second.value() == home / L"note (2).txt");
+    CHECK(std::filesystem::file_size(home / L"note.txt") == 5);
+
+    REQUIRE(fm::bin::destroy(items[1]));
+    CHECK(!std::filesystem::exists(bin / L"$RBBBBBB"));
+    CHECK(!std::filesystem::exists(bin / L"$IBBBBBB"));
+    CHECK(std::filesystem::exists(bin / L"desktop.ini"));
+    CHECK(fm::bin::list(bin).empty());
 }
 
 TEST_CASE("a step is taken back last thing first", "[files]") {

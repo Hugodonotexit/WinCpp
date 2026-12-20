@@ -10,8 +10,9 @@
 namespace wincpp::taskmgr {
 
 std::vector<Sample> snapshot() {
-    // the list grows between the size query and the read, so leave room and try again when it was not enough
-    std::vector<std::uint64_t> buffer(1 << 16); // aligned for the structures; 512 KB to start with
+    // the list grows between the size query and the read, so leave room and try again when it was not enough.
+    // The room is kept from one reading to the next: a list that outgrew it once would cost two readings every second
+    thread_local std::vector<std::uint64_t> buffer(1 << 16); // aligned for the structures; 512 KB to start with
     for (int attempt = 0; attempt < 6; ++attempt) {
         ULONG needed = 0;
         const NTSTATUS status = NtQuerySystemInformation(SystemProcessInformation, buffer.data(), static_cast<ULONG>(buffer.size() * sizeof(std::uint64_t)), &needed);

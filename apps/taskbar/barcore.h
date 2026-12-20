@@ -67,10 +67,17 @@ struct Box {
 /// A window that covers its whole screen (a film, a game): the bar hides while it is in front. A maximized window
 /// does not: it ends where the bar begins.
 bool fills(const Box& window, const Box& screen) noexcept;
+/// A desktop covers its screen and is no film: Explorer's (Progman, WorkerW) and ours, whose windows on the
+/// other screens have a class name of their own that begins like the main one's.
+bool desktop_class(std::wstring_view name) noexcept;
+
+/// A mark of some bytes: two pictures with the same mark are taken for the same picture. For telling whether the
+/// screen behind a bar changed without keeping a copy of it. 0 for no bytes.
+std::uint64_t mark_of(const std::uint8_t* bytes, std::size_t count) noexcept;
 
 /// Win+R and Win+I belong to Explorer; as the taskbar we answer them ourselves. The keyboard hook asks this for
 /// every key. It must stay tiny: all typing of the session passes through it.
-enum class KeyAction { none, run, settings, start };
+enum class KeyAction { none, run, settings, start, snip, files, clip };
 struct KeyState {
     bool win = false;  // a Windows key is down
     bool used = false; // it was used for one of ours: its release must not open Start
@@ -85,8 +92,10 @@ struct KeyResult {
 };
 /// `other_modifiers`: Ctrl, Shift or Alt is down (Win+Shift+R is not ours). `can_run`, `can_settings`: our program
 /// for it is installed; without it the key is Windows' as before. A Windows key pressed and released by itself
-/// opens our Start menu (KeyAction::start) and is masked, so that Windows' own stays shut.
-KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings) noexcept;
+/// opens our Start menu (KeyAction::start) and is masked, so that Windows' own stays shut. `shift_alone`: of the
+/// three only Shift is down; Win+Shift+S is the screen snip, which Explorer answers while it is the shell.
+KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings, bool shift_alone = false,
+    bool can_files = false, bool can_clip = false) noexcept; // Win+E: our file manager, Win+V: our clipboard list, when installed
 
 // ---- pinned programs ----
 
@@ -102,18 +111,24 @@ bool can_pin(std::wstring_view exe);
 bool same_program(std::wstring_view a, std::wstring_view b) noexcept;
 /// False when it was there already, cannot be pinned, or the bar is full.
 bool pin(std::vector<std::wstring>& pins, std::wstring_view exe);
+/// Takes the pin at `from` out and puts it where the one at `to` stands; those between move up by one. False, and
+/// nothing changed, when either is no pin or both are the same.
+bool move_pin(std::vector<std::wstring>& pins, std::size_t from, std::size_t to);
 bool unpin(std::vector<std::wstring>& pins, std::wstring_view exe);
 /// The bar of a user who has not pinned anything yet: our programs that stand for Windows' own, then what was
 /// pinned to the Windows taskbar. Explorer is left out when a program of ours is there to stand for it.
 std::vector<std::wstring> first_pins(const std::vector<std::wstring>& ours, const std::vector<std::wstring>& windows);
 
-/// One button of the bar: a window (with the pin it belongs to, if any), or a pin whose program does not run.
+/// One button of the bar: a program that runs, with its first window and its further ones (and the pin it belongs
+/// to, if any), or a pin whose program does not run.
 struct Item {
     int pin = -1, window = -1;
+    std::vector<int> others; // the program's windows after the first, in their order
     bool operator==(const Item&) const = default;
 };
-/// Pins first, in their order: each stands as its windows while its program runs, as itself otherwise. Then the
-/// windows of programs that are not pinned, in their order. `window_programs` holds each window's exe, empty if unknown.
+/// Pins first, in their order: each stands for all windows of its program while it runs, as itself otherwise. Then
+/// the programs that are not pinned, by their first window, each with all its windows. `window_programs` holds each
+/// window's exe; a window whose exe is unknown (empty) has a button of its own.
 std::vector<Item> arrange(const std::vector<std::wstring>& pins, const std::vector<std::wstring>& window_programs);
 
 // ---- the notification area ----

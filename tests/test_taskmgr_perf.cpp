@@ -50,6 +50,15 @@ TEST_CASE("the graphics load is the busiest engine type", "[taskmgr]") {
     const std::vector<std::pair<std::wstring, double>> busy = {{L"a_engtype_3D", 80.0}, {L"b_engtype_3D", 70.0}};
     CHECK(gpu_load(busy) == 100.0F);
     CHECK(gpu_load({}) == 0.0F);
+
+    // the card a line is about: two numbers in hex, the high one first
+    CHECK(card_of(L"pid_4_luid_0x00000000_0x0000E4F8_phys_0_eng_0_engtype_3D") == std::uint64_t{0xE4F8});
+    CHECK(card_of(L"luid_0x00000001_0x00013AbC_phys_0") == std::uint64_t{0x100013ABC});
+    CHECK(card_of(L"luid_0x0_0x1_phys_0") == std::uint64_t{1});
+    CHECK(!card_of(L"pid_1_eng_0_engtype_3D"));
+    CHECK(!card_of(L"luid_0x_0x1"));
+    CHECK(!card_of(L"luid_0x12"));
+    CHECK(!card_of(L"luid_0x12_0x"));
 }
 
 TEST_CASE("tunnels and the loopback are not network cards", "[taskmgr]") {

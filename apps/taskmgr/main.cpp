@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include <wincpp/ui/ui.h>
 
 #include <shellapi.h>
+#include <shlobj.h>
 
 #include "appinfo.h"
 #include "autostart.h"
@@ -44,13 +46,14 @@ namespace {
 constexpr UINT kListId = 1, kSearchId = 2, kStatusId = 3, kTitleId = 4, kMoreId = 5, kTabFirst = 10;
 enum Command : UINT {
     kEnd = 1001, kLocation, kElevate, kRefresh, kStart, kStop, kEnable, kDisable, kKeep, kRuleLower, kRuleNotify, kRuleToggle, kRuleRemove,
-    kOpen, kQuit, kTrayOn, kTrayOff, kBoostOn, kBoostOff, kPriorityFirst = 1100
+    kOpen, kQuit, kTrayOn, kTrayOff, kBoostOn, kBoostOff, kProperties, kPriorityFirst = 1100
 };
 constexpr UINT_PTR kTimer = 1;
 constexpr UINT kTrayMessage = WM_APP + 2; // the mouse on the tray icon
 constexpr wchar_t kClass[] = L"WinCppTaskManager";
 constexpr UINT kInfoMessage = WM_APP + 1; // the worker has read descriptions and icons
 constexpr UINT kBoostMessage = WM_APP + 3; // a Boost switch has finished: the LPARAM is a std::wstring* to delete
+constexpr UINT kSamplerMessage = WM_APP + 4; // the performance counters are open: the LPARAM is a tmg::Sampler* to own
 
 struct Priority {
     Text name;
@@ -523,7 +526,9 @@ void refresh(bool all) {
     }
     // the processor load of the whole machine, as the Performance page shows it
     const float cpu = sample.cpu;
-    tmg::perf_view_add(g.perf, sample); // every second on every page: the graphs open with a full minute
+    if (g.sampler) { // not in the first moment, while the counters are being opened: that would draw a second of nothing
+        tmg::perf_view_add(g.perf, sample); // every second on every page: the graphs open with a full minute
+    }
     g.hint_input = {};
     g.hint_input.cpu = cpu;
     g.hint_input.memory = static_cast<float>(tmg::memory_percent());
@@ -600,6 +605,7 @@ HMENU page_menu(tmg::Page page) {
     if (processes) {
         add(kEnd, Text::tm_end, L"\tDel");
         add(kLocation, Text::tm_location);
+        add(kProperties, Text::fm_m_properties);
         items.push_back({0, L""});
         for (std::size_t i = 0; i < std::size(kPriorities); ++i) {
             items.push_back({kPriorityFirst + static_cast<UINT>(i), tf<Text::tm_priority>(std::wstring(t(kPriorities[i].name)))});
@@ -769,7 +775,21 @@ void open_location() {
         info(g.main, t(Text::tm_no_path));
         return;
     }
-    ShellExecuteW(g.main, L"open", L"explorer.exe", (L"/select,\"" + *path + L"\"").c_str(), nullptr, SW_SHOW);
+    // our file manager when it is installed (Windows finds it by its name): it opens the folder with the file selected
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(g.main, L"open", L"wincpp-files.exe", (L"\"" + *path + L"\"").c_str(), nullptr, SW_SHOW)) <= 32) {
+        ShellExecuteW(g.main, L"open", L"explorer.exe", (L"/select,\"" + *path + L"\"").c_str(), nullptr, SW_SHOW);
+    }
+}
+
+/// Windows' own box about the program's file.
+void show_properties() {
+    const tmg::Row* row = current();
+    const auto path = row != nullptr && !row->pids.empty() ? tmg::exe_path(row->pids[0]) : std::nullopt;
+    if (!path) {
+        info(g.main, t(Text::tm_no_path));
+        return;
+    }
+    SHObjectProperties(g.main, SHOP_FILEPATH, path->c_str(), nullptr);
 }
 
 void set_priority(DWORD value) {
@@ -959,7 +979,13 @@ void create(HWND h) {
     set_glyph(g.more, L'\xE712');
     set_tip(g.more, t(Text::ui_more));
     g.perf = tmg::create_perf_view(h, g.point);
-    g.sampler = std::make_unique<tmg::Sampler>();
+    // opening Windows' counters takes a good part of a second: the window does not wait for them
+    std::thread([h] {
+        auto made = std::make_unique<tmg::Sampler>();
+        if (PostMessageW(h, kSamplerMessage, 0, reinterpret_cast<LPARAM>(made.get()))) {
+            (void)made.release(); // the window owns it from here
+        }
+    }).detach();
     g.infos = std::make_unique<tmg::AppInfos>(h, kInfoMessage);
     g.net = tmg::NetUse::start();
     g.no_icons = ImageList_Create(1, 1, ILC_COLOR32, 1, 1);
@@ -1023,6 +1049,11 @@ void command(HWND h, UINT id, UINT code, bool from_control) {
     }
     // a command comes from the menu of its own page, but a late message must not act on another page
     switch (id) {
+    case kProperties:
+        if (process_page()) {
+            show_properties();
+        }
+        break;
     case kEnd:
         if (process_page()) {
             end_task();
@@ -1103,6 +1134,15 @@ LRESULT notify(LPARAM lp) {
         }
         if ((info->item.mask & LVIF_IMAGE) != 0 && column == 0 && row < g.rows.size() && g.infos && process_page()) {
             info->item.iImage = g.infos->icon(g.rows[row].icon);
+        }
+    } else if (n->code == NM_RCLICK) {
+        // the page's commands at the row: the list has selected it by now
+        for (std::size_t i = 0; i < std::size(kPages); ++i) {
+            if (kPages[i].page == g.page) {
+                POINT at = {};
+                GetCursorPos(&at);
+                popup(GetSubMenu(g.menus[i], 0), g.main, at.x, at.y);
+            }
         }
     } else if (n->code == LVN_COLUMNCLICK) {
         const int column = reinterpret_cast<const NMLISTVIEW*>(lp)->iSubItem;
@@ -1220,6 +1260,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             refresh(false); // minimized too: the graphs and the App history go on
         }
         return 0;
+    case kSamplerMessage:
+        g.sampler.reset(reinterpret_cast<tmg::Sampler*>(lp));
+        return 0;
     case kBoostMessage:
         if (const std::unique_ptr<std::wstring> said(reinterpret_cast<std::wstring*>(lp)); said) {
             g.boost_said = *said;
@@ -1278,7 +1321,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
             return 0;
         }
     }
-    const HWND main = window(kClass, t(Text::tm_title), 1420, 640, window_proc);
+    const HWND main = window(kClass, t(Text::tm_title), 1080, 680, window_proc);
     wchar_t wanted[8] = {}; // WINCPP_TASKMGR_PAGE: the number of the tab to open on, for a look at one page
     if (const DWORD n = GetEnvironmentVariableW(L"WINCPP_TASKMGR_PAGE", wanted, 8); n > 0 && n < 8 && main != nullptr) {
         const int index = _wtoi(wanted);

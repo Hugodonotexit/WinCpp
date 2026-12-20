@@ -46,8 +46,10 @@ Core* core() {
         return nullptr;
     }
     auto made = std::make_unique<Core>();
-    // a real graphics card only: the software device would cost more than GDI does
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &made->device, nullptr, nullptr))) {
+    // a real graphics card only: the software device would cost more than GDI does. No worker threads of the
+    // driver's: it starts dozens of them for games, and a window of buttons and text draws no faster with them
+    constexpr UINT kind = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, kind, nullptr, 0, D3D11_SDK_VERSION, &made->device, nullptr, nullptr))) {
         return nullptr;
     }
     const auto as_dxgi = made->device.try_query<IDXGIDevice>();

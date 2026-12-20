@@ -20,6 +20,10 @@ add_executable(wincpp-tests
     test_barwidgets.cpp
     test_files.cpp
     test_notify.cpp
+    test_panel.cpp
+    test_clip.cpp
+    test_snip.cpp
+    test_snap.cpp
     test_player.cpp
     test_regedit.cpp
     test_search.cpp
@@ -37,7 +41,7 @@ add_executable(wincpp-tests
     test_text.cpp
     test_ui.cpp)
 wincpp_target_defaults(wincpp-tests)
-target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-update wincpp-taskbar-core wincpp-desktop-core wincpp-purge-rules wincpp-debloat-rules wincpp-photo-image wincpp-calc-core wincpp-notepad-core wincpp-regedit-core wincpp-events-core wincpp-files-core wincpp-devices-rules wincpp-notify-core wincpp-player-core wincpp-disks-rules wincpp-taskmgr-core wincpp-settings-core wincpp-launcher-core wincpp-launcher-mods wincpp-search-files wincpp-ui Catch2::Catch2WithMain)
+target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-update wincpp-taskbar-core wincpp-desktop-core wincpp-purge-rules wincpp-debloat-rules wincpp-photo-image wincpp-calc-core wincpp-notepad-core wincpp-regedit-core wincpp-events-core wincpp-files-core wincpp-files-bin wincpp-devices-rules wincpp-notify-core wincpp-panel-core wincpp-clip-core wincpp-snip-core wincpp-snap-core wincpp-player-core wincpp-disks-rules wincpp-taskmgr-core wincpp-settings-core wincpp-launcher-core wincpp-launcher-mods wincpp-search-files wincpp-ui Catch2::Catch2WithMain)
 
 include(Catch)
 catch_discover_tests(wincpp-tests)

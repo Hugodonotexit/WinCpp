@@ -25,8 +25,10 @@
 #include <wincpp/livewall.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
+#include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
 
+#include <shlwapi.h>
 #include <shobjidl.h>
 
 #include <wil/com.h>
@@ -56,7 +58,7 @@ namespace st = wincpp::settings;
 
 namespace {
 
-constexpr UINT kNavFirst = 10, kHomeButton = 9;
+constexpr UINT kNavFirst = 10, kHomeButton = 9, kAppSearch = 8;
 enum RowId : unsigned {
     kStyle = 1, kLanguage, kDarkApps, kDarkSystem, kTransparency,
     kOutVolume, kOutMute, kInVolume, kInMute, kPlan, kScreenOff, kSleepAfter, kRecycle, kTemp,
@@ -64,6 +66,7 @@ enum RowId : unsigned {
     kWifiSwitch, kBtSwitch, kAirplane, kBtScan,
     kProxyOn, kProxyAddress, kProxyScript, kHotspotOn, kHotspotName, kHotspotPassword, kNight,
     kVideo, kVideoFit, kVideoPause, kVideoSpeed,
+    kTbDock, kTbGlass, kTbTray,
     kUpdCheck, kUpdInstall, kUpdInstallPicked, kQuickScan, kFullScan, kDefinitions, kWindowsSecurity,
     kMenuFirst = 200, kMenuLast = 299, kUpdOptionalFirst = 300, kUpdOptionalLast = 399,
     kWifiFirst = 500, kWifiLast = 899, kBtPairedFirst = 900, kBtPairedLast = 949, kBtNearFirst = 950, kBtNearLast = 999,
@@ -112,14 +115,15 @@ struct TileInfo {
     Text hint;
 };
 constexpr TileInfo kTileInfo[] = {{L"\xE7F4", Text::set_home_display}, {L"\xE767", Text::set_home_sound}, {L"\xE774", Text::set_home_network}, {L"\xE701", Text::set_home_wifi},
-    {L"\xE702", Text::set_home_bluetooth}, {L"\xE7E8", Text::set_home_power}, {L"\xE771", Text::set_home_personalization}, {L"\xE8FD", Text::set_home_menu},
+    {L"\xE702", Text::set_home_bluetooth}, {L"\xE7E8", Text::set_home_power}, {L"\xE771", Text::set_home_personalization}, {L"\xE90E", Text::set_home_taskbar}, {L"\xE8FD", Text::set_home_menu},
     {L"\xE71D", Text::set_home_apps}, {L"\xE895", Text::set_home_update}, {L"\xEA18", Text::set_home_security}, {L"\xE946", Text::set_home_about}};
-constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::menu, Text::set_menu}, {st::Page::apps, Text::set_apps}, {st::Page::update, Text::set_update}, {st::Page::security, Text::set_security}, {st::Page::about, Text::set_about}};
+constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::taskbar, Text::set_taskbar}, {st::Page::menu, Text::set_menu}, {st::Page::apps, Text::set_apps}, {st::Page::update, Text::set_update}, {st::Page::security, Text::set_security}, {st::Page::about, Text::set_about}};
 
 struct State {
     HWND main = nullptr, rows = nullptr;
     HWND nav[std::size(kPageInfo)] = {};
     HWND home_button = nullptr, home = nullptr; // the way back to the grid, and the grid
+    HWND app_search = nullptr;                  // over the rows of the Apps page
     bool at_home = false;
     st::Page page = st::Page::personalization;
     std::vector<st::App> apps; // of the Apps page, in the order of its rows
@@ -1202,13 +1206,56 @@ std::vector<st::Row> personalization_rows() {
     return rows;
 }
 
+/// Whether the taskbar keeps the tray icons in a menu behind an arrow ([taskbar] tray = menu, the default) or shows
+/// them all on the bar (bar).
+bool tray_in_menu() {
+    const auto config = load_config(config_path());
+    const auto value = config ? config.value().get("taskbar", "tray") : std::nullopt;
+    return !value || *value != "bar";
+}
+
+std::vector<st::Row> taskbar_rows() {
+    const Look look = current_look();
+    std::vector<st::Row> rows;
+    rows.push_back({st::RowKind::header, L"WinCpp", L"", false, true, 0});
+    rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tb_dock)), L"", dock_on(look, current_style()), true, kTbDock});
+    rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tb_glass)), L"", glass_on(look, current_style()), true, kTbGlass});
+    rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tb_tray)), L"", tray_in_menu(), true, kTbTray});
+    return rows;
+}
+
+void taskbar_clicked(unsigned id) {
+    Look look = current_look();
+    if (id == kTbDock) {
+        look.dock = dock_on(look, current_style()) ? Choice::off : Choice::on;
+    } else if (id == kTbGlass) {
+        look.glass = glass_on(look, current_style()) ? Choice::off : Choice::on;
+    } else {
+        auto config = load_config(config_path());
+        if (!config) {
+            info(g.main, config.error().message); // a settings file of another version is not written over
+            return;
+        }
+        config.value().set("taskbar", "tray", tray_in_menu() ? "bar" : "menu");
+        if (const auto saved = save_config(config_path(), config.value()); !saved) {
+            info(g.main, saved.error().message);
+            return;
+        }
+    }
+    set_look(look); // writes the look and tells every WinCpp window to read the file again
+}
+
 std::vector<st::Row> apps_rows() {
     g.apps = st::installed_apps(st::read_uninstall_keys());
+    const std::wstring typed = text(g.app_search);
     std::vector<st::Row> rows;
-    rows.push_back({st::RowKind::header, tf<Text::set_apps_count>(std::to_wstring(g.apps.size())), L"", false, true, 0});
     for (std::size_t i = 0; i < g.apps.size(); ++i) {
-        rows.push_back({st::RowKind::action, g.apps[i].name, st::app_details(g.apps[i], g.point), false, true, kAppFirst + static_cast<unsigned>(i)});
+        // a row keeps the program's place in g.apps as its number, whatever the search leaves out
+        if (typed.empty() || StrStrIW(g.apps[i].name.c_str(), typed.c_str()) != nullptr || StrStrIW(g.apps[i].publisher.c_str(), typed.c_str()) != nullptr) {
+            rows.push_back({st::RowKind::action, g.apps[i].name, st::app_details(g.apps[i], g.point), false, true, kAppFirst + static_cast<unsigned>(i)});
+        }
     }
+    rows.insert(rows.begin(), {st::RowKind::header, tf<Text::set_apps_count>(std::to_wstring(rows.size())), L"", false, true, 0});
     return rows;
 }
 
@@ -1240,6 +1287,7 @@ void show(bool keep_place) {
     case st::Page::sound: rows = sound_rows(); break;
     case st::Page::power: rows = power_rows(); break;
     case st::Page::personalization: rows = personalization_rows(); break;
+    case st::Page::taskbar: rows = taskbar_rows(); break;
     case st::Page::apps: rows = apps_rows(); break;
     case st::Page::about: rows = about_rows(); break;
     }
@@ -1270,6 +1318,7 @@ void show_home_grid(bool on) {
     }
     ShowWindow(g.home_button, pages);
     ShowWindow(g.rows, pages);
+    ShowWindow(g.app_search, !on && g.page == st::Page::apps ? SW_SHOW : SW_HIDE);
     st::show_home(g.home, on);
     if (on) {
         KillTimer(g.main, kSoundTimer);
@@ -1285,6 +1334,8 @@ void open_page(st::Page page) {
     for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
         set_active(g.nav[i], kPageInfo[i].page == page);
     }
+    ShowWindow(g.app_search, page == st::Page::apps ? SW_SHOW : SW_HIDE);
+    SendMessageW(g.main, WM_SIZE, 0, 0); // the Apps page has its search box over the rows
     if (page == st::Page::sound) {
         SetTimer(g.main, kSoundTimer, 1000, nullptr); // the volume keys and other programs change it too
     } else {
@@ -1390,6 +1441,11 @@ void row_clicked(unsigned id) {
             }
             show(true);
         }
+    } else if (id >= kTbDock && id <= kTbTray) {
+        if (g.page == st::Page::taskbar) {
+            taskbar_clicked(id);
+        }
+        show(true);
     } else if (id >= kVideo && id <= kVideoSpeed) {
         if (g.page == st::Page::personalization) {
             video_clicked(id, at);
@@ -1473,6 +1529,9 @@ void create(HWND h) {
     set_kind(g.home_button, Kind::nav);
     set_glyph(g.home_button, L'\xE80F');
     g.rows = st::create_rows_view(h);
+    g.app_search = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kAppSearch);
+    SendMessageW(g.app_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::set_apps_search).data()));
+    ShowWindow(g.app_search, SW_HIDE);
     g.home = st::create_home_view(h);
     fill_home();
     std::vector<MenuItem> styles, languages;
@@ -1489,7 +1548,11 @@ void create(HWND h) {
 
 void command(UINT id, UINT code, bool from_control) {
     if (from_control) {
-        if (id == kHomeButton && code == BN_CLICKED) {
+        if (id == kAppSearch) {
+            if (code == EN_CHANGE && g.page == st::Page::apps) {
+                show(false);
+            }
+        } else if (id == kHomeButton && code == BN_CLICKED) {
             show_home_grid(true);
         } else if (id >= kNavFirst && id < kNavFirst + std::size(kPageInfo) && code == BN_CLICKED) {
             open_page(kPageInfo[id - kNavFirst].page);
@@ -1516,7 +1579,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             place(g.nav[i], px(8), px(8) + static_cast<int>(i + 1) * line, nav - px(16), line - px(4));
         }
         place(g.home, 0, 0, static_cast<int>(c.cx), static_cast<int>(c.cy));
-        place(g.rows, nav, 0, std::max(static_cast<int>(c.cx) - nav, 0), static_cast<int>(c.cy));
+        const int search = g.page == st::Page::apps && !g.at_home ? px(48) : 0;
+        place(g.app_search, nav + px(24), px(11), std::clamp(static_cast<int>(c.cx) - nav - px(48), px(40), px(420)), px(26));
+        place(g.rows, nav, search, std::max(static_cast<int>(c.cx) - nav, 0), std::max(static_cast<int>(c.cy) - search, 0));
         return 0;
     }
     case WM_SETFOCUS:
