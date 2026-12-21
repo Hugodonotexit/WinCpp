@@ -1207,3 +1207,6 @@ terminal_cmd = CMD
 
 terminal_clear = 清除
 comp_terminal = 支援 PowerShell 和 CMD 的現代終端機
+
+widgets_title = WinCpp 桌面小工具
+comp_widgets = 桌面小工具
