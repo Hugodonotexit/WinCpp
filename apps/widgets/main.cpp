@@ -72,8 +72,9 @@ void save_text() {
     if (path.empty()) return;
     const auto read = [](HWND h) {
         const int n = GetWindowTextLengthW(h);
-        std::wstring w(static_cast<std::size_t>(std::max(0, n)), L'\0');
+        std::wstring w(static_cast<std::size_t>(std::max(0, n)) + 1, L'\0');
         if (n) GetWindowTextW(h, w.data(), n + 1);
+        w.resize(static_cast<std::size_t>(std::max(0, n)));
         return w;
     };
     const std::wstring note = read(g.note), todo = read(g.todo);
@@ -259,8 +260,8 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_TIMER:
         if (wp == 2) { KillTimer(h, 2); save_text(); return 0; }
-        update_clock();
-        update_network();
+        if (wp == 1) update_clock();
+        else if (wp == 3) update_network();
         return 0;
     case WM_SIZE:
         layout_widgets();
@@ -284,6 +285,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         KillTimer(h, 1);
         KillTimer(h, 2);
+        KillTimer(h, 3);
         PostQuitMessage(0);
         return 0;
     }
@@ -337,6 +339,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     refresh_jobs();
     layout_widgets();
     SetTimer(g.main, 1, 1000, nullptr);
+    SetTimer(g.main, 3, 15000, nullptr);
     ShowWindow(g.main, SW_SHOW);
     return ui::run(g.main);
 }
