@@ -19,6 +19,7 @@ wil::unique_hbrush g_brush;
 Colour g_brush_colour = 0;
 std::vector<std::wstring> g_menu_labels; // labels of the owner-drawn menu items, by item data
 std::vector<bool> g_menu_titles;         // by the same number: the item is a title in a menu bar, not a line of a menu
+std::vector<bool> g_menu_heads;          // by the same number: the item opens a submenu
 
 /// One brush for the colour in use: menus keep the handle. A style switch replaces it after the menus were given the new one.
 HBRUSH brush() {
@@ -445,6 +446,10 @@ void draw_menu(const DRAWITEMSTRUCT& d) {
     if ((d.itemState & ODS_CHECKED) != 0) { // an owner-drawn item gets no tick from Windows
         glyph(d.hDC, L"\uE73E", RECT{r.right - px(16), r.top, r.right, r.bottom}, p.accent, 9);
     }
+    if (d.itemData < g_menu_heads.size() && g_menu_heads[d.itemData]) {
+        glyph(d.hDC, L"\uE76C", RECT{r.right - px(14), r.top, r.right, r.bottom}, p.dim, 8);
+        ExcludeClipRect(d.hDC, d.rcItem.left, d.rcItem.top, d.rcItem.right, d.rcItem.bottom); // Windows' own arrow is black on any colour
+    }
 }
 
 void measure_menu(HWND h, MEASUREITEMSTRUCT& m) {
@@ -866,6 +871,18 @@ void show_menu(HWND h, HMENU menu) {
     DrawMenuBar(h);
 }
 
+void rest_memory() {
+    const auto ours = [](HWND window) {
+        DWORD process = 0;
+        return window != nullptr && GetWindowThreadProcessId(window, &process) != 0 && process == GetCurrentProcessId();
+    };
+    POINT pointer{};
+    if (ours(GetForegroundWindow()) || (GetCursorPos(&pointer) && ours(WindowFromPoint(pointer)))) {
+        return;
+    }
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+}
+
 void popup(HMENU menu, HWND owner, int x, int y) {
     MENUINFO info = {};
     info.cbSize = sizeof(info);
@@ -891,6 +908,44 @@ std::optional<std::size_t> pick(HWND owner, std::span<const std::wstring> items,
     const int picked = TrackPopupMenu(menu.get(), TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, x, y, 0, owner, nullptr);
     g_menu_labels.resize(before); // the menu is gone, and its labels with it
     return picked > 0 ? std::optional<std::size_t>(static_cast<std::size_t>(picked - 1)) : std::nullopt;
+}
+
+namespace {
+
+void fill_menu(HMENU menu, std::span<const MenuLine> items) {
+    for (const MenuLine& item : items) {
+        g_menu_labels.push_back(item.label);
+        g_menu_heads.resize(g_menu_labels.size(), false);
+        const auto data = reinterpret_cast<LPCWSTR>(g_menu_labels.size() - 1);
+        if (item.label.empty()) {
+            AppendMenuW(menu, MF_OWNERDRAW | MF_SEPARATOR, 0, data);
+        } else if (!item.more.empty()) {
+            g_menu_heads.back() = true;
+            const HMENU sub = CreatePopupMenu(); // the menu it is put into destroys it
+            fill_menu(sub, item.more);
+            AppendMenuW(menu, MF_OWNERDRAW | MF_POPUP, reinterpret_cast<UINT_PTR>(sub), data);
+        } else {
+            AppendMenuW(menu, MF_OWNERDRAW | (item.ticked ? MF_CHECKED : 0U), item.id, data);
+        }
+    }
+}
+
+} // namespace
+
+UINT choose(HWND owner, std::span<const MenuLine> items, int x, int y) {
+    hook_theme(owner);
+    const std::size_t before = g_menu_labels.size();
+    const wil::unique_hmenu menu(CreatePopupMenu());
+    fill_menu(menu.get(), items);
+    MENUINFO info = {};
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
+    info.hbrBack = brush();
+    SetMenuInfo(menu.get(), &info);
+    const int picked = TrackPopupMenu(menu.get(), TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, x, y, 0, owner, nullptr);
+    g_menu_labels.resize(before); // the menu is gone, and its labels with it
+    g_menu_heads.resize(std::min(g_menu_heads.size(), before));
+    return picked > 0 ? static_cast<UINT>(picked) : 0U;
 }
 
 HMENU make_menu(std::span<const Menu> menus) {

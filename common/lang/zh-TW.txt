@@ -99,7 +99,7 @@ defender_failed = Defender 排除項目 {0}: 錯誤 {1}
 defender_unavailable = 這台電腦上的 Microsoft Defender 未啟用 (已被移除，或由其他防毒軟體取代)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\n顯示將要變更的內容；--apply 執行變更 (系統管理員)，--undo 全部還原。\n不指定群組: 遙測和廣告的設定與服務。指定群組選項則改為處理該群組。\nwincpp-debloat --status <群組>   顯示某個群組是否已套用 (結束代碼 0 = 已套用)。
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\n顯示將要變更的內容；--apply 執行變更 (系統管理員)，--undo 全部還原。\n不指定群組: 遙測和廣告的設定與服務。指定群組選項則改為處理該群組。\nwincpp-debloat --status <群組>   顯示某個群組是否已套用 (結束代碼 0 = 已套用)。
 debloat_unknown = 不明的選項或群組: {0}
 debloat_dry_run = 試執行: 不變更任何內容。--apply 執行變更，--undo 還原。
 debloat_group = [{0}]
@@ -1052,7 +1052,7 @@ tm_boost_game_what = 停止 Windows Update、BITS、傳遞最佳化、列印、�
 tm_boost_work_what = 關閉 Steam、Epic、Battle.net、EA、Ubisoft、GOG、Overwolf、Xbox 和 Game Bar，並停止它們的服務。[關閉] 會重新啟動這些啟動器。
 tm_boost_memnow_what = 捨棄待命清單 (沒有人持有的檔案快取資料)。在沒有可用記憶體時可減輕遊戲卡頓。
 tm_boost_memauto_what = 背景工作每 10 秒檢查一次記憶體，當可用記憶體低於 5% (至少 512 MB) 且快取超過 1 GB 時捨棄快取；每分鐘最多一次。
-tm_boost_shell_what = Windows 的 [開始] 功能表、小工具和手機連結不再啟動 (由 WinCpp 工作列取代)。通知和文字輸入不受影響。
+tm_boost_shell_what = Windows 的 [開始] 功能表、Windows 搜尋視窗、小工具和手機連結不再啟動 (由 WinCpp 工作列取代)。通知和文字輸入不受影響。
 tm_boost_updaters_what = 停用其他程式的更新服務和工作；winget 每週更新一次所有應用程式。瀏覽器仍然自行更新。
 tm_boost_defender_what = Defender 不再掃描組建快取、Steam 和 Epic 的媒體櫃以及編譯器。組建和遊戲載入較快，但這些資料夾不會被檢查。
 tm_boost_ntfs_what = NTFS 不再在每次讀取時寫入上次存取時間，也不再產生 8.3 短檔名。重新啟動後生效。
@@ -1165,3 +1165,36 @@ snap_usage = wincpp-snap   在背景執行：把視窗拖到螢幕頂端並放�
 qp_no_events = 沒有行程
 qp_all_day = 全天
 qp_more = 還有 {0} 項
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = 顯示其他選項
+desk_large = 大圖示
+desk_medium = 中圖示
+desk_small = 小圖示
+desk_show_icons = 顯示桌面圖示
+desk_sort = 排序方式
+desk_new = 新增
+desk_new_text = 文字文件
+desk_new_text_name = 新文字文件
+desk_display = 顯示設定
+desk_personalize = 個人化
+desk_terminal = 在終端中開啟
+tb_cascade = 重疊顯示視窗
+tb_stacked = 堆疊顯示視窗
+tb_side_by_side = 並排顯示視窗
+tb_show_desktop = 顯示桌面
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = Windows 內建的搜尋索引 (WinCpp 搜尋有自己的索引)
+tm_boost_search = 關閉 Windows 搜尋索引
+tm_boost_search_what = Windows 不再於背景為檔案建立索引；WinCpp 搜尋繼續使用自己的檔名索引。Outlook 內的搜尋和依檔案內容搜尋將無法使用。
+
+# the input language on the taskbar
+tb_input_native = 輸入該語言的文字
+tb_input_latin = 輸入英文字母
+tb_input_settings = 語言設定
+
+# the window switcher
+comp_switch = Alt+Tab 視窗切換器：顯示每個視窗的畫面，在檔案總管不是殼層時生效；登入時啟動
+switch_title = 視窗切換器
+switch_usage = wincpp-switch   在背景執行：Alt+Tab 顯示所有視窗，放開 Alt 後選取的視窗來到前面

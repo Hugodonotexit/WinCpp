@@ -356,11 +356,11 @@ TrayClick tray_click(const TrayIcon& icon, std::uint32_t mouse_message, int x, i
     return {icon.callback, icon.id, mouse_message};
 }
 
-int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept {
-    return std::max(tray_icons, 0) * icon + 2 * status + (battery ? battery_width : 0) + clock;
+int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input) noexcept {
+    return std::max(tray_icons, 0) * icon + std::max(input, 0) + 2 * status + (battery ? battery_width : 0) + clock;
 }
 
-SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept {
+SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input) noexcept {
     if (x < 0 || icon <= 0) {
         return {};
     }
@@ -368,6 +368,10 @@ SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int 
         return {Side::tray, x / icon};
     }
     x -= std::max(tray_icons, 0) * icon;
+    if (x < input) {
+        return {Side::input, 0};
+    }
+    x -= std::max(input, 0);
     if (x < status) {
         return {Side::network, 0};
     }
@@ -433,6 +437,20 @@ std::vector<std::wstring> words_of(std::wstring_view text) {
 }
 
 } // namespace
+
+InputLabel input_label(std::wstring_view language, std::wstring_view country, unsigned primary, bool native) {
+    InputLabel out;
+    for (const wchar_t c : language.substr(0, 3)) {
+        out.top += c >= L'a' && c <= L'z' ? static_cast<wchar_t>(c - L'a' + L'A') : c;
+    }
+    switch (primary) {
+    case 0x04: out.bottom = native ? L"\x4E2D" : L"\x82F1"; break; // "middle" for Chinese, "English"
+    case 0x11: out.bottom = native ? L"\x3042" : L"A"; break;
+    case 0x12: out.bottom = native ? L"\xAC00" : L"A"; break;
+    default: out.bottom = std::wstring(country.substr(0, 3)); break;
+    }
+    return out;
+}
 
 std::wstring program_name(std::wstring_view file_name) {
     const std::wstring low = folded(file_name);

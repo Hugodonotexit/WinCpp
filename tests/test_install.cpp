@@ -42,7 +42,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 27);
+    CHECK(components().size() == 28);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -275,11 +275,11 @@ TEST_CASE("the search card starts at sign-in while it is installed, and only the
     REQUIRE(uninstall(*find_component(L"calc"), box.layout));
 }
 
-TEST_CASE("the clipboard history and window snapping start at sign-in while they are installed", "[install][system]") {
+TEST_CASE("the clipboard history, window snapping and the window switcher start at sign-in while they are installed", "[install][system]") {
     Sandbox box;
     const std::wstring run = box.layout.run_key;
-    const std::pair<std::wstring_view, const wchar_t*> both[] = {{L"clip", Layout::kClipRun}, {L"snap", Layout::kSnapRun}};
-    for (const auto& [id, name] : both) {
+    const std::pair<std::wstring_view, const wchar_t*> all[] = {{L"clip", Layout::kClipRun}, {L"snap", Layout::kSnapRun}, {L"switch", Layout::kSwitchRun}};
+    for (const auto& [id, name] : all) {
         const Component& c = *find_component(id);
         REQUIRE(install(c, box.layout));
         const auto value = reg_read(run, name);
@@ -288,16 +288,17 @@ TEST_CASE("the clipboard history and window snapping start at sign-in while they
         CHECK(reg_as_string(*value.value()) == L"\"" + box.layout.target(c).native() + L"\"");
         CHECK(plan(c, box.layout).back().find(name) != std::wstring::npos);
     }
-    CHECK(reg_value_names(run).value().size() == 2);
+    CHECK(reg_value_names(run).value().size() == 3);
     // the panel and the screenshot tool are started by the taskbar and by a key: nothing at sign-in
     REQUIRE(install(*find_component(L"panel"), box.layout));
     REQUIRE(install(*find_component(L"snip"), box.layout));
-    CHECK(reg_value_names(run).value().size() == 2);
-    for (const std::wstring_view id : {L"clip", L"snap", L"panel", L"snip"}) {
+    CHECK(reg_value_names(run).value().size() == 3);
+    for (const std::wstring_view id : {L"clip", L"snap", L"switch", L"panel", L"snip"}) {
         REQUIRE(uninstall(*find_component(id), box.layout));
     }
     CHECK(!reg_read(run, Layout::kClipRun).value());
     CHECK(!reg_read(run, Layout::kSnapRun).value());
+    CHECK(!reg_read(run, Layout::kSwitchRun).value());
 }
 
 TEST_CASE("another program's start-up entry of the same name comes back on uninstall", "[install][system]") {

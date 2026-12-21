@@ -99,7 +99,7 @@ defender_failed = exclusión de Defender {0}: error {1}
 defender_unavailable = Microsoft Defender no está activo en este PC (se quitó, u otro antivirus ocupó su lugar)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\nMuestra lo que se cambiaría; --apply lo cambia (administrador), --undo lo devuelve todo a su sitio.\nSin grupo: configuración y servicios de telemetría y publicidad. Un indicador de grupo elige ese grupo en su lugar.\nwincpp-debloat --status <grupo>   dice si un grupo está aplicado (código de salida 0 = aplicado).
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\nMuestra lo que se cambiaría; --apply lo cambia (administrador), --undo lo devuelve todo a su sitio.\nSin grupo: configuración y servicios de telemetría y publicidad. Un indicador de grupo elige ese grupo en su lugar.\nwincpp-debloat --status <grupo>   dice si un grupo está aplicado (código de salida 0 = aplicado).
 debloat_unknown = opción o grupo desconocido: {0}
 debloat_dry_run = Simulación: no se cambia nada. --apply lo cambia, --undo lo devuelve.
 debloat_group = [{0}]
@@ -1052,7 +1052,7 @@ tm_boost_game_what = Detiene Windows Update, BITS, Optimización de distribució
 tm_boost_work_what = Cierra Steam, Epic, Battle.net, EA, Ubisoft, GOG, Overwolf, Xbox y Game Bar, y detiene sus servicios. 'Desactivar' inicia de nuevo los lanzadores.
 tm_boost_memnow_what = Vacía la lista en espera (datos de archivos en caché que nadie retiene). Ayuda contra los tirones en los juegos cuando no queda memoria libre.
 tm_boost_memauto_what = Una tarea en segundo plano comprueba la memoria cada 10 s y vacía la caché cuando queda libre menos del 5% (al menos 512 MB) y la caché ocupa más de 1 GB; como mucho una vez por minuto.
-tm_boost_shell_what = El menú Inicio de Windows, los widgets y Enlace Móvil no se inician (la barra de tareas de WinCpp los sustituye). Las notificaciones y la entrada de texto no se tocan.
+tm_boost_shell_what = El menú Inicio de Windows, la ventana de búsqueda de Windows, los widgets y Enlace Móvil no se inician (la barra de tareas de WinCpp los sustituye). Las notificaciones y la entrada de texto no se tocan.
 tm_boost_updaters_what = Deshabilita los servicios y tareas de actualización de otros programas; winget actualiza todas las aplicaciones una vez por semana. Los navegadores siguen actualizándose solos.
 tm_boost_defender_what = Defender deja de examinar las cachés de compilación, las bibliotecas de Steam y Epic y los compiladores. Las compilaciones y la carga de juegos se aceleran, pero esas carpetas no se examinan.
 tm_boost_ntfs_what = NTFS deja de escribir la hora del último acceso en cada lectura y de crear nombres cortos 8.3. Surte efecto después de reiniciar.
@@ -1165,3 +1165,36 @@ snap_usage = wincpp-snap   permanece en segundo plano: arrastre una ventana a la
 qp_no_events = Sin eventos
 qp_all_day = Todo el día
 qp_more = {0} más
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = Mostrar más opciones
+desk_large = Iconos grandes
+desk_medium = Iconos medianos
+desk_small = Iconos pequeños
+desk_show_icons = Mostrar iconos del escritorio
+desk_sort = Ordenar por
+desk_new = Nuevo
+desk_new_text = Documento de texto
+desk_new_text_name = Nuevo documento de texto
+desk_display = Configuración de pantalla
+desk_personalize = Personalizar
+desk_terminal = Abrir en Terminal
+tb_cascade = Ventanas en cascada
+tb_stacked = Mostrar ventanas apiladas
+tb_side_by_side = Mostrar ventanas en paralelo
+tb_show_desktop = Mostrar el escritorio
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = el índice de búsqueda propio de Windows (la búsqueda de WinCpp tiene el suyo)
+tm_boost_search = Desactivar el índice de búsqueda de Windows
+tm_boost_search_what = Windows deja de indexar archivos en segundo plano; la búsqueda de WinCpp conserva su propio índice de nombres de archivo. La búsqueda dentro de Outlook y la búsqueda por contenido dejan de funcionar.
+
+# the input language on the taskbar
+tb_input_native = Escribir en la escritura propia del idioma
+tb_input_latin = Escribir letras latinas
+tb_input_settings = Configuración de idioma
+
+# the window switcher
+comp_switch = selector de ventanas en Alt+Tab con una imagen de cada ventana, donde el Explorador no es el shell; se inicia al iniciar sesión
+switch_title = Selector de ventanas
+switch_usage = wincpp-switch   permanece en segundo plano: Alt+Tab muestra todas las ventanas, al soltar Alt la marcada pasa al frente

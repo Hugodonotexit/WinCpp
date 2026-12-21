@@ -99,7 +99,7 @@ defender_failed = exclusion Defender {0} : erreur {1}
 defender_unavailable = Microsoft Defender n'est pas actif sur ce PC (supprimé, ou remplacé par un autre antivirus)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\nMontre ce qui serait modifié ; --apply le modifie (administrateur), --undo remet tout en place.\nSans groupe : paramètres et services de télémétrie et de publicité. Une option de groupe choisit ce groupe à la place.\nwincpp-debloat --status <groupe>   indique si un groupe est appliqué (code de sortie 0 = appliqué).
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\nMontre ce qui serait modifié ; --apply le modifie (administrateur), --undo remet tout en place.\nSans groupe : paramètres et services de télémétrie et de publicité. Une option de groupe choisit ce groupe à la place.\nwincpp-debloat --status <groupe>   indique si un groupe est appliqué (code de sortie 0 = appliqué).
 debloat_unknown = option ou groupe inconnu : {0}
 debloat_dry_run = Simulation : rien n'est modifié. --apply modifie, --undo remet en place.
 debloat_group = [{0}]
@@ -1052,7 +1052,7 @@ tm_boost_game_what = Arrête Windows Update, BITS, l'Optimisation de la distribu
 tm_boost_work_what = Ferme Steam, Epic, Battle.net, EA, Ubisoft, GOG, Overwolf, Xbox et la Game Bar, et arrête leurs services. 'Désactiver' relance les lanceurs.
 tm_boost_memnow_what = Vide la liste de veille (données de fichiers en cache que personne ne retient). Aide contre les saccades en jeu quand plus aucune mémoire n'est libre.
 tm_boost_memauto_what = Une tâche d'arrière-plan vérifie la mémoire toutes les 10 s et vide le cache quand moins de 5% (au moins 512 Mo) sont libres et que le cache dépasse 1 Go ; au plus une fois par minute.
-tm_boost_shell_what = Le menu Démarrer de Windows, les widgets et Lien avec le téléphone ne se lancent pas (la barre des tâches WinCpp les remplace). Les notifications et la saisie de texte ne sont pas touchées.
+tm_boost_shell_what = Le menu Démarrer de Windows, la fenêtre de recherche de Windows, les widgets et Lien avec le téléphone ne se lancent pas (la barre des tâches WinCpp les remplace). Les notifications et la saisie de texte ne sont pas touchées.
 tm_boost_updaters_what = Désactive les services et tâches de mise à jour des autres programmes ; winget met à jour chaque application une fois par semaine. Les navigateurs continuent de se mettre à jour eux-mêmes.
 tm_boost_defender_what = Defender cesse d'analyser les caches de compilation, les bibliothèques Steam et Epic et les compilateurs. Les compilations et le chargement des jeux s'accélèrent, mais ces dossiers ne sont pas analysés.
 tm_boost_ntfs_what = NTFS cesse d'écrire la date du dernier accès à chaque lecture et de créer des noms courts 8.3. Prend effet après un redémarrage.
@@ -1165,3 +1165,36 @@ snap_usage = wincpp-snap   reste en arrière-plan : faites glisser une fenêtre 
 qp_no_events = Aucun événement
 qp_all_day = Toute la journée
 qp_more = {0} de plus
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = Afficher plus d’options
+desk_large = Grandes icônes
+desk_medium = Icônes moyennes
+desk_small = Petites icônes
+desk_show_icons = Afficher les icônes du Bureau
+desk_sort = Trier par
+desk_new = Nouveau
+desk_new_text = Document texte
+desk_new_text_name = Nouveau document texte
+desk_display = Paramètres d’affichage
+desk_personalize = Personnaliser
+desk_terminal = Ouvrir dans le Terminal
+tb_cascade = Cascade
+tb_stacked = Afficher les fenêtres empilées
+tb_side_by_side = Afficher les fenêtres côte à côte
+tb_show_desktop = Afficher le Bureau
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = l'index de recherche de Windows (la recherche WinCpp a le sien)
+tm_boost_search = Désactiver l'index de recherche de Windows
+tm_boost_search_what = Windows n'indexe plus les fichiers en arrière-plan ; la recherche WinCpp garde son propre index des noms de fichiers. La recherche dans Outlook et la recherche par contenu ne fonctionnent plus.
+
+# the input language on the taskbar
+tb_input_native = Écrire dans l'écriture de la langue
+tb_input_latin = Écrire en lettres latines
+tb_input_settings = Paramètres de langue
+
+# the window switcher
+comp_switch = sélecteur de fenêtres sur Alt+Tab avec une image de chaque fenêtre, là où l'Explorateur n'est pas le shell ; démarre à l'ouverture de session
+switch_title = Sélecteur de fenêtres
+switch_usage = wincpp-switch   reste en arrière-plan : Alt+Tab montre chaque fenêtre, relâcher Alt amène la fenêtre marquée au premier plan

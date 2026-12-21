@@ -1,11 +1,16 @@
 #include <wincpp/index.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <thread>
 #include <tuple>
 
 #include <windows.h>
+
+#if defined(_M_X64) || defined(__x86_64__)
+#include <emmintrin.h>
+#endif
 
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
@@ -33,6 +38,68 @@ bool is_ascii(std::string_view text) noexcept {
 
 char ascii_lower(char c) noexcept {
     return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+}
+
+/// What a name holds beyond plain ASCII. kOdd: one of the two letters outside ASCII whose small form is inside it,
+/// the Kelvin sign (k) and the dotted capital I (i). Only such a name can hold an ASCII word that its bytes do not show.
+constexpr std::uint16_t kHigh = 1, kOdd = 2;
+std::uint16_t kind_of(std::string_view name) noexcept {
+    std::uint16_t kind = 0;
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const auto c = static_cast<unsigned char>(name[i]);
+        if (c < 0x80) {
+            continue;
+        }
+        kind |= kHigh;
+        const auto next = [&name, i](std::size_t k) { return i + k < name.size() ? static_cast<unsigned char>(name[i + k]) : 0; };
+        if ((c == 0xC4 && next(1) == 0xB0) || (c == 0xE2 && next(1) == 0x84 && next(2) == 0xAA)) {
+            kind |= kOdd;
+        }
+    }
+    return kind;
+}
+
+/// Whether `text` holds `word`, A to Z counting as a to z and every other byte as itself. `word` is lower case.
+/// Names are compared millions of times per question: sixteen places at once, and nothing is allocated.
+bool holds(std::string_view text, std::string_view word) noexcept {
+    const std::size_t n = text.size(), m = word.size();
+    if (m == 0) {
+        return true;
+    }
+    if (m > n) {
+        return false;
+    }
+    const char* p = text.data();
+    const auto same = [p, m, word](std::size_t at) {
+        for (std::size_t k = 0; k < m; ++k) {
+            if (ascii_lower(p[at + k]) != word[k]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::size_t i = 0;
+#if defined(_M_X64) || defined(__x86_64__)
+    // the places where the word's first and last byte both fit, whatever their case, are looked at closely
+    const __m128i small = _mm_set1_epi8(0x20);
+    const __m128i first = _mm_set1_epi8(static_cast<char>(word.front() | 0x20)), last = _mm_set1_epi8(static_cast<char>(word.back() | 0x20));
+    for (; i + m + 15 <= n; i += 16) {
+        const __m128i a = _mm_or_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i)), small);
+        const __m128i b = _mm_or_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i + m - 1)), small);
+        auto places = static_cast<unsigned>(_mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi8(a, first), _mm_cmpeq_epi8(b, last))));
+        for (; places != 0; places &= places - 1) {
+            if (same(i + static_cast<std::size_t>(std::countr_zero(places)))) {
+                return true;
+            }
+        }
+    }
+#endif
+    for (; i + m <= n; ++i) {
+        if (ascii_lower(p[i]) == word[0] && same(i)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// Whether every byte belongs to a well-formed UTF-8 sequence: a snapshot's names come back through this before
@@ -117,7 +184,7 @@ void Index::insert(std::uint64_t file, std::uint64_t parent, std::string_view na
     if (names_.capacity() - names_.size() < name.size()) {
         names_.reserve(names_.size() + std::max<std::size_t>(name.size(), 1U << 20));
     }
-    slot = {static_cast<std::uint32_t>(parent & kRecordMask), static_cast<std::uint32_t>(names_.size()), static_cast<std::uint16_t>(name.size())};
+    slot = {static_cast<std::uint32_t>(parent & kRecordMask), static_cast<std::uint32_t>(names_.size()), static_cast<std::uint16_t>(name.size()), kind_of(name)};
     names_.append(name);
     if (garbage_ > (2U << 20) && garbage_ * 8 > names_.size()) { // dead names are kept until they are an eighth
         compact();
@@ -172,35 +239,71 @@ Hits Index::query(std::span<const std::string> words, char drive) const {
     }
     // (not a shortcut or program, name match, name length, record): the best candidates before any path is built
     using Candidate = std::tuple<int, int, std::size_t, std::uint32_t>;
-    const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
+    std::vector<bool> plain; // per word: ASCII, which a name's bytes show without making it lower case first
+    for (const std::string& word : words) {
+        plain.push_back(is_ascii(word));
+    }
+    const auto matches = [this, &words, &plain](const Slot& slot) {
+        const std::string_view name = name_of(slot);
+        for (std::size_t w = 0; w < words.size(); ++w) {
+            if (plain[w] ? holds(name, words[w]) : false) {
+                continue;
+            }
+            // the slow way, for the few names it can still be true of
+            if ((slot.kind & (plain[w] ? kOdd : kHigh)) == 0 || lower(name).find(words[w]) == std::string::npos) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto ends = [](std::string_view name, std::string_view tail) {
+        return name.size() >= tail.size() && holds(name.substr(name.size() - tail.size()), tail);
+    };
+    const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 16);
     const std::size_t chunk = std::max<std::size_t>((slots_.size() + threads - 1) / threads, 1);
+    constexpr std::size_t kCandidates = 1000; // ties beyond the best thousand are cut in no particular order
     std::vector<std::vector<Candidate>> found(threads);
+    std::vector<std::size_t> counts(threads, 0);
+    const auto look = [this, chunk, &words, &found, &counts, &matches, &ends](std::size_t t) {
+        const std::size_t end = std::min(slots_.size(), (t + 1) * chunk);
+        std::vector<Candidate> mine; // not found[t] itself: the workers' lists lie side by side in memory
+        for (std::size_t i = t * chunk; i < end; ++i) {
+            const Slot& slot = slots_[i];
+            if (slot.length == 0 || !matches(slot)) {
+                continue;
+            }
+            const std::string_view name = name_of(slot);
+            if ((slot.kind & kHigh) == 0) { // the usual name: ranked as it stands
+                const bool app = ends(name, ".lnk") || ends(name, ".exe");
+                const bool starts = name.size() >= words[0].size() && holds(name.substr(0, words[0].size()), words[0]);
+                mine.emplace_back(app ? 0 : 1, !starts ? 2 : name.size() == words[0].size() ? 0 : 1, name.size(), static_cast<std::uint32_t>(i));
+                continue;
+            }
+            const std::string low = lower(name);
+            const bool app = low.ends_with(".lnk") || low.ends_with(".exe");
+            mine.emplace_back(app ? 0 : 1, low == words[0] ? 0 : low.starts_with(words[0]) ? 1 : 2, low.size(), static_cast<std::uint32_t>(i));
+        }
+        counts[t] = mine.size();
+        if (mine.size() > kCandidates) { // a single letter matches most of a drive: each worker hands on its best only
+            std::nth_element(mine.begin(), mine.begin() + kCandidates - 1, mine.end());
+            mine.resize(kCandidates);
+        }
+        found[t] = std::move(mine);
+    };
     {
         std::vector<std::jthread> workers;
-        for (std::size_t t = 0; t < threads; ++t) {
-            workers.emplace_back([this, t, chunk, &words, &found] {
-                const std::size_t end = std::min(slots_.size(), (t + 1) * chunk);
-                for (std::size_t i = t * chunk; i < end; ++i) {
-                    if (slots_[i].length == 0) {
-                        continue;
-                    }
-                    const std::string_view name = name_of(slots_[i]);
-                    if (!std::all_of(words.begin(), words.end(), [name](const std::string& w) { return contains_word(name, w); })) {
-                        continue;
-                    }
-                    const std::string low = lower(name); // only for the few hits
-                    const bool app = low.ends_with(".lnk") || low.ends_with(".exe");
-                    found[t].emplace_back(app ? 0 : 1, low == words[0] ? 0 : low.starts_with(words[0]) ? 1 : 2, low.size(), static_cast<std::uint32_t>(i));
-                }
-            });
+        for (std::size_t t = 1; t < threads; ++t) {
+            workers.emplace_back(look, t);
         }
+        look(0); // the asking thread does its share
     } // the workers are joined here
     std::vector<Candidate> hits;
     for (auto& part : found) {
         hits.insert(hits.end(), part.begin(), part.end());
     }
-    out.total = hits.size();
-    constexpr std::size_t kCandidates = 1000; // ties beyond the best thousand are cut in no particular order
+    for (const std::size_t count : counts) {
+        out.total += count;
+    }
     if (hits.size() > kCandidates) {
         std::nth_element(hits.begin(), hits.begin() + kCandidates - 1, hits.end());
         hits.resize(kCandidates);
@@ -308,13 +411,14 @@ Result<Index::Loaded> Index::load(std::span<const std::uint8_t> bytes) {
     for (std::size_t i = 0; i < index.slots_.size(); ++i) {
         const std::size_t at = kHeader + i * kSlotBytes;
         Slot& slot = index.slots_[i];
-        slot = {read_le<std::uint32_t>(bytes, at), read_le<std::uint32_t>(bytes, at + 4), read_le<std::uint16_t>(bytes, at + 8)};
+        slot = {read_le<std::uint32_t>(bytes, at), read_le<std::uint32_t>(bytes, at + 4), read_le<std::uint16_t>(bytes, at + 8), 0};
         if (slot.length == 0) {
             continue;
         }
         if (std::uint64_t{slot.offset} + slot.length > names || !valid_utf8(index.name_of(slot))) {
             return Error{std::wstring(t(Text::idx_damaged))};
         }
+        slot.kind = kind_of(index.name_of(slot));
         ++index.live_;
         used += slot.length;
     }
@@ -385,26 +489,10 @@ bool contains_word(std::string_view name, std::string_view word) {
     if (word.empty()) {
         return true;
     }
-    if (!is_ascii(name)) {
-        return lower(name).find(word) != std::string::npos;
+    if (is_ascii(word)) {
+        return holds(name, word) || ((kind_of(name) & kOdd) != 0 && lower(name).find(word) != std::string::npos);
     }
-    if (word.size() > name.size()) {
-        return false;
-    }
-    // names are compared millions of times per question: the usual, ASCII, name must not allocate
-    for (std::size_t i = 0; i + word.size() <= name.size(); ++i) {
-        if (ascii_lower(name[i]) != word[0]) {
-            continue;
-        }
-        std::size_t k = 1;
-        while (k < word.size() && ascii_lower(name[i + k]) == word[k]) {
-            ++k;
-        }
-        if (k == word.size()) {
-            return true;
-        }
-    }
-    return false;
+    return !is_ascii(name) && lower(name).find(word) != std::string::npos;
 }
 
 void sort_ranked(std::vector<std::string>& paths, std::span<const std::string> words) {

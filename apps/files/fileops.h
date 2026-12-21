@@ -29,6 +29,13 @@ bool paste(HWND owner, const std::wstring& folder, std::vector<Pasted>* done = n
 /// Moves one file or folder into `folder`.
 bool move_into(HWND owner, const std::wstring& path, const std::wstring& folder);
 void properties(HWND owner, const std::wstring& path);
+/// An empty file of that name. False when it could not be made, as when the name is taken.
+bool new_file(const std::wstring& folder, const std::wstring& name);
+/// Windows' own menu for the files, with everything other programs added to it, at a screen position; all of
+/// `paths` lie in one folder. True when a command of it was run.
+bool shell_menu(HWND owner, std::span<const std::wstring> paths, POINT at);
+/// Windows' menu for the empty space of a folder: its New menu with every kind of file, and what programs added.
+bool folder_menu(HWND owner, const std::wstring& folder, POINT at);
 /// Windows' "Open with" dialog for a file.
 void open_with(HWND owner, const std::wstring& path);
 /// Drags the files out of the window, to any program that takes files. Returns when the button is released.

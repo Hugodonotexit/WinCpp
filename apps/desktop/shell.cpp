@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <windows.h>
 
@@ -103,25 +104,36 @@ std::filesystem::path app_runtime_exe() {
     return length > 0 && length < MAX_PATH ? std::filesystem::path(system) / L"ShellAppRuntime.exe" : std::filesystem::path();
 }
 
-/// Windows' host for Store apps (see start_app_runtime) takes the shell's place while it runs: it owns the desktop
-/// window Windows asks for. An Explorer started beside it finds a shell there and shows no taskbar and no desktop,
-/// so the screen stays black. It is ended, in this session only, before Explorer is asked back.
-void end_app_runtime() {
+/// Windows' host for Store apps in this session, opened with `access`: by its name and by where its file lies.
+std::vector<wil::unique_process_handle> app_runtimes(DWORD access) {
+    std::vector<wil::unique_process_handle> out;
     const std::filesystem::path runtime = app_runtime_exe();
     DWORD here = 0;
     if (runtime.empty() || !ProcessIdToSessionId(GetCurrentProcessId(), &here)) {
-        return;
+        return out;
     }
     for (const ProcessInfo& one : list_processes()) {
         DWORD session = 0;
         if (!iequals(one.exe, L"ShellAppRuntime.exe") || !ProcessIdToSessionId(one.pid, &session) || session != here) {
             continue;
         }
-        const wil::unique_process_handle process(OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, one.pid));
+        wil::unique_process_handle process(OpenProcess(access | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, one.pid));
         wchar_t image[MAX_PATH] = {};
         DWORD size = MAX_PATH;
         std::error_code ec;
-        if (process && QueryFullProcessImageNameW(process.get(), 0, image, &size) && std::filesystem::equivalent(image, runtime, ec) && TerminateProcess(process.get(), 0)) {
+        if (process && QueryFullProcessImageNameW(process.get(), 0, image, &size) && std::filesystem::equivalent(image, runtime, ec)) {
+            out.push_back(std::move(process));
+        }
+    }
+    return out;
+}
+
+/// Windows' host for Store apps (see start_app_runtime) takes the shell's place while it runs: it owns the desktop
+/// window Windows asks for. An Explorer started beside it finds a shell there and shows no taskbar and no desktop,
+/// so the screen stays black. It is ended, in this session only, before Explorer is asked back.
+void end_app_runtime() {
+    for (const wil::unique_process_handle& process : app_runtimes(PROCESS_TERMINATE | SYNCHRONIZE)) {
+        if (TerminateProcess(process.get(), 0)) {
             WaitForSingleObject(process.get(), 3000);
         }
     }
@@ -151,6 +163,16 @@ void start_app_runtime() {
     std::error_code ec;
     if (std::filesystem::exists(runtime, ec)) {
         (void)start(runtime, {});
+    }
+}
+
+/// The host holds some 40 MB and is asked for something only when a Store app starts. It cannot be started for
+/// that moment alone: any program may start a Store app (a picture opened from a browser, a settings link), and
+/// Windows tells nobody beforehand. So it stays, and the memory it has not touched lately is handed back to Windows;
+/// what it needs again comes back by itself.
+void rest_app_runtime() {
+    for (const wil::unique_process_handle& process : app_runtimes(PROCESS_SET_QUOTA)) {
+        SetProcessWorkingSetSize(process.get(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
     }
 }
 
@@ -269,9 +291,12 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
             missing = 0;
             continue;
         }
-        if (looks++ % 15 == 0) {
+        if (looks % 15 == 0) {
             start_app_runtime(); // at once, and every half minute: also after it ended by itself
+        } else if (looks % 30 == 20) {
+            rest_app_runtime(); // once a minute, never right after its start
         }
+        ++looks;
         missing = ours && taskbar_up() && our_desktop() != nullptr ? 0 : missing + 1;
         if (dk::must_restore(false, missing)) {
             close_our_desktop();

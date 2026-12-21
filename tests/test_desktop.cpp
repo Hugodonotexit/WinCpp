@@ -225,3 +225,42 @@ TEST_CASE("the guard brings Explorer back when the taskbar or the desktop stays 
     CHECK(!guarded_process(L"--guard 99999999999"));
     CHECK(!guarded_process(L"--restore"));
 }
+
+TEST_CASE("the desktop's view is written and read back", "[desktop]") {
+    const View view{IconSize::big, Sort::date, false};
+    CHECK(format_view(view) == "wincpp-desktop-view 1\nsize large\nsort date\nicons off\n");
+    CHECK(parse_view(format_view(view)) == view);
+    CHECK(parse_view(format_view(View{})) == View{});
+    CHECK(parse_view("wincpp-desktop-view 1\nsize small\r\nsort type\r\n") == View{IconSize::little, Sort::type, true});
+    CHECK(parse_view("wincpp-desktop-view 1\nsize huge\nsort\nicons maybe\n") == View{}); // unknown lines change nothing
+    CHECK(!parse_view("wincpp-desktop-view 2\nsize small\n"));
+    CHECK(!parse_view(""));
+}
+
+TEST_CASE("bigger icons take bigger cells", "[desktop]") {
+    CHECK(measures(IconSize::medium).icon == 48);
+    CHECK(measures(IconSize::little).icon < measures(IconSize::medium).icon);
+    CHECK(measures(IconSize::big).icon > measures(IconSize::medium).icon);
+    for (const IconSize size : {IconSize::little, IconSize::medium, IconSize::big}) {
+        CHECK(measures(size).cell_w > measures(size).icon);
+        CHECK(measures(size).cell_h > measures(size).icon + 30); // room for two lines of name
+    }
+}
+
+TEST_CASE("icons sort by size, type and date, and keep name order among equals", "[desktop]") {
+    const std::vector<Icon> named = {{L"C:\\d\\a.txt", L"a.txt", 30, 5, false}, {L"C:\\d\\b.exe", L"b.exe", 10, 9, false}, {L"C:\\d\\c.v2", L"c.v2", 0, 7, true},
+        {L"C:\\d\\d.txt", L"d.txt", 10, 9, false}, {L"C:\\d\\e", L"e", 0, 1, true}};
+    const auto labels = [&](Sort by) {
+        std::vector<Icon> icons = named;
+        sort(icons, by);
+        std::wstring out;
+        for (const Icon& icon : icons) {
+            out += icon.label + L" ";
+        }
+        return out;
+    };
+    CHECK(labels(Sort::name) == L"a.txt b.exe c.v2 d.txt e ");
+    CHECK(labels(Sort::size) == L"c.v2 e b.exe d.txt a.txt ");
+    CHECK(labels(Sort::type) == L"c.v2 e b.exe a.txt d.txt "); // folders first, whatever their name ends in
+    CHECK(labels(Sort::date) == L"b.exe d.txt c.v2 a.txt e ");
+}

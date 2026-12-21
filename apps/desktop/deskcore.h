@@ -2,6 +2,7 @@
 // one is under the mouse or next for an arrow key, which part of the wallpaper fills a screen, and when the desktop
 // may take the place of Explorer.
 #pragma once
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
@@ -14,6 +15,9 @@ namespace wincpp::desktop {
 struct Icon {
     std::wstring path;  // the file or folder
     std::wstring label; // its name as shown
+    std::uint64_t size = 0;    // bytes; 0 for a folder
+    std::uint64_t changed = 0; // when it was last written, as Windows counts time
+    bool folder = false;
     bool operator==(const Icon&) const = default;
 };
 
@@ -24,6 +28,29 @@ bool is_shortcut(std::wstring_view file_name);
 /// The user's own desktop and the one shared by all users, as one desktop in name order (without case, numbers by
 /// value). A name on both shows twice, as Explorer shows it.
 std::vector<Icon> merge(std::vector<Icon> own, std::vector<Icon> shared);
+
+/// What the desktop's View and Sort menus set. It is kept in a file of its own beside the places.
+enum class IconSize { little, medium, big }; // "small" is a word of the Windows headers
+enum class Sort { name, size, type, date };
+struct View {
+    IconSize size = IconSize::medium;
+    Sort sort = Sort::name;
+    bool icons = true; // off: the desktop shows its wallpaper only
+    bool operator==(const View&) const = default;
+};
+inline constexpr std::string_view kViewHead = "wincpp-desktop-view 1\n";
+/// The file: the head, then "size small|medium|large", "sort name|size|type|date", "icons on|off".
+std::string format_view(const View& view);
+/// Nothing for a file of another version. A line that says nothing known leaves that setting as it starts.
+std::optional<View> parse_view(std::string_view bytes);
+/// The picture's edge and the cell around it, at 96 dots per inch.
+struct Measures {
+    int icon = 48, cell_w = 96, cell_h = 108;
+};
+Measures measures(IconSize size) noexcept;
+/// Puts icons that merge() ordered by name into the chosen order: by size the smallest first, by type folders
+/// first and then by extension, by date the newest first. Equal ones stay in name order.
+void sort(std::vector<Icon>& icons, Sort by);
 
 /// Icons stand in the cells of a grid: columns from the left, rows from the top.
 struct Grid {

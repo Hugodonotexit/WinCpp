@@ -54,9 +54,10 @@ struct Layout {
     static constexpr wchar_t kUpdateTask[] = L"\\WinCpp\\Update";
     /// The value under run_key that starts the search card.
     static constexpr wchar_t kLauncherRun[] = L"WinCppLauncher";
-    /// The values under run_key that start the clipboard history and window snapping.
+    /// The values under run_key that start the clipboard history, window snapping and the window switcher.
     static constexpr wchar_t kClipRun[] = L"WinCppClip";
     static constexpr wchar_t kSnapRun[] = L"WinCppSnap";
+    static constexpr wchar_t kSwitchRun[] = L"WinCppSwitch";
 };
 Layout system_layout();
 

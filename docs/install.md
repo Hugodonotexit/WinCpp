@@ -71,6 +71,7 @@ Some add more, and `--dry-run` says so:
 | `launcher` | a `Run` value: the Alt+Space card starts at sign-in |
 | `clip` | a `Run` value: the clipboard history starts at sign-in |
 | `snap` | a `Run` value: window snapping starts at sign-in |
+| `switch` | a `Run` value: the window switcher starts at sign-in |
 | `snip` | a Start menu shortcut; with the WinCpp taskbar, Win+Shift+S starts it |
 | `search` | the scheduled task `\WinCpp\Search index`: the index server, as SYSTEM, at sign-in |
 | `updates` | the scheduled task `\WinCpp\Update`: looks for a signed update, as SYSTEM, at sign-in |

@@ -32,6 +32,7 @@ uninstall that first.
 | `clip` | `wincpp-clip` | Clipboard history on Win+V: the last texts and pictures copied, kept in memory only |
 | `snip` | `wincpp-snip` | Screenshot of a part of the screen on Win+Shift+S: to the clipboard and into Pictures\Screenshots |
 | `snap` | `wincpp-snap` | Window snapping: drag a window to the top of the screen and drop it on a layout |
+| `switch` | `wincpp-switch` | Window switcher on Alt+Tab, with a picture of every window, where Explorer is not the shell |
 | `regedit` | `wincpp-regedit` | Registry editor that backs up before it deletes |
 | `events` | `wincpp-events` | Event viewer |
 | `devices` | `wincpp-devices` | Device manager that protects the devices Windows needs |
@@ -59,6 +60,22 @@ WinCpp built from `main`). Treat them as orders of magnitude, not lab numbers.
 | Shell memory | 205 MB | 118 MB | 1.7× | Private working set after about twenty minutes as the shell. Windows: `explorer.exe`. WinCpp: taskbar, desktop and shell (78 MB) plus `ShellAppRuntime.exe` (41 MB), the host of Windows that WinCpp starts so that Store apps open without Explorer |
 
 The middle run of each is shown.
+
+The same four on the same machine with [WinRust](https://github.com/Lemxy/WinRust), the project WinCpp started from:
+
+| What | Windows | WinRust | WinCpp |
+|---|---:|---:|---:|
+| Find a file name on all of C: | 39,101 ms | 26 ms | 33 ms |
+| Open a folder window | 351 ms | 127 ms | 66 ms |
+| Pack 5,000 files into a ZIP | 2.8 s | 0.97 s | 0.89 s |
+| Shell memory, the shell's own processes | 205 MB | 63 MB | 78 MB |
+
+WinRust was measured after WinCpp was removed; only the folder windows were timed in one session, by turns (which
+is why WinCpp shows 66 ms here and 63 ms above). Every run and how it was made: [docs/benchmark.md](docs/benchmark.md).
+
+Since these tables, and not in a release yet: the file manager writes ZIP files itself on all cores (the same
+5,000 files in 0.31 s), its window opens a quarter sooner, and one question to the search index takes 2.9 ms in
+place of 20.4 ms. The figures and what they do not show are in the same document.
 
 ## Install
 

@@ -4,7 +4,12 @@
 #include <string>
 #include <vector>
 
+#include <objbase.h>
+
+#include <wincpp/utf16.h>
+
 #include "barcore.h"
+#include "inputs.h"
 
 using namespace wincpp::taskbar;
 
@@ -185,6 +190,26 @@ TEST_CASE("the parts of the bar's right side", "[taskbar]") {
     CHECK(side_hit(120, 2, false, 28, 32, 56, 96) == SideHit{Side::clock, 0}); // no battery: the clock moves up
     CHECK(side_hit(272, 2, true, 28, 32, 56, 96) == SideHit{});
     CHECK(side_hit(-1, 2, true, 28, 32, 56, 96) == SideHit{});
+    // the input language, 34 wide, stands between the tray and the network
+    CHECK(side_width(2, true, 28, 32, 56, 96, 34) == 56 + 34 + 64 + 56 + 96);
+    CHECK(side_hit(55, 2, true, 28, 32, 56, 96, 34) == SideHit{Side::tray, 1});
+    CHECK(side_hit(56, 2, true, 28, 32, 56, 96, 34) == SideHit{Side::input, 0});
+    CHECK(side_hit(89, 2, true, 28, 32, 56, 96, 34) == SideHit{Side::input, 0});
+    CHECK(side_hit(90, 2, true, 28, 32, 56, 96, 34) == SideHit{Side::network, 0});
+    CHECK(side_hit(0, 0, false, 28, 32, 56, 96, 34) == SideHit{Side::input, 0});
+}
+
+TEST_CASE("what the bar writes for the keyboard's language", "[taskbar]") {
+    CHECK(input_label(L"eng", L"US", 0x09, false) == InputLabel{L"ENG", L"US"});
+    CHECK(input_label(L"eng", L"AU", 0x09, true) == InputLabel{L"ENG", L"AU"}); // two layouts of one language differ in the second line
+    CHECK(input_label(L"deu", L"", 0x07, false) == InputLabel{L"DEU", L""});
+    CHECK(input_label(L"zho", L"CN", 0x04, true) == InputLabel{L"ZHO", L"\x4E2D"});
+    CHECK(input_label(L"zho", L"CN", 0x04, false) == InputLabel{L"ZHO", L"\x82F1"});
+    CHECK(input_label(L"jpn", L"JP", 0x11, true) == InputLabel{L"JPN", L"\x3042"});
+    CHECK(input_label(L"jpn", L"JP", 0x11, false) == InputLabel{L"JPN", L"A"});
+    CHECK(input_label(L"kor", L"KR", 0x12, true) == InputLabel{L"KOR", L"\xAC00"});
+    CHECK(input_label(L"", L"", 0, false) == InputLabel{});
+    CHECK(input_label(L"english", L"USA!", 0x09, false) == InputLabel{L"ENG", L"USA"});
 }
 
 TEST_CASE("pins: what can be pinned, the file, and where pins and windows stand on the bar", "[taskbar]") {
@@ -497,4 +522,22 @@ TEST_CASE("the dock floats centred in its strip", "[taskbar]") {
     // no room to float: the strip itself
     CHECK(dock_place({0, 0, 10, 44}, 600, 8).right == 10);
     CHECK(dock_place({0, 0, 800, 6}, 600, 8).bottom == 6);
+}
+
+// Not part of a normal run: prints what this PC types with. `wincpp-tests "[.inputs]"`.
+TEST_CASE("the keyboard layouts and input methods of this PC", "[.inputs]") {
+    const wincpp::taskbar::inputs::Now at = wincpp::taskbar::inputs::now();
+    WARN("without the text services:");
+    for (const wincpp::taskbar::inputs::Method& method : wincpp::taskbar::inputs::list(at)) {
+        WARN((method.current ? "* " : "  ") << wincpp::to_utf8(method.name));
+    }
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    WARN("with them:");
+    WARN("now: " << wincpp::to_utf8(at.language) << " " << wincpp::to_utf8(at.country) << " | " << wincpp::to_utf8(at.name) << " | native " << at.native);
+    for (const wincpp::taskbar::inputs::Method& method : wincpp::taskbar::inputs::list(at)) {
+        WARN((method.current ? "* " : "  ") << wincpp::to_utf8(method.name) << (method.layout != nullptr ? " (layout)" : " (input method)"));
+    }
+    if (com) {
+        CoUninitialize();
+    }
 }

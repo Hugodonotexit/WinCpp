@@ -165,15 +165,27 @@ struct TrayClick {
 /// or, for version 4, the position and the message with the id.
 TrayClick tray_click(const TrayIcon& icon, std::uint32_t mouse_message, int x, int y) noexcept;
 
-/// The right side of the bar, from its left edge: tray icons, then network, volume, battery, then the clock.
-enum class Side { none, tray, network, volume, battery, clock };
+/// The right side of the bar, from its left edge: tray icons, the input language (`input` wide; 0 for none), then
+/// network, volume, battery, then the clock.
+enum class Side { none, tray, network, volume, battery, clock, input };
 struct SideHit {
     Side side = Side::none;
     int tray = 0;
     bool operator==(const SideHit&) const = default;
 };
-int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept;
-SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock) noexcept;
+int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input = 0) noexcept;
+SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input = 0) noexcept;
+
+/// The two short lines that stand for what the keyboard types: the language as Windows abbreviates it ("ENG"), and
+/// under it the country ("US"), which tells two layouts of one language apart. For Chinese, Japanese and Korean
+/// the second line says instead whether the input method writes that script now or Latin letters.
+struct InputLabel {
+    std::wstring top, bottom;
+    bool operator==(const InputLabel&) const = default;
+};
+/// `language`: three letters in any case; `primary`: the language's number without its country (4 Chinese,
+/// 0x11 Japanese, 0x12 Korean).
+InputLabel input_label(std::wstring_view language, std::wstring_view country, unsigned primary, bool native);
 
 // ---- the Start menu ----
 

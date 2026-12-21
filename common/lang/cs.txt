@@ -99,7 +99,7 @@ defender_failed = vyloučení Defenderu {0}: chyba {1}
 defender_unavailable = Microsoft Defender není na tomto počítači aktivní (byl odebrán, nebo jeho místo zaujal jiný antivirus)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\nUkáže, co by se změnilo; --apply to změní (správce), --undo vše vrátí.\nBez skupiny: nastavení a služby telemetrie a reklam. Přepínač skupiny vybere místo toho danou skupinu.\nwincpp-debloat --status <skupina>   řekne, zda je skupina použita (návratový kód 0 = použita).
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\nUkáže, co by se změnilo; --apply to změní (správce), --undo vše vrátí.\nBez skupiny: nastavení a služby telemetrie a reklam. Přepínač skupiny vybere místo toho danou skupinu.\nwincpp-debloat --status <skupina>   řekne, zda je skupina použita (návratový kód 0 = použita).
 debloat_unknown = neznámý přepínač nebo skupina: {0}
 debloat_dry_run = Zkušební běh: nic se nemění. --apply to změní, --undo to vrátí.
 debloat_group = [{0}]
@@ -1052,7 +1052,7 @@ tm_boost_game_what = Zastaví Windows Update, BITS, Optimalizaci doručení, tis
 tm_boost_work_what = Zavře Steam, Epic, Battle.net, EA, Ubisoft, GOG, Overwolf, Xbox a Game Bar a zastaví jejich služby. 'Vypnout' spustí launchery znovu.
 tm_boost_memnow_what = Zahodí pohotovostní seznam (data souborů v mezipaměti, která nikdo nedrží). Pomáhá proti zadrhávání ve hrách, když není volná paměť.
 tm_boost_memauto_what = Úloha na pozadí kontroluje paměť každých 10 s a zahodí mezipaměť, když je volných méně než 5 % (nejméně 512 MB) a mezipaměť přesáhne 1 GB; nejvýše jednou za minutu.
-tm_boost_shell_what = Nabídka Start Windows, widgety a Propojení s telefonem se nespouštějí (nahrazuje je hlavní panel WinCpp). Oznámení a zadávání textu zůstávají nedotčené.
+tm_boost_shell_what = Nabídka Start Windows, okno hledání Windows, widgety a Propojení s telefonem se nespouštějí (nahrazuje je hlavní panel WinCpp). Oznámení a zadávání textu zůstávají nedotčené.
 tm_boost_updaters_what = Zakáže aktualizační služby a úlohy jiných programů; winget aktualizuje všechny aplikace jednou týdně. Prohlížeče se dál aktualizují samy.
 tm_boost_defender_what = Defender přestane kontrolovat mezipaměti sestavení, knihovny Steamu a Epicu a překladače. Sestavení a načítání her se zrychlí, ale tyto složky se nekontrolují.
 tm_boost_ntfs_what = NTFS přestane při každém čtení zapisovat čas posledního přístupu a vytvářet krátké názvy 8.3. Projeví se po restartu.
@@ -1165,3 +1165,36 @@ snap_usage = wincpp-snap   běží na pozadí: přetáhněte okno k hornímu okr
 qp_no_events = Žádné události
 qp_all_day = Celý den
 qp_more = a další: {0}
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = Zobrazit další možnosti
+desk_large = Velké ikony
+desk_medium = Střední ikony
+desk_small = Malé ikony
+desk_show_icons = Zobrazit ikony na ploše
+desk_sort = Seřadit podle
+desk_new = Nový
+desk_new_text = Textový dokument
+desk_new_text_name = Nový textový dokument
+desk_display = Nastavení zobrazení
+desk_personalize = Přizpůsobit
+desk_terminal = Otevřít v Terminálu
+tb_cascade = Okna na sebe
+tb_stacked = Zobrazit okna nad sebou
+tb_side_by_side = Zobrazit okna vedle sebe
+tb_show_desktop = Zobrazit plochu
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = vlastní index hledání Windows (hledání WinCpp má svůj)
+tm_boost_search = Vypnout index hledání Windows
+tm_boost_search_what = Windows přestane na pozadí indexovat soubory; hledání WinCpp má vlastní index názvů souborů. Hledání v Outlooku a hledání podle obsahu souborů přestanou fungovat.
+
+# the input language on the taskbar
+tb_input_native = Psát vlastním písmem jazyka
+tb_input_latin = Psát latinkou
+tb_input_settings = Nastavení jazyka
+
+# the window switcher
+comp_switch = přepínač oken na Alt+Tab s náhledem každého okna, kde Průzkumník není shellem; spouští se při přihlášení
+switch_title = Přepínač oken
+switch_usage = wincpp-switch   zůstává na pozadí: Alt+Tab ukáže všechna okna, po puštění klávesy Alt se označené okno dostane dopředu

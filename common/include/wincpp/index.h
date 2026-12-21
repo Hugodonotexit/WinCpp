@@ -78,6 +78,7 @@ private:
     struct Slot {
         std::uint32_t parent = 0, offset = 0;
         std::uint16_t length = 0; // 0: unused
+        std::uint16_t kind = 0;   // what the name holds beyond plain ASCII: worked out when it comes in, not stored
     };
     std::string_view name_of(const Slot& slot) const noexcept { return std::string_view(names_).substr(slot.offset, slot.length); }
     void compact();

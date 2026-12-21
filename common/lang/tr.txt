@@ -99,7 +99,7 @@ defender_failed = Defender dışlaması {0}: hata {1}
 defender_unavailable = Microsoft Defender bu bilgisayarda etkin değil (kaldırılmış ya da yerini başka bir antivirüs almış)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\nNelerin değişeceğini gösterir; --apply değiştirir (yönetici), --undo hepsini geri alır.\nGrup verilmezse: telemetri ve reklam ayarları ile hizmetleri. Bir grup seçeneği onun yerine o grubu seçer.\nwincpp-debloat --status <grup>   bir grubun uygulanıp uygulanmadığını söyler (çıkış kodu 0 = uygulanmış).
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\nNelerin değişeceğini gösterir; --apply değiştirir (yönetici), --undo hepsini geri alır.\nGrup verilmezse: telemetri ve reklam ayarları ile hizmetleri. Bir grup seçeneği onun yerine o grubu seçer.\nwincpp-debloat --status <grup>   bir grubun uygulanıp uygulanmadığını söyler (çıkış kodu 0 = uygulanmış).
 debloat_unknown = bilinmeyen seçenek veya grup: {0}
 debloat_dry_run = Deneme: hiçbir şey değiştirilmez. --apply değiştirir, --undo geri alır.
 debloat_group = [{0}]
@@ -1052,7 +1052,7 @@ tm_boost_game_what = Windows Update, BITS, Teslim İyileştirme, yazdırma, aram
 tm_boost_work_what = Steam, Epic, Battle.net, EA, Ubisoft, GOG, Overwolf, Xbox ve Game Bar'ı kapatır ve hizmetlerini durdurur. 'Kapat' başlatıcıları yeniden başlatır.
 tm_boost_memnow_what = Bekleme listesini (kimsenin tutmadığı önbelleğe alınmış dosya verileri) boşaltır. Boş bellek kalmadığında oyunlardaki takılmalara iyi gelir.
 tm_boost_memauto_what = Bir arka plan görevi belleği her 10 saniyede denetler ve boş bellek %5'in (en az 512 MB) altına düşüp önbellek 1 GB'ı aşınca önbelleği boşaltır; en çok dakikada bir kez.
-tm_boost_shell_what = Windows Başlat menüsü, pencere öğeleri ve Telefon Bağlantısı başlamaz (yerlerini WinCpp görev çubuğu alır). Bildirimlere ve metin girişine dokunulmaz.
+tm_boost_shell_what = Windows Başlat menüsü, Windows arama penceresi, pencere öğeleri ve Telefon Bağlantısı başlamaz (yerlerini WinCpp görev çubuğu alır). Bildirimlere ve metin girişine dokunulmaz.
 tm_boost_updaters_what = Diğer programların güncelleme hizmetlerini ve görevlerini devre dışı bırakır; winget haftada bir tüm uygulamaları günceller. Tarayıcılar kendilerini güncellemeyi sürdürür.
 tm_boost_defender_what = Defender derleme önbelleklerini, Steam ve Epic kitaplıklarını ve derleyicileri taramayı bırakır. Derlemeler ve oyun yüklemeleri hızlanır ama bu klasörler denetlenmez.
 tm_boost_ntfs_what = NTFS her okumada son erişim zamanını yazmayı ve 8.3 kısa adları oluşturmayı bırakır. Yeniden başlatmadan sonra geçerli olur.
@@ -1165,3 +1165,36 @@ snap_usage = wincpp-snap   arka planda kalır: bir pencereyi ekranın üstüne s
 qp_no_events = Etkinlik yok
 qp_all_day = Tüm gün
 qp_more = {0} tane daha
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = Diğer seçenekleri göster
+desk_large = Büyük simgeler
+desk_medium = Orta boyutlu simgeler
+desk_small = Küçük simgeler
+desk_show_icons = Masaüstü simgelerini göster
+desk_sort = Sıralama ölçütü
+desk_new = Yeni
+desk_new_text = Metin Belgesi
+desk_new_text_name = Yeni Metin Belgesi
+desk_display = Görüntü ayarları
+desk_personalize = Kişiselleştir
+desk_terminal = Terminalde aç
+tb_cascade = Pencereleri basamakla
+tb_stacked = Pencereleri yığılmış olarak göster
+tb_side_by_side = Pencereleri yan yana göster
+tb_show_desktop = Masaüstünü göster
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = Windows'un kendi arama dizini (WinCpp aramasının kendi dizini var)
+tm_boost_search = Windows arama dizinini kapat
+tm_boost_search_what = Windows arka planda dosyaları dizine eklemeyi bırakır; WinCpp araması kendi dosya adı dizinini kullanmaya devam eder. Outlook içinde arama ve dosya içeriğine göre arama çalışmaz.
+
+# the input language on the taskbar
+tb_input_native = Dilin kendi yazısıyla yaz
+tb_input_latin = Latin harfleriyle yaz
+tb_input_settings = Dil ayarları
+
+# the window switcher
+comp_switch = Alt+Tab pencere değiştirici: her pencerenin resmiyle, Explorer kabuk olmadığında çalışır; oturum açılırken başlar
+switch_title = Pencere değiştirici
+switch_usage = wincpp-switch   arka planda kalır: Alt+Tab her pencereyi gösterir, Alt bırakılınca işaretli pencere öne gelir

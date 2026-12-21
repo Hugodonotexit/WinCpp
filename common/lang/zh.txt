@@ -99,7 +99,7 @@ defender_failed = Defender 排除项 {0}: 错误 {1}
 defender_unavailable = 这台电脑上的 Microsoft Defender 未启用 (已被删除，或由其他杀毒软件取代)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\n显示将要更改的内容；--apply 执行更改 (管理员)，--undo 全部还原。\n不指定组: 遥测和广告的设置与服务。指定组选项则改为处理该组。\nwincpp-debloat --status <组>   显示某个组是否已应用 (退出代码 0 = 已应用)。
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\n显示将要更改的内容；--apply 执行更改 (管理员)，--undo 全部还原。\n不指定组: 遥测和广告的设置与服务。指定组选项则改为处理该组。\nwincpp-debloat --status <组>   显示某个组是否已应用 (退出代码 0 = 已应用)。
 debloat_unknown = 未知的选项或组: {0}
 debloat_dry_run = 试运行: 不更改任何内容。--apply 执行更改，--undo 还原。
 debloat_group = [{0}]
@@ -1052,7 +1052,7 @@ tm_boost_game_what = 停止 Windows 更新、BITS、传递优化、打印、搜�
 tm_boost_work_what = 关闭 Steam、Epic、Battle.net、EA、Ubisoft、GOG、Overwolf、Xbox 和 Game Bar，并停止它们的服务。“关闭”会重新启动这些启动器。
 tm_boost_memnow_what = 丢弃备用列表 (无人持有的文件缓存数据)。在没有可用内存时可缓解游戏卡顿。
 tm_boost_memauto_what = 后台任务每 10 秒检查一次内存，当可用内存低于 5% (至少 512 MB) 且缓存超过 1 GB 时丢弃缓存；每分钟最多一次。
-tm_boost_shell_what = Windows 的“开始”菜单、小组件和手机连接不再启动 (由 WinCpp 任务栏取代)。通知和文字输入不受影响。
+tm_boost_shell_what = Windows 的“开始”菜单、Windows 搜索窗口、小组件和手机连接不再启动 (由 WinCpp 任务栏取代)。通知和文字输入不受影响。
 tm_boost_updaters_what = 禁用其他程序的更新服务和任务；winget 每周更新一次所有应用。浏览器仍然自行更新。
 tm_boost_defender_what = Defender 不再扫描生成缓存、Steam 和 Epic 的库以及编译器。生成和游戏加载更快，但这些文件夹不会被检查。
 tm_boost_ntfs_what = NTFS 不再在每次读取时写入上次访问时间，也不再生成 8.3 短文件名。重启后生效。
@@ -1165,3 +1165,36 @@ snap_usage = wincpp-snap   在后台运行：把窗口拖到屏幕顶部并放�
 qp_no_events = 没有日程
 qp_all_day = 全天
 qp_more = 还有 {0} 项
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = 显示更多选项
+desk_large = 大图标
+desk_medium = 中等图标
+desk_small = 小图标
+desk_show_icons = 显示桌面图标
+desk_sort = 排序方式
+desk_new = 新建
+desk_new_text = 文本文档
+desk_new_text_name = 新建文本文档
+desk_display = 显示设置
+desk_personalize = 个性化
+desk_terminal = 在终端中打开
+tb_cascade = 层叠窗口
+tb_stacked = 堆叠显示窗口
+tb_side_by_side = 并排显示窗口
+tb_show_desktop = 显示桌面
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = Windows 自带的搜索索引 (WinCpp 搜索有自己的索引)
+tm_boost_search = 关闭 Windows 搜索索引
+tm_boost_search_what = Windows 不再在后台为文件建立索引；WinCpp 搜索继续使用自己的文件名索引。Outlook 内的搜索和按文件内容搜索将无法使用。
+
+# the input language on the taskbar
+tb_input_native = 输入该语言的文字
+tb_input_latin = 输入英文字母
+tb_input_settings = 语言设置
+
+# the window switcher
+comp_switch = Alt+Tab 窗口切换器：显示每个窗口的画面，在资源管理器不是外壳时生效；登录时启动
+switch_title = 窗口切换器
+switch_usage = wincpp-switch   在后台运行：Alt+Tab 显示所有窗口，松开 Alt 后选中的窗口来到前面

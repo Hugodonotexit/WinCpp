@@ -1,3 +1,7 @@
+#include <fstream>
+#include <cstdlib>
+#include <cstdio>
+#include <chrono>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -439,4 +443,81 @@ TEST_CASE("a phrase is found in a text of another single-byte code page", "[sear
     // Windows-1251 "Привет, мир"
     CHECK(content::holds("\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0", index::lower(to_utf8(L"\x043F\x0440\x0438\x0432\x0435\x0442"))));
     CHECK(!content::holds("\xCF\xF0\xE8\xE2\xE5\xF2", "privet"));
+}
+
+TEST_CASE("a word is found at every place of a name of every length", "[search]") {
+    // the fast comparison looks at sixteen places at once and at the rest one by one: both, and the seam between
+    for (std::size_t length = 1; length <= 70; ++length) {
+        for (const std::string_view word : {"q", "qz", "needle", "a-long-word-of-24-bytes!"}) {
+            for (std::size_t at = 0; at + word.size() <= length; ++at) {
+                std::string name(length, 'x');
+                std::string upper(word);
+                std::transform(upper.begin(), upper.end(), upper.begin(), [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; });
+                name.replace(at, word.size(), at % 2 == 0 ? upper : std::string(word));
+                INFO(name << " / " << word);
+                REQUIRE(index::contains_word(name, word));
+                name[at + word.size() - 1] = '_'; // all but the last byte
+                REQUIRE(!index::contains_word(name, word));
+            }
+        }
+    }
+    CHECK(!index::contains_word("[", "{")); // bytes that differ only in the bit that tells A from a
+    CHECK(!index::contains_word("report@", "report`"));
+}
+
+TEST_CASE("names outside ASCII are searched as before", "[search]") {
+    CHECK(index::contains_word("\xE6\x97\xA5\xE6\x9C\xAC Report.TXT", "report"));
+    CHECK(index::contains_word("\xC3\x84rger.txt", "\xC3\xA4rger")); // a capital A with dots, asked for in small letters
+    CHECK(!index::contains_word("Report.txt", "\xC3\xA4"));
+    CHECK(!index::contains_word("\xE6\x97\xA5\xE6\x9C\xAC.txt", "report"));
+    // the two letters outside ASCII whose small form Windows may put inside it: whatever it does, the answer is its own
+    for (const std::string name : {"\xE2\x84\xAA" "elvin.txt", "\xC4\xB0stanbul.txt"}) {
+        for (const std::string word : {"kelvin", "istanbul", "elvin", "stanbul"}) {
+            CHECK(index::contains_word(name, word) == (index::lower(name).find(word) != std::string::npos));
+        }
+    }
+    index::Index made;
+    made.insert(5, 5, "root");
+    made.insert(6, 5, "\xE6\x97\xA5\xE6\x9C\xAC Notes.TXT");
+    made.insert(7, 5, "\xC3\x84rger.lnk");
+    made.insert(8, 5, "notes.exe");
+    const std::vector<std::string> notes = {"notes"}, anger = {"\xC3\xA4rger"};
+    CHECK(made.query(notes, 'C').total == 2);
+    CHECK(made.query(notes, 'C').paths.front().ends_with("notes.exe")); // a program before a text file
+    CHECK(made.query(anger, 'C').total == 1);
+}
+
+// Not part of a normal run: wincpp-tests "[.bench]" with WINCPP_BENCH_NAMES naming a file of "record<TAB>parent<TAB>name"
+// lines (the names of a real drive) prints how long a question takes.
+TEST_CASE("how long a question to a drive's index takes", "[.bench]") {
+    char* file = nullptr;
+    std::size_t length = 0;
+    if (_dupenv_s(&file, &length, "WINCPP_BENCH_NAMES") != 0 || file == nullptr) {
+        SKIP("WINCPP_BENCH_NAMES is not set");
+    }
+    std::ifstream in(file, std::ios::binary);
+    free(file);
+    wincpp::index::Index index;
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::size_t one = line.find('\t'), two = line.find('\t', one + 1);
+        if (two != std::string::npos) {
+            index.insert(std::stoull(line.substr(0, one)), std::stoull(line.substr(one + 1, two - one - 1)), std::string_view(line).substr(two + 1));
+        }
+    }
+    index.shrink();
+    for (const char* typed : {"notepad", "report 2024", "zzqqxxnotthere", "a"}) {
+        const std::vector<std::string> words = wincpp::index::split_words(typed);
+        std::vector<double> ms;
+        std::size_t total = 0;
+        for (int run = 0; run < 15; ++run) {
+            const auto start = std::chrono::steady_clock::now();
+            const wincpp::index::Hits hits = index.query(words, 'C');
+            const std::string reply = wincpp::index::to_reply(hits);
+            ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            total = hits.total + reply.size() * 0;
+        }
+        std::sort(ms.begin(), ms.end());
+        std::printf("%-16s %8zu names  %7zu hits  middle %6.2f ms  best %6.2f ms\n", typed, index.live(), total, ms[ms.size() / 2], ms.front());
+    }
 }

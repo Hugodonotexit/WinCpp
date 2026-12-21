@@ -296,4 +296,120 @@ void properties(HWND owner, const std::wstring& path) {
     SHObjectProperties(owner, SHOP_FILEPATH, path.c_str(), nullptr);
 }
 
+bool new_file(const std::wstring& folder, const std::wstring& name) {
+    const std::wstring path = folder + (folder.ends_with(L'\\') ? L"" : L"\\") + name;
+    const wil::unique_hfile file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file) {
+        return false;
+    }
+    SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, path.c_str(), nullptr);
+    return true;
+}
+
+namespace {
+
+// the shell's menu that is open now: what programs added to it draws itself and fills its submenus through these
+IContextMenu2* g_menu2 = nullptr;
+IContextMenu3* g_menu3 = nullptr;
+
+LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_MENUCHAR:
+        if (LRESULT result = 0; g_menu3 != nullptr && SUCCEEDED(g_menu3->HandleMenuMsg2(msg, wp, lp, &result))) {
+            return result;
+        }
+        break;
+    case WM_INITMENUPOPUP:
+    case WM_DRAWITEM:
+    case WM_MEASUREITEM:
+        if (LRESULT result = 0; g_menu3 != nullptr && SUCCEEDED(g_menu3->HandleMenuMsg2(msg, wp, lp, &result))) {
+            return msg == WM_INITMENUPOPUP ? 0 : TRUE;
+        }
+        if (g_menu2 != nullptr && SUCCEEDED(g_menu2->HandleMenuMsg(msg, wp, lp))) {
+            return msg == WM_INITMENUPOPUP ? 0 : TRUE;
+        }
+        break;
+    default:
+        break;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+bool show(HWND owner, IContextMenu& entries, POINT at) {
+    static constexpr wchar_t kClass[] = L"WinCppShellMenu";
+    static constexpr UINT kFirst = 1, kLast = 0x7FFF;
+    WNDCLASSW kind{};
+    kind.lpfnWndProc = menu_proc;
+    kind.hInstance = GetModuleHandleW(nullptr);
+    kind.lpszClassName = kClass;
+    RegisterClassW(&kind); // a second time fails, and that is fine
+    const wil::unique_hwnd host(CreateWindowExW(WS_EX_TOOLWINDOW, kClass, L"", WS_POPUP, at.x, at.y, 0, 0, owner, nullptr, kind.hInstance, nullptr));
+    const wil::unique_hmenu menu(CreatePopupMenu());
+    if (!host || !menu) {
+        return false;
+    }
+    const UINT shift = GetKeyState(VK_SHIFT) < 0 ? CMF_EXTENDEDVERBS : 0U; // with Shift: the entries Windows hides
+    if (FAILED(entries.QueryContextMenu(menu.get(), 0, kFirst, kLast, CMF_NORMAL | CMF_EXPLORE | shift))) {
+        return false;
+    }
+    wil::com_ptr<IContextMenu2> two;
+    wil::com_ptr<IContextMenu3> three;
+    (void)entries.QueryInterface(IID_PPV_ARGS(&two)); // older menus have neither: their entries are plain text
+    (void)entries.QueryInterface(IID_PPV_ARGS(&three));
+    g_menu2 = two.get();
+    g_menu3 = three.get();
+    SetForegroundWindow(host.get()); // or a click beside the menu would not close it
+    const UINT picked = static_cast<UINT>(TrackPopupMenu(menu.get(), TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, host.get(), nullptr));
+    g_menu2 = nullptr;
+    g_menu3 = nullptr;
+    if (picked < kFirst) {
+        return false;
+    }
+    CMINVOKECOMMANDINFOEX run{};
+    run.cbSize = sizeof(run);
+    run.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE | (shift != 0 ? CMIC_MASK_SHIFT_DOWN : 0U);
+    run.hwnd = owner;
+    run.lpVerb = MAKEINTRESOURCEA(picked - kFirst);
+    run.lpVerbW = MAKEINTRESOURCEW(picked - kFirst);
+    run.nShow = SW_SHOWNORMAL;
+    run.ptInvoke = at;
+    return SUCCEEDED(entries.InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&run)));
+}
+
+} // namespace
+
+bool shell_menu(HWND owner, std::span<const std::wstring> paths, POINT at) {
+    std::vector<PCIDLIST_ABSOLUTE> plain;
+    const auto freed = wil::scope_exit([&plain] {
+        for (const PCIDLIST_ABSOLUTE name : plain) {
+            CoTaskMemFree(const_cast<PIDLIST_ABSOLUTE>(name));
+        }
+    });
+    for (const std::wstring& path : paths) {
+        PIDLIST_ABSOLUTE name = nullptr;
+        if (FAILED(SHParseDisplayName(path.c_str(), nullptr, &name, 0, nullptr))) {
+            return false;
+        }
+        plain.push_back(name);
+    }
+    wil::com_ptr<IShellItemArray> items;
+    wil::com_ptr<IContextMenu> entries;
+    if (plain.empty() || FAILED(SHCreateShellItemArrayFromIDLists(static_cast<UINT>(plain.size()), plain.data(), &items))
+        || FAILED(items->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&entries)))) {
+        return false;
+    }
+    return show(owner, *entries, at);
+}
+
+bool folder_menu(HWND owner, const std::wstring& folder, POINT at) {
+    wil::unique_cotaskmem_ptr<ITEMIDLIST_ABSOLUTE> name;
+    wil::com_ptr<IShellFolder> inside;
+    wil::com_ptr<IContextMenu> entries;
+    if (FAILED(SHParseDisplayName(folder.c_str(), nullptr, wil::out_param(name), 0, nullptr)) || FAILED(SHBindToObject(nullptr, name.get(), nullptr, IID_PPV_ARGS(&inside)))
+        || FAILED(inside->CreateViewObject(owner, IID_PPV_ARGS(&entries)))) {
+        return false;
+    }
+    return show(owner, *entries, at);
+}
+
 } // namespace wincpp::files::ops

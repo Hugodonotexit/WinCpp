@@ -15,8 +15,8 @@
 
 namespace wincpp::taskmgr::boost {
 
-enum class Id { game, work, mem_now, mem_auto, shell, updaters, defender, ntfs, dns, background, vbs };
-inline constexpr std::array kAll = {Id::game, Id::work, Id::mem_now, Id::mem_auto, Id::shell, Id::updaters, Id::defender, Id::ntfs, Id::dns, Id::background, Id::vbs};
+enum class Id { game, work, mem_now, mem_auto, shell, updaters, defender, ntfs, dns, background, vbs, search };
+inline constexpr std::array kAll = {Id::game, Id::work, Id::mem_now, Id::mem_auto, Id::shell, Id::updaters, Id::defender, Id::ntfs, Id::dns, Id::background, Id::vbs, Id::search};
 
 /// The name in the profile file and in a row's key.
 std::wstring_view key(Id id) noexcept;
@@ -56,7 +56,7 @@ std::string format_profile(const Profile& profile);
 std::optional<Profile> parse_profile(std::string_view text);
 
 /// The Windows processes the "shell" switch keeps from starting.
-inline constexpr std::array<std::wstring_view, 4> kShellExes = {L"StartMenuExperienceHost.exe", L"Widgets.exe", L"WidgetService.exe", L"PhoneExperienceHost.exe"};
+inline constexpr std::array<std::wstring_view, 5> kShellExes = {L"StartMenuExperienceHost.exe", L"SearchHost.exe", L"Widgets.exe", L"WidgetService.exe", L"PhoneExperienceHost.exe"};
 /// Whether a Debugger value is the one this switch writes (systray.exe of System32, which shows nothing and ends).
 bool is_blocker(std::wstring_view debugger) noexcept;
 

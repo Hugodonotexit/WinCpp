@@ -13,6 +13,8 @@ using namespace wincpp::debloat;
 TEST_CASE("groups are named on the command line, the base group is not", "[debloat]") {
     CHECK(parse_group(L"dns") == Group::dns);
     CHECK(parse_group(L"vbs") == Group::vbs);
+    CHECK(parse_group(L"search") == Group::search);
+    CHECK(journal_name(Group::search) == L"tweaks-search.journal");
     CHECK_FALSE(parse_group(L"base"));
     CHECK_FALSE(parse_group(L"DNS"));
     CHECK_FALSE(parse_group(L""));
@@ -27,8 +29,11 @@ TEST_CASE("every group changes something, and only in places debloat may touch",
     CHECK(registry(Group::background).size() == 3);
     CHECK(registry(Group::vbs).size() == 2);
     CHECK(services(Group::dns).empty());
+    REQUIRE(services(Group::search).size() == 1);
+    CHECK(services(Group::search)[0].name == L"WSearch"); // Windows' index only, never ours
+    CHECK(registry(Group::search).empty());
     CHECK(registry(Group::defender).empty());
-    for (const Group group : {Group::base, Group::updaters, Group::ntfs, Group::background, Group::vbs}) {
+    for (const Group group : {Group::base, Group::updaters, Group::ntfs, Group::background, Group::vbs, Group::search}) {
         for (const RegItem& item : registry(group)) {
             INFO(to_utf8(item.key));
             CHECK((item.key.starts_with(L"HKLM\\") || item.key.starts_with(L"HKCU\\")));

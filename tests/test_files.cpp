@@ -388,13 +388,5 @@ TEST_CASE("the tar command line keeps every name one argument", "[files]") {
     CHECK(fm::quoted(L"a\\\"b") == L"\"a\\\\\\\"b\"");
     CHECK(fm::quoted(L"") == L"\"\"");
 
-    const std::vector<std::wstring> names{L"my file.txt", L"-rf", L"dir"};
-    CHECK(fm::zip_command(L"C:\\Windows\\System32\\tar.exe", L"D:\\out dir\\x.zip", L"D:\\out dir", names) ==
-          L"\"C:\\Windows\\System32\\tar.exe\" -a -c -f \"D:\\out dir\\x.zip\" -C \"D:\\out dir\" -- \"my file.txt\" \"-rf\" \"dir\"");
-    // names that would reach outside the folder, or make tar read a list, are refused whole
-    for (const wchar_t* bad : {L"", L"..\\up", L"a/b", L"C:x", L"@list", L"q\"uote"}) {
-        CHECK(fm::zip_command(L"tar", L"x.zip", L"D:\\", std::vector<std::wstring>{L"ok", bad}).empty());
-    }
-    CHECK(fm::zip_command(L"tar", L"x.zip", L"D:\\", {}).empty());
     CHECK(fm::unzip_command(L"tar", L"D:\\a b\\x.zip", L"D:\\a b\\x") == L"\"tar\" -x -f \"D:\\a b\\x.zip\" -C \"D:\\a b\\x\"");
 }

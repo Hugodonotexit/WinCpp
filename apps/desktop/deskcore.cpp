@@ -46,6 +46,79 @@ std::vector<Icon> merge(std::vector<Icon> own, std::vector<Icon> shared) {
     return own;
 }
 
+std::string format_view(const View& view) {
+    std::string out(kViewHead);
+    out += std::string("size ") + (view.size == IconSize::little ? "small" : view.size == IconSize::big ? "large" : "medium") + "\n";
+    out += std::string("sort ") + (view.sort == Sort::size ? "size" : view.sort == Sort::type ? "type" : view.sort == Sort::date ? "date" : "name") + "\n";
+    out += std::string("icons ") + (view.icons ? "on" : "off") + "\n";
+    return out;
+}
+
+std::optional<View> parse_view(std::string_view bytes) {
+    if (!bytes.starts_with(kViewHead)) {
+        return std::nullopt;
+    }
+    View view;
+    bytes.remove_prefix(kViewHead.size());
+    while (!bytes.empty()) {
+        const std::size_t end = bytes.find('\n');
+        std::string_view line = bytes.substr(0, end);
+        bytes.remove_prefix(end == std::string_view::npos ? bytes.size() : end + 1);
+        if (line.ends_with('\r')) {
+            line.remove_suffix(1);
+        }
+        if (line == "size small") {
+            view.size = IconSize::little;
+        } else if (line == "size medium") {
+            view.size = IconSize::medium;
+        } else if (line == "size large") {
+            view.size = IconSize::big;
+        } else if (line == "sort name") {
+            view.sort = Sort::name;
+        } else if (line == "sort size") {
+            view.sort = Sort::size;
+        } else if (line == "sort type") {
+            view.sort = Sort::type;
+        } else if (line == "sort date") {
+            view.sort = Sort::date;
+        } else if (line == "icons on" || line == "icons off") {
+            view.icons = line == "icons on";
+        }
+    }
+    return view;
+}
+
+Measures measures(IconSize size) noexcept {
+    switch (size) {
+    case IconSize::little:
+        return {32, 84, 88};
+    case IconSize::big:
+        return {96, 132, 156};
+    case IconSize::medium:
+        break;
+    }
+    return {};
+}
+
+void sort(std::vector<Icon>& icons, Sort by) {
+    switch (by) {
+    case Sort::name:
+        break;
+    case Sort::size:
+        std::stable_sort(icons.begin(), icons.end(), [](const Icon& a, const Icon& b) { return a.size < b.size; });
+        break;
+    case Sort::type:
+        std::stable_sort(icons.begin(), icons.end(), [](const Icon& a, const Icon& b) {
+            const auto kind = [](const Icon& icon) { return extension(std::wstring_view(icon.path).substr(icon.path.rfind(L'\\') + 1)); };
+            return a.folder != b.folder ? a.folder : !a.folder && kind(a) < kind(b);
+        });
+        break;
+    case Sort::date:
+        std::stable_sort(icons.begin(), icons.end(), [](const Icon& a, const Icon& b) { return a.changed > b.changed; });
+        break;
+    }
+}
+
 Grid grid(int width, int height, int cell_w, int cell_h, int margin) noexcept {
     Grid g;
     g.cell_w = std::max(cell_w, 1);

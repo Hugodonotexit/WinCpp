@@ -30,6 +30,10 @@ bool confirm(HWND owner, std::wstring_view s);
 wil::unique_hfont make_font(std::wstring_view face, int pt, int weight = FW_NORMAL);
 /// The interface font of the current style. Owned by the library; replaced when the style changes.
 HFONT ui_font();
+/// The first text measured in a font costs the program some milliseconds, whichever of its threads asks. A program
+/// that wants its window soon calls this on a thread of its own while it makes the window: `font` from ui_font(),
+/// asked for on the windows' thread, and a text in the user's language, whose script may need a font of its own.
+void warm_font(HFONT font, std::wstring_view sample);
 
 inline constexpr DWORD kMainStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 
@@ -65,6 +69,16 @@ void show_menu(HWND h, HMENU menu);
 /// A list to pick one of, as a popup menu at a screen position; `current` is ticked. The value is the index
 /// picked, nothing when the menu was closed without a pick. For lists made when they are asked for.
 std::optional<std::size_t> pick(HWND owner, std::span<const std::wstring> items, std::optional<std::size_t> current, int x, int y);
+/// One line of a popup menu with groups: a command, a line between groups (no label), or the head of a submenu
+/// (`more`). `id` is what choose() gives back, never 0 for a command.
+struct MenuLine {
+    std::wstring label;
+    UINT id = 0;
+    bool ticked = false;
+    std::vector<MenuLine> more;
+};
+/// Shows the menu at a screen position. The id picked; 0 when the menu was closed without a pick.
+UINT choose(HWND owner, std::span<const MenuLine> items, int x, int y);
 /// The same menu bar without a window: for menus that open from buttons. The owner must be hooked (hook_theme) first.
 HMENU make_menu(std::span<const Menu> menus);
 /// Opens a popup menu of make_menu() at a screen position; the commands go to `owner`.
@@ -93,6 +107,11 @@ void hook_theme(HWND main);
 /// For a hooked window that paints every pixel itself (through paint_buffered): its background is not filled
 /// first. Filled, the style's colour would show for a moment before each paint, as a flicker.
 void paints_itself(HWND main);
+/// For a program that runs all day and mostly waits: hands the memory it has not used lately back to Windows. What
+/// it needs again comes back by itself on first use. Nothing happens while the pointer is on one of the program's
+/// windows or one of them is in front: then it is in use. What the program has reserved stays as it is; most of
+/// that belongs to the graphics driver, which reserves tens of megabytes for any program that draws with the card.
+void rest_memory();
 /// The darker band behind tabs.
 Colour strip_colour();
 /// The inside of a text box in the Windows 11 styles.

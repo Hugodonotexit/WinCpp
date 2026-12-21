@@ -58,8 +58,8 @@ constexpr UINT kChanged = WM_APP + 1; // the shell: something in a desktop folde
 constexpr UINT kLoaded = WM_APP + 2;  // the reader thread: the icons are read (lParam: a Loaded to take over)
 constexpr UINT kFrame = WM_APP + 3;   // the video wallpaper: a new picture waits
 constexpr UINT kCardLost = WM_APP + 4; // the graphics device is gone: everything on it is made again
-constexpr UINT_PTR kReload = 1, kFit = 2, kVideoWatch = 3;
-constexpr int kCellW = 96, kCellH = 108, kMargin = 10, kIconSize = 48;
+constexpr UINT_PTR kReload = 1, kFit = 2, kVideoWatch = 3, kRest = 4;
+constexpr int kMargin = 10;
 
 /// One window: the preview, or one screen of the covered desktop. The first is the main screen's.
 struct Surface {
@@ -82,6 +82,7 @@ struct {
     std::vector<int> pictures;    // per icon: its place in the system's icon list
     std::vector<dk::Place> where; // per icon: the screen and cell it stands on
     dk::Layouts layouts;          // where the user put icons, per arrangement of screens
+    dk::View view;                // icon size, order, and whether icons show at all
     wil::com_ptr<IImageList> system_icons;
     int link_picture = -1;        // the small arrow of shortcuts, in the system's icon list
     int selected = -1, hover = -1;
@@ -125,7 +126,9 @@ std::vector<dk::Icon> read_folder(const std::wstring& folder) {
         if (name == L"." || name == L".." || (found.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0) {
             continue;
         }
-        out.push_back({files::join(folder, name), dk::label_of(name)});
+        const bool is_folder = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        out.push_back({files::join(folder, name), dk::label_of(name), is_folder ? 0 : (static_cast<std::uint64_t>(found.nFileSizeHigh) << 32) | found.nFileSizeLow,
+            (static_cast<std::uint64_t>(found.ftLastWriteTime.dwHighDateTime) << 32) | found.ftLastWriteTime.dwLowDateTime, is_folder});
     } while (FindNextFileW(find.get(), &found));
     return out;
 }
@@ -152,7 +155,8 @@ int sx(HWND window, int v) {
 
 dk::Grid grid_of(HWND window) {
     const SIZE c = client(window);
-    return dk::grid(c.cx, c.cy, sx(window, kCellW), sx(window, kCellH), sx(window, kMargin));
+    const dk::Measures m = dk::measures(g.view.size);
+    return dk::grid(c.cx, c.cy, sx(window, m.cell_w), sx(window, m.cell_h), sx(window, kMargin));
 }
 
 /// The style's font at the window's scale.
@@ -221,7 +225,54 @@ void save_places() {
     }
 }
 
+/// The view is kept beside the places, and tried out beside a trial's places.
+std::filesystem::path view_file() {
+    std::filesystem::path file = places_file();
+    return file.empty() ? file : file.replace_filename(L"desktop-view.txt");
+}
+
+void load_view() {
+    g.view = {};
+    const std::filesystem::path file = view_file();
+    if (file.empty()) {
+        return;
+    }
+    if (const auto bytes = read_file(file); bytes && bytes.value()) {
+        g.view = dk::parse_view(*bytes.value()).value_or(dk::View()); // a file of another version: the view as it starts
+    }
+}
+
+void save_view() {
+    const std::filesystem::path file = view_file();
+    if (file.empty()) {
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (const auto r = write_file_atomic(file, dk::format_view(g.view)); !r) {
+        info(g.main, r.error().message);
+    }
+}
+
+/// The system's icons at the size the view asks for: the big list for large icons, which would be coarse from 48 dots.
+void use_icons() {
+    g.icon_cards.clear();
+    g.system_icons.reset();
+    g.link_picture = -1;
+    SHGetImageList(g.view.size == dk::IconSize::big ? SHIL_JUMBO : SHIL_EXTRALARGE, IID_PPV_ARGS(&g.system_icons));
+    if (const int overlay = SHGetIconOverlayIndexW(nullptr, IDO_SHGIOI_LINK); overlay > 0 && g.system_icons) {
+        int picture = -1;
+        if (SUCCEEDED(g.system_icons->GetOverlayImage(overlay, &picture))) {
+            g.link_picture = picture;
+        }
+    }
+}
+
 void arrange() {
+    if (!g.view.icons) {
+        g.where.clear(); // no icon stands anywhere: none is drawn, pointed at or reached by a key
+        return;
+    }
     const std::vector<dk::Grid> grids = grids_now();
     const auto remembered = g.layouts.find(dk::layout_key(grids));
     g.where = dk::arrange(g.icons, remembered != g.layouts.end() ? remembered->second : dk::Places(), grids);
@@ -238,10 +289,11 @@ unsigned g_reading = 0; // the number of the latest read asked for: an older one
 /// not answer, or a shortcut to a drive that sleeps, must not freeze the desktop.
 void reload() {
     const unsigned number = ++g_reading;
-    std::thread([number, own = g.own, shared = g.shared, to = g.main] {
+    std::thread([number, own = g.own, shared = g.shared, to = g.main, order = g.view.sort] {
         const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)); // icon lookups of shortcuts need it
         auto loaded = std::make_unique<Loaded>();
         loaded->icons = dk::merge(read_folder(own), read_folder(shared));
+        dk::sort(loaded->icons, order);
         for (const dk::Icon& icon : loaded->icons) {
             SHFILEINFOW info{};
             SHGetFileInfoW(icon.path.c_str(), 0, &info, sizeof(info), SHGFI_SYSICONINDEX);
@@ -537,7 +589,7 @@ void paint(HWND window, HDC dc, const RECT& r) {
     }
     const auto font = wil::SelectObject(dc, surface != nullptr && surface->font ? surface->font.get() : ui_font());
     SetBkMode(dc, TRANSPARENT);
-    const int icon = sx(window, kIconSize);
+    const int icon = sx(window, dk::measures(g.view.size).icon);
     for (std::size_t i = 0; i < g.icons.size() && i < g.where.size(); ++i) {
         if (g.where[i].screen != screen) {
             continue;
@@ -614,7 +666,7 @@ void draw_icons(const Surface& surface, gpu::Canvas& canvas) {
     if (GetObjectW(surface.font ? surface.font.get() : ui_font(), sizeof(look), &look) != 0 && look.lfHeight != 0) {
         font = {look.lfFaceName, static_cast<float>(look.lfHeight < 0 ? -look.lfHeight : look.lfHeight), static_cast<int>(look.lfWeight)};
     }
-    const int icon = sx(window, kIconSize);
+    const int icon = sx(window, dk::measures(g.view.size).icon);
     for (std::size_t i = 0; i < g.icons.size() && i < g.where.size() && i < g.pictures.size(); ++i) {
         if (g.where[i].screen != screen) {
             continue;
@@ -790,7 +842,7 @@ const std::wstring* path_of(int index) {
     return index >= 0 && static_cast<std::size_t>(index) < g.icons.size() ? &g.icons[static_cast<std::size_t>(index)].path : nullptr;
 }
 
-void open(HWND owner, int index) {
+void open_icon(HWND owner, int index) {
     if (const std::wstring* path = path_of(index)) {
         const std::wstring folder = files::parent_of(*path).value_or(std::wstring());
         ShellExecuteW(owner, nullptr, path->c_str(), nullptr, folder.empty() ? nullptr : folder.c_str(), SW_SHOWNORMAL);
@@ -813,81 +865,250 @@ void remove_selected(HWND owner, bool permanent) {
     }
 }
 
+/// A WinCpp program that is installed beside this one, or stands next to it in a build folder.
+std::filesystem::path our_program(const wchar_t* component, const wchar_t* exe) {
+    wchar_t self[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, self, MAX_PATH) == 0) {
+        return {};
+    }
+    const std::filesystem::path here = std::filesystem::path(self).parent_path();
+    std::error_code ec;
+    for (const std::filesystem::path& candidate : {here.parent_path() / component / exe, here / exe}) {
+        if (std::filesystem::exists(candidate, ec)) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+/// A page of WinCpp Settings, or Windows' own where that is not installed.
+void open_settings(HWND owner, const wchar_t* page) {
+    if (const std::filesystem::path settings = our_program(L"settings", L"wincpp-settings.exe"); !settings.empty()) {
+        ShellExecuteW(owner, L"open", settings.c_str(), page, nullptr, SW_SHOWNORMAL);
+    } else {
+        ShellExecuteW(owner, L"open", (std::wstring(L"ms-settings:") + page).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+}
+
+void open_terminal(HWND owner) {
+    const std::wstring there = L"-d \"" + g.own + L"\"";
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", L"wt.exe", there.c_str(), g.own.c_str(), SW_SHOWNORMAL)) <= 32) {
+        ShellExecuteW(owner, L"open", L"cmd.exe", nullptr, g.own.c_str(), SW_SHOWNORMAL); // no Windows Terminal on this PC
+    }
+}
+
+/// Asks for a name, starting from a free one, and makes the folder or the empty text file on the user's desktop.
+void make_new(HWND owner, bool folder) {
+    if (g.own.empty()) {
+        return;
+    }
+    const std::wstring wanted = folder ? std::wstring(t(Text::fm_new_folder)) : std::wstring(t(Text::desk_new_text_name)) + L".txt";
+    const std::wstring suggested = files::free_name(wanted, [](const std::wstring& name) { return GetFileAttributesW(files::join(g.own, name).c_str()) != INVALID_FILE_ATTRIBUTES; });
+    const auto name = prompt(owner, t(folder ? Text::fm_m_new_folder : Text::desk_new_text), suggested);
+    if (!name) {
+        return;
+    }
+    if (const auto problem = files::name_problem(*name)) {
+        info(owner, t(*problem));
+        return;
+    }
+    if (folder ? ops::new_folder(owner, g.own, *name) : ops::new_file(g.own, *name)) {
+        reload();
+    }
+}
+
+/// A shortcut is renamed by the name under it: its ".lnk" stays.
+void rename_icon(HWND owner, int index) {
+    const std::wstring* path = path_of(index);
+    if (path == nullptr) {
+        return;
+    }
+    const std::wstring file(files::leaf_of(*path)), old_label = g.icons[static_cast<std::size_t>(index)].label;
+    const auto typed = prompt(owner, t(Text::fm_m_rename), old_label);
+    if (!typed || *typed == old_label) {
+        return;
+    }
+    const std::wstring name = *typed + file.substr(old_label.size() <= file.size() ? old_label.size() : file.size());
+    if (const auto problem = files::name_problem(name)) {
+        info(owner, t(*problem));
+        return;
+    }
+    if (ops::rename(owner, *path, name)) {
+        reload();
+    }
+}
+
+void copy_path(HWND owner, const std::wstring& path) {
+    const std::wstring text = L"\"" + path + L"\"";
+    const std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    wil::unique_hglobal memory(GlobalAlloc(GMEM_MOVEABLE, bytes));
+    if (!memory || !OpenClipboard(owner)) {
+        return;
+    }
+    if (void* to = GlobalLock(memory.get())) {
+        memcpy(to, text.c_str(), bytes);
+        GlobalUnlock(memory.get());
+        EmptyClipboard();
+        if (SetClipboardData(CF_UNICODETEXT, memory.get()) != nullptr) {
+            (void)memory.release(); // the clipboard owns it now
+        }
+    }
+    CloseClipboard();
+}
+
+/// A new icon size or order: the places of the old one say nothing about it, the icons stand in order again.
+void change_view(const dk::View& view) {
+    const bool size = view.size != g.view.size, order = view.sort != g.view.sort;
+    g.view = view;
+    save_view();
+    if (size) {
+        use_icons();
+    }
+    if (order) {
+        if (g.layouts.erase(dk::layout_key(grids_now())) > 0) {
+            save_places();
+        }
+        reload(); // read again in the new order
+    }
+    g.selected = g.hover = -1;
+    arrange();
+    redraw();
+}
+
 void menu(HWND owner, int index, POINT screen) {
-    enum class Do { open, open_with, cut, copy, remove, properties, paste, refresh, line_up, close };
-    std::vector<std::wstring> labels;
-    std::vector<Do> what;
-    const auto offer = [&](Text text, Do action) {
-        labels.emplace_back(t(text));
-        what.push_back(action);
-    };
+    enum class Do : UINT { none, open, open_with, cut, copy, copy_as_path, rename, remove, properties, more, paste, refresh, line_up, close,
+        large_icons, medium_icons, small_icons, show_icons, by_name, by_size, by_type, by_date, new_folder, new_text, display, personalize, terminal };
+    using enum Do;
+    const auto line = [] { return MenuLine{}; };
+    const auto item = [](Text text, Do action, bool ticked = false) { return MenuLine{std::wstring(t(text)), static_cast<UINT>(action), ticked, {}}; };
+    std::vector<MenuLine> items;
     const std::string layout = dk::layout_key(grids_now());
     const std::wstring* path = path_of(index);
     if (path != nullptr) {
-        offer(Text::fm_m_open, Do::open);
+        items.push_back(item(Text::fm_m_open, open));
         if ((GetFileAttributesW(path->c_str()) & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-            offer(Text::fm_m_open_with, Do::open_with);
+            items.push_back(item(Text::fm_m_open_with, open_with));
         }
-        offer(Text::fm_m_cut, Do::cut);
-        offer(Text::fm_m_copy, Do::copy);
-        offer(Text::fm_m_delete, Do::remove);
-        offer(Text::fm_m_properties, Do::properties);
+        items.insert(items.end(), {line(), item(Text::fm_m_cut, cut), item(Text::fm_m_copy, copy), item(Text::fm_m_copy_path, copy_as_path), line(),
+            item(Text::fm_m_rename, rename), item(Text::fm_m_delete, remove), line(), item(Text::fm_m_properties, properties), line(), item(Text::fm_m_more, more)});
     } else {
-        if (!g.own.empty() && ops::can_paste()) {
-            offer(Text::fm_m_paste, Do::paste);
-        }
-        offer(Text::fm_m_refresh, Do::refresh);
+        const dk::View& v = g.view;
+        items.push_back({std::wstring(t(Text::fm_m_view)), 0, false, {item(Text::desk_large, large_icons, v.size == dk::IconSize::big),
+            item(Text::desk_medium, medium_icons, v.size == dk::IconSize::medium), item(Text::desk_small, small_icons, v.size == dk::IconSize::little), line(),
+            item(Text::desk_show_icons, show_icons, v.icons)}});
+        items.push_back({std::wstring(t(Text::desk_sort)), 0, false, {item(Text::fm_col_name, by_name, v.sort == dk::Sort::name), item(Text::fm_col_size, by_size, v.sort == dk::Sort::size),
+            item(Text::fm_col_type, by_type, v.sort == dk::Sort::type), item(Text::fm_col_date, by_date, v.sort == dk::Sort::date)}});
+        items.push_back(item(Text::fm_m_refresh, refresh));
         if (g.layouts.contains(layout)) {
-            offer(Text::desk_line_up, Do::line_up);
+            items.push_back(item(Text::desk_line_up, line_up));
         }
-        offer(g.whole ? Text::desk_close_whole : Text::desk_close, Do::close);
+        items.push_back(line());
+        if (!g.own.empty()) {
+            if (ops::can_paste()) {
+                items.push_back(item(Text::fm_m_paste, paste));
+            }
+            items.push_back({std::wstring(t(Text::desk_new)), 0, false, {item(Text::fm_new_folder, new_folder), item(Text::desk_new_text, new_text)}});
+            items.push_back(line());
+        }
+        items.insert(items.end(), {item(Text::desk_display, display), item(Text::desk_personalize, personalize)});
+        if (!g.own.empty()) {
+            items.insert(items.end(), {item(Text::desk_terminal, terminal), line(), item(Text::fm_m_more, more)});
+        }
+        items.insert(items.end(), {line(), item(g.whole ? Text::desk_close_whole : Text::desk_close, close)});
     }
-    const auto choice = pick(owner, labels, std::nullopt, screen.x, screen.y);
-    if (!choice) {
-        return;
-    }
-    switch (what[*choice]) {
+    dk::View view = g.view;
+    const Do picked = static_cast<Do>(choose(owner, items, screen.x, screen.y));
+    switch (picked) {
     case Do::open:
-        open(owner, index);
+        open_icon(owner, index);
         break;
-    case Do::open_with:
+    case open_with:
         if (path != nullptr) {
             ops::open_with(owner, *path);
         }
         break;
-    case Do::cut:
-    case Do::copy:
+    case cut:
+    case copy:
         if (path != nullptr) {
             const std::array<std::wstring, 1> paths{*path};
-            ops::to_clipboard(paths, what[*choice] == Do::cut);
+            ops::to_clipboard(paths, picked == cut);
         }
         break;
-    case Do::remove:
+    case copy_as_path:
+        if (path != nullptr) {
+            copy_path(owner, *path);
+        }
+        break;
+    case rename:
+        rename_icon(owner, index);
+        break;
+    case remove:
         remove_selected(owner, false);
         break;
-    case Do::properties:
+    case properties:
         if (path != nullptr) {
             ops::properties(owner, *path);
         }
         break;
-    case Do::paste:
+    case more:
+        if (path != nullptr) {
+            const std::array<std::wstring, 1> paths{*path};
+            ops::shell_menu(owner, paths, screen);
+        } else {
+            ops::folder_menu(owner, g.own, screen);
+        }
+        reload(); // whatever was picked may have changed the folder
+        break;
+    case paste:
         if (ops::paste(owner, g.own)) {
             reload();
         }
         break;
-    case Do::refresh:
+    case refresh:
         load_wallpaper();
         fit_wallpaper();
         reload();
         break;
-    case Do::line_up:
+    case line_up:
         g.layouts.erase(layout);
         save_places();
         arrange();
         redraw();
         break;
-    case Do::close:
+    case close:
         DestroyWindow(g.main);
+        break;
+    case large_icons:
+    case medium_icons:
+    case small_icons:
+        view.size = picked == large_icons ? dk::IconSize::big : picked == small_icons ? dk::IconSize::little : dk::IconSize::medium;
+        change_view(view);
+        break;
+    case show_icons:
+        view.icons = !view.icons;
+        change_view(view);
+        break;
+    case by_name:
+    case by_size:
+    case by_type:
+    case by_date:
+        view.sort = picked == by_size ? dk::Sort::size : picked == by_type ? dk::Sort::type : picked == by_date ? dk::Sort::date : dk::Sort::name;
+        change_view(view);
+        break;
+    case new_folder:
+    case new_text:
+        make_new(owner, picked == new_folder);
+        break;
+    case display:
+        open_settings(owner, L"display");
+        break;
+    case personalize:
+        open_settings(owner, L"personalization");
+        break;
+    case terminal:
+        open_terminal(owner);
+        break;
+    case none:
         break;
     }
 }
@@ -999,7 +1220,7 @@ void on_key(HWND h, WPARAM key) {
         go(dk::Move::last);
         break;
     case VK_RETURN:
-        open(h, g.selected);
+        open_icon(h, g.selected);
         break;
     case VK_DELETE:
         remove_selected(h, GetKeyState(VK_SHIFT) < 0);
@@ -1102,6 +1323,12 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_TIMER:
+        if (wp == kRest) {
+            if (!g.video || g.video->failed()) { // a playing video uses its memory all the time
+                rest_memory();
+            }
+            return 0;
+        }
         KillTimer(h, wp);
         if (wp == kFit && ours(h)) {
             fit_one(g_surfaces[static_cast<std::size_t>(screen_of(h))]);
@@ -1223,7 +1450,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         g.last_click = twice ? -1 : index;
         g.last_click_time = now;
         if (twice) {
-            open(h, index);
+            open_icon(h, index);
         }
         return 0;
     }
@@ -1311,13 +1538,8 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     make_canvases();
     hook_theme(g.main); // the right-click menus are drawn in the style
     paints_itself(g.main);
-    SHGetImageList(SHIL_EXTRALARGE, IID_PPV_ARGS(&g.system_icons));
-    if (const int overlay = SHGetIconOverlayIndexW(nullptr, IDO_SHGIOI_LINK); overlay > 0 && g.system_icons) {
-        int picture = -1;
-        if (SUCCEEDED(g.system_icons->GetOverlayImage(overlay, &picture))) {
-            g.link_picture = picture;
-        }
-    }
+    load_view();
+    use_icons();
     load_wallpaper();
     load_places();
     if (g.whole) {
@@ -1329,6 +1551,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     apply_video();
     reload();
     watch_folders();
+    SetTimer(g.main, kRest, g.whole ? 60'000 : 15'000, nullptr); // the desktop waits most of the day: see rest_memory()
     ops::accept_drops(g.main, [] { return g.own; });
     ShowWindow(g.main, g.whole ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
     MSG m{};

@@ -45,6 +45,7 @@
 #include <wincpp/ui/ui.h>
 
 #include "barcore.h"
+#include "inputs.h"
 #include "startmenu.h"
 
 using namespace wincpp;
@@ -55,8 +56,8 @@ namespace {
 
 constexpr wchar_t kClass[] = L"WinCppTaskbar";
 constexpr UINT kAppBar = WM_APP + 1, kKey = WM_APP + 2; // kKey: the keyboard hook asks for wparam = a KeyAction
-constexpr UINT_PTR kRefresh = 1, kTick = 2, kTip = 3, kGlass = 4, kPeek = 5; // kTip: the mouse rested long enough for a tooltip; kGlass: what is behind the bars may have changed
-constexpr int kHeight = 44, kGap = 4, kStart = 44, kClock = 96, kMinButton = 44, kTrayIcon = 28, kStatus = 34, kBattery = 58;
+constexpr UINT_PTR kRefresh = 1, kTick = 2, kTip = 3, kGlass = 4, kPeek = 5, kInputLook = 6; // kTip: the mouse rested long enough for a tooltip; kGlass: what is behind the bars may have changed
+constexpr int kHeight = 44, kGap = 4, kStart = 44, kClock = 96, kMinButton = 44, kTrayIcon = 28, kStatus = 34, kBattery = 58, kInput = 40;
 constexpr wchar_t kTrayClass[] = L"Shell_TrayWnd";
 constexpr int kDockGap = 8; // the dock floats this far off the edge
 
@@ -95,6 +96,7 @@ struct {
     int volume = -1; // percent; -1: no speakers
     bool muted = false, online = false, battery = false, charging = false;
     int battery_percent = 0;
+    tb::inputs::Now input; // what the window with the keyboard types with; its target is the last window that was not ours
     int ticks = 0;
     tb::KeyState keys;
     std::filesystem::path launcher, settings, files, clip, snip; // our programs for Win+R, Win+I, Win+E, Win+V and Win+Shift+S, empty when not installed
@@ -494,8 +496,13 @@ int tray_cells() {
     return g_tray_menu ? (icons != 0 ? 1 : 0) : static_cast<int>(icons);
 }
 
+/// The input language has its place once a window told which one it types with.
+int input_width() {
+    return g.input.layout != nullptr ? px(kInput) : 0;
+}
+
 int side_now() {
-    return widgets_width() + tb::side_width(tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock));
+    return widgets_width() + tb::side_width(tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width());
 }
 
 tb::Layout layout_now() {
@@ -512,7 +519,23 @@ tb::SideHit side_at(int x) {
     if (x < left) {
         return {}; // a widget: text only
     }
-    return tb::side_hit(x - left, tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock));
+    return tb::side_hit(x - left, tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width());
+}
+
+/// The language of the window that has the keyboard. While the bar or one of its menus has it, the last one stays.
+/// True when the bar shows something else now.
+bool read_input() {
+    tb::inputs::Now now = tb::inputs::now();
+    if (now.target == nullptr || now.layout == nullptr) {
+        return false;
+    }
+    const bool changed = now.layout != g.input.layout || now.native != g.input.native;
+    g.input = std::move(now);
+    return changed;
+}
+
+tb::InputLabel input_label_now() {
+    return tb::input_label(g.input.language, g.input.country, PRIMARYLANGID(LOWORD(reinterpret_cast<ULONG_PTR>(g.input.layout))), g.input.native);
 }
 
 /// Network, volume and battery as they are now. True when something that shows changed.
@@ -584,6 +607,8 @@ std::wstring tip_now() {
         const auto shown = tray_shown();
         return static_cast<std::size_t>(g.side.tray) < shown.size() ? shown[static_cast<std::size_t>(g.side.tray)]->tip : std::wstring();
     }
+    case tb::Side::input:
+        return g.input.name;
     case tb::Side::network:
         return std::wstring(t(g.online ? Text::tb_tip_online : Text::tb_tip_offline));
     case tb::Side::volume:
@@ -1089,6 +1114,21 @@ void paint(Surface& s, const RECT& r, bool background) {
         x += px(kTrayIcon);
         ++number;
     }
+    if (input_width() != 0) { // two short lines, as the clock has them
+        const RECT cell{x, top, x + px(kInput), bottom};
+        if (hovered_side(tb::Side::input)) {
+            s.round(cell, px(6), p.hover);
+        }
+        const tb::InputLabel words = input_label_now();
+        const int centre = (top + bottom) / 2;
+        if (words.bottom.empty()) {
+            s.label(words.top, cell, p.text, DT_CENTER);
+        } else {
+            s.label(words.top, RECT{cell.left, centre - px(17), cell.right, centre + px(1)}, p.text, DT_CENTER);
+            s.label(words.bottom, RECT{cell.left, centre + px(1), cell.right, centre + px(16)}, p.dim, DT_CENTER, g.clock_font.get());
+        }
+        x += px(kInput);
+    }
     const auto status = [&](tb::Side side, const wchar_t* symbol, Colour colour) {
         const RECT cell{x, top, x + px(kStatus), bottom};
         if (hovered_side(side)) {
@@ -1180,64 +1220,136 @@ void open_search() {
     ShellExecuteW(nullptr, L"open", found.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+/// "Show the desktop": every open window goes down; asked again while they are still down, the same ones come back.
+void show_desktop() {
+    static std::vector<HWND> lowered;
+    const bool back = !lowered.empty() && std::all_of(lowered.begin(), lowered.end(), [](HWND one) { return !IsWindow(one) || IsIconic(one) != FALSE; });
+    if (back) {
+        for (auto one = lowered.rbegin(); one != lowered.rend(); ++one) { // the last one lowered was at the back
+            if (IsWindow(*one)) {
+                ShowWindowAsync(*one, SW_SHOWNOACTIVATE);
+            }
+        }
+        lowered.clear();
+        return;
+    }
+    lowered.clear();
+    for (HWND one = GetTopWindow(nullptr); one != nullptr; one = GetWindow(one, GW_HWNDNEXT)) { // from the front to the back
+        const bool listed = std::any_of(g.windows.begin(), g.windows.end(), [one](const Entry& e) { return e.window == one; });
+        if (listed && IsIconic(one) == FALSE && (GetWindowLongPtrW(one, GWL_STYLE) & WS_MINIMIZEBOX) != 0) {
+            lowered.push_back(one);
+            ShowWindowAsync(one, SW_SHOWMINNOACTIVE);
+        }
+    }
+}
+
+enum class Spread { cascade, stacked, side_by_side };
+/// Lays the open windows of the pointer's screen out over its work area, as the Windows 10 taskbar's menu did.
+void spread(Spread how) {
+    POINT pointer{};
+    GetCursorPos(&pointer);
+    const HMONITOR screen = MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info = {sizeof(info)};
+    if (!GetMonitorInfoW(screen, &info)) {
+        return;
+    }
+    std::vector<HWND> open;
+    for (const Entry& e : g.windows) {
+        if (IsWindow(e.window) && IsIconic(e.window) == FALSE && MonitorFromWindow(e.window, MONITOR_DEFAULTTONULL) == screen
+            && (GetWindowLongPtrW(e.window, GWL_STYLE) & WS_THICKFRAME) != 0) {
+            open.push_back(e.window);
+        }
+    }
+    if (open.empty()) {
+        return;
+    }
+    if (how == Spread::cascade) {
+        CascadeWindows(nullptr, MDITILE_ZORDER, &info.rcWork, static_cast<UINT>(open.size()), open.data());
+    } else {
+        TileWindows(nullptr, how == Spread::stacked ? MDITILE_HORIZONTAL : MDITILE_VERTICAL, &info.rcWork, static_cast<UINT>(open.size()), open.data());
+    }
+}
+
+/// The folder of a program, with the program picked, in the file manager that opens folders on this PC.
+void open_location(const std::wstring& program) {
+    if (const PIDLIST_ABSOLUTE name = ILCreateFromPathW(program.c_str())) {
+        SHOpenFolderAndSelectItems(name, 0, nullptr, 0);
+        ILFree(name);
+    }
+}
+
 void menu(const tb::Hit& at) {
     POINT where{};
     GetCursorPos(&where);
     close_preview();
+    const auto line = [] { return MenuLine{}; };
     if (at.part == tb::Part::window && static_cast<std::size_t>(at.window) < g.items.size()) {
+        // what a window's own menu offers, and what the bar adds: another window of the program, its pin and its folder
+        enum class Do : UINT { none, again, as_admin, restore, minimize, maximize, pin, location, end, close, close_all };
+        const auto item_of = [](Text label, Do one) { return MenuLine{std::wstring(t(label)), static_cast<UINT>(one), false, {}}; };
         const tb::Item item = g.items[static_cast<std::size_t>(at.window)];
-        if (item.window < 0) {
+        std::vector<MenuLine> items;
+        if (item.window < 0) { // a pinned program that is not running
             const std::wstring program = g.pins[static_cast<std::size_t>(item.pin)].path;
-            const std::wstring items[] = {std::wstring(t(Text::tm_open)), std::wstring(t(Text::tb_unpin))};
-            const auto picked = pick(g.main, items, std::nullopt, where.x, where.y);
-            if (picked == 0U) {
+            items = {item_of(Text::tm_open, Do::again), item_of(Text::la_m_admin, Do::as_admin), item_of(Text::tm_location, Do::location), line(), item_of(Text::tb_unpin, Do::pin)};
+            switch (static_cast<Do>(choose(g.main, items, where.x, where.y))) {
+            case Do::again:
                 ShellExecuteW(nullptr, L"open", program.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            } else if (picked == 1U) {
+                break;
+            case Do::as_admin:
+                ShellExecuteW(nullptr, L"runas", program.c_str(), nullptr, nullptr, SW_SHOWNORMAL); // Windows asks first
+                break;
+            case Do::location:
+                open_location(program);
+                break;
+            case Do::pin:
                 change_pin(program, false);
+                break;
+            default:
+                break;
             }
             return;
         }
-        // what a window's own menu offers, and what the bar adds: another window of the program, and its pin
-        enum class Do { again, restore, minimize, maximize, pin, close, close_all };
         const std::vector<HWND> all = windows_of(item);
         const HWND target = front_of(item); // of several windows the one in use, or the first
         const std::wstring program = g.windows[static_cast<std::size_t>(item.window)].program;
         const LONG_PTR style = GetWindowLongPtrW(target, GWL_STYLE);
         const bool tiny = IsIconic(target) != FALSE, big = IsZoomed(target) != FALSE;
-        std::vector<std::wstring> items;
-        std::vector<Do> what;
-        const auto offer = [&](Text label, Do one) {
-            items.emplace_back(t(label));
-            what.push_back(one);
-        };
         if (tb::can_pin(program)) {
-            offer(Text::fm_m_new_window, Do::again);
+            items.insert(items.end(), {item_of(Text::fm_m_new_window, Do::again), item_of(Text::la_m_admin, Do::as_admin), line()});
         }
         if (tiny || big) {
-            offer(Text::tb_restore, Do::restore);
+            items.push_back(item_of(Text::tb_restore, Do::restore));
         }
         if (!tiny && (style & WS_MINIMIZEBOX) != 0) {
-            offer(Text::tb_minimize, Do::minimize);
+            items.push_back(item_of(Text::tb_minimize, Do::minimize));
         }
         if (!big && (style & WS_MAXIMIZEBOX) != 0) {
-            offer(Text::tb_maximize, Do::maximize);
+            items.push_back(item_of(Text::tb_maximize, Do::maximize));
         }
+        items.push_back(line());
         if (item.pin >= 0) {
-            offer(Text::tb_unpin, Do::pin);
+            items.push_back(item_of(Text::tb_unpin, Do::pin));
         } else if (tb::can_pin(program)) {
-            offer(Text::tb_pin, Do::pin);
+            items.push_back(item_of(Text::tb_pin, Do::pin));
         }
-        offer(Text::tb_close_window, Do::close);
+        if (!program.empty()) {
+            items.insert(items.end(), {item_of(Text::tm_location, Do::location), line()});
+        }
+        items.insert(items.end(), {item_of(Text::tm_end, Do::end), item_of(Text::tb_close_window, Do::close)});
         if (all.size() > 1) {
-            offer(Text::tb_close_all, Do::close_all);
+            items.push_back(item_of(Text::tb_close_all, Do::close_all));
         }
-        const auto picked = pick(g.main, items, std::nullopt, where.x, where.y);
-        if (!picked || !IsWindow(target)) {
+        const Do picked = static_cast<Do>(choose(g.main, items, where.x, where.y));
+        if (picked == Do::none || !IsWindow(target)) {
             return;
         }
-        switch (what[*picked]) {
+        switch (picked) {
         case Do::again:
             ShellExecuteW(nullptr, L"open", program.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        case Do::as_admin:
+            ShellExecuteW(nullptr, L"runas", program.c_str(), nullptr, nullptr, SW_SHOWNORMAL); // Windows asks first
             break;
         case Do::restore:
             ShowWindowAsync(target, SW_RESTORE);
@@ -1253,6 +1365,17 @@ void menu(const tb::Hit& at) {
         case Do::pin:
             change_pin(program, item.pin < 0);
             break;
+        case Do::location:
+            open_location(program);
+            break;
+        case Do::end: { // for a program that no longer answers its cross: unsaved work in it is lost
+            DWORD process = 0;
+            GetWindowThreadProcessId(target, &process);
+            if (const wil::unique_process_handle handle(OpenProcess(PROCESS_TERMINATE, FALSE, process)); handle) {
+                TerminateProcess(handle.get(), 1);
+            }
+            break;
+        }
         case Do::close:
             PostMessageW(target, WM_SYSCOMMAND, SC_CLOSE, 0); // asks, as the window's own cross does: unsaved work gets its question
             break;
@@ -1261,45 +1384,56 @@ void menu(const tb::Hit& at) {
                 PostMessageW(one, WM_SYSCOMMAND, SC_CLOSE, 0);
             }
             break;
+        case Do::none:
+            break;
         }
         return;
     }
     // the bar itself. The bar that stands in for Windows' has no "close" here: that is "wincpp-taskbar --restore",
     // or Remove WinCpp in the installer
-    enum class Do { search, tasks, settings, close };
+    enum class Do : UINT { none, search, cascade, stacked, side_by_side, desktop, tasks, settings, close };
+    const auto item_of = [](Text label, Do one) { return MenuLine{std::wstring(t(label)), static_cast<UINT>(one), false, {}}; };
     const std::filesystem::path tasks = our_program(L"taskmgr", L"wincpp-taskmgr.exe"), settings = our_program(L"settings", L"wincpp-settings.exe");
-    std::vector<std::wstring> items = {std::wstring(t(Text::tb_search))};
-    std::vector<Do> what = {Do::search};
-    if (!tasks.empty()) {
-        items.emplace_back(t(Text::tm_title));
-        what.push_back(Do::tasks);
-    }
-    if (!settings.empty()) {
-        items.emplace_back(t(Text::tb_settings));
-        what.push_back(Do::settings);
+    std::vector<MenuLine> items = {item_of(Text::tb_search, Do::search), line(), item_of(Text::tb_cascade, Do::cascade), item_of(Text::tb_stacked, Do::stacked),
+        item_of(Text::tb_side_by_side, Do::side_by_side), item_of(Text::tb_show_desktop, Do::desktop), line(), item_of(Text::tm_title, Do::tasks)};
+    if (!settings.empty() || g.replace) {
+        items.insert(items.end(), {line(), item_of(Text::tb_settings, Do::settings)});
     }
     if (!g.replace) {
-        items.emplace_back(t(Text::tb_exit));
-        what.push_back(Do::close);
+        items.insert(items.end(), {line(), item_of(Text::tb_exit, Do::close)});
     }
-    const auto picked = pick(g.main, items, std::nullopt, where.x, where.y);
-    if (!picked) {
-        return;
-    }
-    switch (what[*picked]) {
+    switch (static_cast<Do>(choose(g.main, items, where.x, where.y))) {
     case Do::search:
         open_search();
         break;
-    case Do::tasks:
-        ShellExecuteW(nullptr, L"open", tasks.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    case Do::cascade:
+        spread(Spread::cascade);
+        break;
+    case Do::stacked:
+        spread(Spread::stacked);
+        break;
+    case Do::side_by_side:
+        spread(Spread::side_by_side);
+        break;
+    case Do::desktop:
+        show_desktop();
+        break;
+    case Do::tasks: // ours, or whatever Windows starts under that name
+        ShellExecuteW(nullptr, L"open", tasks.empty() ? L"taskmgr.exe" : tasks.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     case Do::settings:
-        ShellExecuteW(nullptr, L"open", settings.c_str(), L"taskbar", nullptr, SW_SHOWNORMAL); // its Taskbar page
+        if (settings.empty()) {
+            ShellExecuteW(nullptr, L"open", L"ms-settings:taskbar", nullptr, nullptr, SW_SHOWNORMAL);
+        } else {
+            ShellExecuteW(nullptr, L"open", settings.c_str(), L"taskbar", nullptr, SW_SHOWNORMAL); // its Taskbar page
+        }
         break;
     case Do::close:
         if (!g_bars.empty()) {
             DestroyWindow(g_bars.front().window); // the first bar takes the others with it
         }
+        break;
+    case Do::none:
         break;
     }
 }
@@ -1309,7 +1443,46 @@ void tray_send(const tb::TrayIcon& icon, bool right);
 
 /// A click on the right side. Tray icons get the mouse messages their owner asked for; network, volume and clock
 /// open the quick panel, or their Settings page where the panel is not installed (and with the right button).
+/// The list of the user's keyboard layouts and input methods, the one in use ticked. A pick changes it for the
+/// window that had the keyboard when the bar was clicked, and with it for the session.
+void input_menu() {
+    enum : UINT { kNative = 1000, kLatin, kSettings };
+    const tb::inputs::Now at = g.input;
+    const std::vector<tb::inputs::Method> methods = tb::inputs::list(at);
+    std::vector<MenuLine> items;
+    for (std::size_t i = 0; i < methods.size(); ++i) {
+        items.push_back({methods[i].name, static_cast<UINT>(i + 1), methods[i].current, {}});
+    }
+    const WORD primary = PRIMARYLANGID(LOWORD(reinterpret_cast<ULONG_PTR>(at.layout)));
+    if (primary == LANG_CHINESE || primary == LANG_JAPANESE || primary == LANG_KOREAN) {
+        items.push_back({});
+        items.push_back({std::wstring(t(Text::tb_input_native)), kNative, at.native, {}});
+        items.push_back({std::wstring(t(Text::tb_input_latin)), kLatin, !at.native, {}});
+    }
+    items.push_back({});
+    items.push_back({std::wstring(t(Text::tb_input_settings)), kSettings, false, {}});
+    POINT where{};
+    GetCursorPos(&where);
+    close_preview();
+    const UINT picked = choose(g.main, items, where.x, where.y);
+    const HWND target = IsWindow(at.target) ? at.target : nullptr;
+    if (picked == kSettings) {
+        ShellExecuteW(nullptr, L"open", L"ms-settings:regionlanguage", nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (picked == kNative || picked == kLatin) {
+        tb::inputs::set_native(target, picked == kNative);
+    } else if (picked >= 1 && picked <= methods.size()) {
+        tb::inputs::use(methods[picked - 1], target);
+    }
+    if (read_input()) {
+        redraw_all();
+    }
+}
+
 void side_click(const tb::SideHit& at, bool right) {
+    if (at.side == tb::Side::input) {
+        input_menu();
+        return;
+    }
     if (at.side == tb::Side::network || at.side == tb::Side::volume || at.side == tb::Side::clock) {
         if (const std::filesystem::path panel = our_program(L"panel", L"wincpp-panel.exe"); !panel.empty() && !right) {
             ShellExecuteW(nullptr, L"open", panel.c_str(), at.side == tb::Side::clock ? L"--clock" : nullptr, nullptr, SW_SHOWNORMAL);
@@ -2145,6 +2318,10 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             show_tip();
         } else if (wp == kPeek) {
             peek_docks();
+        } else if (wp == kInputLook) {
+            if (read_input()) {
+                redraw_all(); // another language, or an input method between its script and Latin letters
+            }
         } else if (wp == kTick) {
             if (g.replace) {
                 // Explorer shows its taskbar again now and then (a new screen, Explorer restarted)
@@ -2159,6 +2336,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             ++g.ticks;
+            if (g.ticks % 60 == 15) {
+                rest_memory(); // a quarter of a minute after the start, when everything is read and drawn, and every minute after
+            }
             if (g.ticks % 30 == 0) {
                 open_speakers();
             }
@@ -2259,7 +2439,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_RBUTTONUP: {
         const tb::Hit at = tb::hit(layout_now(), client(h).cx, px(kGap), GET_X_LPARAM(lp));
-        if (at.part == tb::Part::clock && side_at(GET_X_LPARAM(lp)).side == tb::Side::tray) {
+        if (const tb::Side side = side_at(GET_X_LPARAM(lp)).side; at.part == tb::Part::clock && (side == tb::Side::tray || side == tb::Side::input)) {
             side_click(side_at(GET_X_LPARAM(lp)), true);
         } else {
             menu(at);
@@ -2421,6 +2601,8 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     const wil::unique_hwineventhook windows(SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, nullptr, on_event, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
     const wil::unique_hwineventhook objects(SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_NAMECHANGE, nullptr, on_event, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
     SetTimer(g.main, kTick, 1000, nullptr);
+    read_input();
+    SetTimer(g.main, kInputLook, 300, nullptr); // Windows tells only the window that types; three looks a second are near enough
     tb::start::warm(g.main);
     ShowWindow(g.main, SW_SHOWNOACTIVATE);
     open_other_bars();

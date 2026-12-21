@@ -15,5 +15,14 @@ wincpp_target_defaults(wincpp-files-ops)
 target_include_directories(wincpp-files-ops PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(wincpp-files-ops PUBLIC wincpp-common PRIVATE shell32 ole32)
 
+# The ZIP writer: files are compressed on every core at once.
+find_package(ZLIB REQUIRED)
+add_library(wincpp-files-zip STATIC zipfile.cpp)
+wincpp_target_defaults(wincpp-files-zip)
+target_include_directories(wincpp-files-zip PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(wincpp-files-zip PUBLIC wincpp-common PRIVATE ZLIB::ZLIB)
+
 wincpp_add_exe(wincpp-files WIN32 main.cpp)
-target_link_libraries(wincpp-files PRIVATE wincpp-files-core wincpp-files-ops wincpp-files-bin wincpp-ui shell32 ole32 comctl32 mpr shlwapi)
+# the sanitizer build gives every function a section of its own: main.cpp passes the plain object format's limit
+target_compile_options(wincpp-files PRIVATE /bigobj)
+target_link_libraries(wincpp-files PRIVATE wincpp-files-core wincpp-files-ops wincpp-files-bin wincpp-files-zip wincpp-ui shell32 ole32 comctl32 mpr shlwapi imm32)

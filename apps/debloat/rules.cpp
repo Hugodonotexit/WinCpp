@@ -35,6 +35,12 @@ constexpr ServiceItem kUpdaterServices[] = {
     {L"ccleanerm", Text::d_upd_ccleaner},
 };
 
+/// Windows' own index of file names and contents. WinCpp's search has its own; what still asks Windows' is search
+/// inside Outlook and search by a file's contents.
+constexpr ServiceItem kSearchServices[] = {
+    {L"WSearch", Text::d_svc_wsearch},
+};
+
 #define WINCPP_POLICY(sub) LR"(HKLM\SOFTWARE\Policies\Microsoft\Windows\)" sub
 #define WINCPP_CDM LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager)"
 
@@ -124,7 +130,7 @@ constexpr std::string_view kBlocked[] = {
     "ad.mail.ru", "rs.mail.ru", "counter.yadro.ru", "ssp.rambler.ru", "kraken.rambler.ru",
 };
 
-constexpr std::wstring_view kGroupNames[] = {L"base", L"updaters", L"defender", L"ntfs", L"dns", L"background", L"vbs"};
+constexpr std::wstring_view kGroupNames[] = {L"base", L"updaters", L"defender", L"ntfs", L"dns", L"background", L"vbs", L"search"};
 
 /// Task paths are ASCII in the list: lower case without a Windows call keeps this file pure.
 std::wstring lower(std::wstring_view text) {
@@ -156,6 +162,7 @@ std::span<const ServiceItem> services(Group group) noexcept {
     switch (group) {
     case Group::base: return kServices;
     case Group::updaters: return kUpdaterServices;
+    case Group::search: return kSearchServices;
     default: return {};
     }
 }

@@ -88,6 +88,18 @@ wil::unique_hfont make_font(std::wstring_view face, int pt, int weight) {
     return wil::unique_hfont(CreateFontW(-px(pt * 96 / 72), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, std::wstring(face).c_str()));
 }
 
+void warm_font(HFONT font, std::wstring_view sample) {
+    const wil::unique_hdc dc(CreateCompatibleDC(nullptr));
+    if (!dc) {
+        return;
+    }
+    const HGDIOBJ before = SelectObject(dc.get(), font);
+    const std::wstring words = L"Ag" + std::wstring(sample);
+    SIZE size = {};
+    GetTextExtentPoint32W(dc.get(), words.c_str(), static_cast<int>(words.size()), &size);
+    SelectObject(dc.get(), before);
+}
+
 HICON app_icon() {
     const HICON own = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     return own != nullptr ? own : LoadIconW(nullptr, IDI_APPLICATION);

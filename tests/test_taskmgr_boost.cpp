@@ -19,6 +19,8 @@ TEST_CASE("boost: every switch has a key, a name and an explanation", "[taskmgr]
     CHECK(!debloat_group(Id::shell));
     CHECK(debloat_group(Id::updaters) == L"updaters");
     CHECK(debloat_group(Id::vbs) == L"vbs");
+    CHECK(debloat_group(Id::search) == L"search");
+    CHECK(asks_first(Id::search)); // search inside Outlook and by contents goes with it
     CHECK(asks_first(Id::vbs));
     CHECK(asks_first(Id::defender));
     CHECK(!asks_first(Id::game));
@@ -95,6 +97,6 @@ TEST_CASE("boost: one row per switch, in the list's order", "[taskmgr]") {
     CHECK(made[4].cells[1] == L"Working");
     sort_rows(made, 0, false);
     CHECK(made[0].key == L"boost:game");
-    CHECK(made.back().key == L"boost:vbs");
+    CHECK(made.back().key == L"boost:search");
     CHECK(columns(Page::boost).size() == made[0].cells.size());
 }

@@ -9,11 +9,11 @@ namespace wincpp::taskmgr::boost {
 
 namespace {
 
-constexpr std::wstring_view kKeys[] = {L"game", L"work", L"memnow", L"memauto", L"shell", L"updaters", L"defender", L"ntfs", L"dns", L"background", L"vbs"};
+constexpr std::wstring_view kKeys[] = {L"game", L"work", L"memnow", L"memauto", L"shell", L"updaters", L"defender", L"ntfs", L"dns", L"background", L"vbs", L"search"};
 constexpr Text kTitles[] = {Text::tm_boost_game, Text::tm_boost_work, Text::tm_boost_memnow, Text::tm_boost_memauto, Text::tm_boost_shell, Text::tm_boost_updaters,
-    Text::tm_boost_defender, Text::tm_boost_ntfs, Text::tm_boost_dns, Text::tm_boost_background, Text::tm_boost_vbs};
+    Text::tm_boost_defender, Text::tm_boost_ntfs, Text::tm_boost_dns, Text::tm_boost_background, Text::tm_boost_vbs, Text::tm_boost_search};
 constexpr Text kWhat[] = {Text::tm_boost_game_what, Text::tm_boost_work_what, Text::tm_boost_memnow_what, Text::tm_boost_memauto_what, Text::tm_boost_shell_what,
-    Text::tm_boost_updaters_what, Text::tm_boost_defender_what, Text::tm_boost_ntfs_what, Text::tm_boost_dns_what, Text::tm_boost_background_what, Text::tm_boost_vbs_what};
+    Text::tm_boost_updaters_what, Text::tm_boost_defender_what, Text::tm_boost_ntfs_what, Text::tm_boost_dns_what, Text::tm_boost_background_what, Text::tm_boost_vbs_what, Text::tm_boost_search_what};
 
 constexpr std::wstring_view kGameServices[] = {L"wuauserv", L"BITS", L"DoSvc", L"UsoSvc", L"Spooler", L"WSearch", L"DiagTrack", L"MapsBroker", L"WerSvc"};
 constexpr Program kGamePrograms[] = {{L"onedrive.exe", L"/background"}, {L"teams.exe", nullptr}, {L"ms-teams.exe", nullptr}, {L"dropbox.exe", L"/systemstartup"},
@@ -55,7 +55,7 @@ std::optional<std::wstring_view> debloat_group(Id id) noexcept {
 }
 
 bool asks_first(Id id) noexcept {
-    return id == Id::defender || id == Id::vbs || id == Id::shell;
+    return id == Id::defender || id == Id::vbs || id == Id::shell || id == Id::search;
 }
 
 std::span<const std::wstring_view> profile_services(Id id) noexcept {

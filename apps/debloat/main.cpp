@@ -2,7 +2,7 @@
 // wincpp-debloat --apply         change it (administrator)
 // wincpp-debloat --undo          put everything back
 // wincpp-debloat --status <g>    whether group <g> is applied: prints on/off, exit code 0 = applied
-// Group flags (--updaters --defender --ntfs --dns --background --vbs) select those groups in place of the base one.
+// Group flags (--updaters --defender --ntfs --dns --background --vbs --search) select those groups in place of the base one.
 //
 // Every change goes through a journal of its group (%ProgramFiles%\WinCpp\journal\tweaks-<group>.journal): the old
 // state is written down before the change, --undo plays it back, and so does uninstalling the debloat component.
@@ -33,7 +33,7 @@ using debloat::Group;
 
 namespace {
 
-constexpr std::wstring_view kGroupFlags[] = {L"base", L"updaters", L"defender", L"ntfs", L"dns", L"background", L"vbs"};
+constexpr std::wstring_view kGroupFlags[] = {L"base", L"updaters", L"defender", L"ntfs", L"dns", L"background", L"vbs", L"search"};
 
 std::wstring_view name_of(Group group) noexcept {
     return kGroupFlags[static_cast<std::size_t>(group)];

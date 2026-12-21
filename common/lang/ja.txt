@@ -99,7 +99,7 @@ defender_failed = Defender の除外 {0}: エラー {1}
 defender_unavailable = この PC では Microsoft Defender が有効ではありません (削除されたか、別のウイルス対策が代わりに動いています)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\n変更される内容を表示します。--apply は変更し (管理者)、--undo はすべて元に戻します。\nグループの指定なし: テレメトリと広告の設定およびサービス。グループのオプションを付けると、そのグループを対象にします。\nwincpp-debloat --status <グループ>   グループが適用済みかどうかを示します (終了コード 0 = 適用済み)。
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\n変更される内容を表示します。--apply は変更し (管理者)、--undo はすべて元に戻します。\nグループの指定なし: テレメトリと広告の設定およびサービス。グループのオプションを付けると、そのグループを対象にします。\nwincpp-debloat --status <グループ>   グループが適用済みかどうかを示します (終了コード 0 = 適用済み)。
 debloat_unknown = 不明なオプションまたはグループ: {0}
 debloat_dry_run = 試行: 何も変更しません。--apply は変更し、--undo は元に戻します。
 debloat_group = [{0}]
@@ -1052,7 +1052,7 @@ tm_boost_game_what = Windows Update、BITS、配信の最適化、印刷、検�
 tm_boost_work_what = Steam、Epic、Battle.net、EA、Ubisoft、GOG、Overwolf、Xbox、Game Bar を閉じ、そのサービスを停止します。[オフにする] でランチャーを再び起動します。
 tm_boost_memnow_what = スタンバイ リスト (だれも保持していないファイル キャッシュ) を破棄します。空きメモリがないときのゲームのカクつきに効きます。
 tm_boost_memauto_what = バックグラウンド タスクが 10 秒ごとにメモリを確認し、空きが 5% 未満 (最低 512 MB) でキャッシュが 1 GB を超えると破棄します。最多で 1 分に 1 回です。
-tm_boost_shell_what = Windows のスタート メニュー、ウィジェット、スマートフォン連携が起動しなくなります (WinCpp のタスク バーが代わりになります)。通知と文字入力には触れません。
+tm_boost_shell_what = Windows のスタート メニュー、Windows の検索ウィンドウ、ウィジェット、スマートフォン連携が起動しなくなります (WinCpp のタスク バーが代わりになります)。通知と文字入力には触れません。
 tm_boost_updaters_what = ほかのプログラムの更新サービスとタスクを無効にし、winget が週に 1 回すべてのアプリを更新します。ブラウザーは引き続き自分で更新します。
 tm_boost_defender_what = Defender がビルド キャッシュ、Steam と Epic のライブラリ、コンパイラをスキャンしなくなります。ビルドとゲームの読み込みは速くなりますが、これらのフォルダーは検査されません。
 tm_boost_ntfs_what = NTFS が読み取りのたびに最終アクセス日時を書き込むことと、8.3 形式の短い名前を作ることをやめます。再起動後に有効になります。
@@ -1165,3 +1165,36 @@ snap_usage = wincpp-snap   バックグラウンドで動作します: ウィン
 qp_no_events = 予定はありません
 qp_all_day = 終日
 qp_more = ほか {0} 件
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = その他のオプションを表示
+desk_large = 大アイコン
+desk_medium = 中アイコン
+desk_small = 小アイコン
+desk_show_icons = デスクトップ アイコンの表示
+desk_sort = 並べ替え
+desk_new = 新規作成
+desk_new_text = テキスト ドキュメント
+desk_new_text_name = 新しいテキスト ドキュメント
+desk_display = ディスプレイ設定
+desk_personalize = 個人用設定
+desk_terminal = ターミナルで開く
+tb_cascade = 重ねて表示
+tb_stacked = ウィンドウを上下に並べて表示
+tb_side_by_side = ウィンドウを左右に並べて表示
+tb_show_desktop = デスクトップを表示
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = Windows 自身の検索インデックス (WinCpp の検索は独自のものを持ちます)
+tm_boost_search = Windows の検索インデックスをオフにする
+tm_boost_search_what = Windows がバックグラウンドでファイルのインデックスを作らなくなります。WinCpp の検索はファイル名の独自インデックスを使い続けます。Outlook 内の検索とファイル内容での検索は使えなくなります。
+
+# the input language on the taskbar
+tb_input_native = その言語の文字で入力
+tb_input_latin = 英数字で入力
+tb_input_settings = 言語の設定
+
+# the window switcher
+comp_switch = Alt+Tab のウィンドウ切り替え。各ウィンドウの画像付き。エクスプローラーがシェルでない場合に働きます。サインイン時に起動
+switch_title = ウィンドウ切り替え
+switch_usage = wincpp-switch   バックグラウンドで動作: Alt+Tab ですべてのウィンドウを表示し、Alt を離すと選んだウィンドウが前面に出ます

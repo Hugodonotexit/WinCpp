@@ -99,7 +99,7 @@ defender_failed = Defender 제외 항목 {0}: 오류 {1}
 defender_unavailable = 이 PC에서는 Microsoft Defender가 활성 상태가 아닙니다(제거되었거나 다른 백신이 대신하고 있습니다)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\n변경될 내용을 표시합니다. --apply는 변경하고(관리자), --undo는 모두 되돌립니다.\n그룹을 지정하지 않으면: 원격 분석과 광고 관련 설정 및 서비스. 그룹 옵션을 주면 그 그룹을 대신 선택합니다.\nwincpp-debloat --status <그룹>   그룹이 적용되었는지 알려 줍니다(종료 코드 0 = 적용됨).
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\n변경될 내용을 표시합니다. --apply는 변경하고(관리자), --undo는 모두 되돌립니다.\n그룹을 지정하지 않으면: 원격 분석과 광고 관련 설정 및 서비스. 그룹 옵션을 주면 그 그룹을 대신 선택합니다.\nwincpp-debloat --status <그룹>   그룹이 적용되었는지 알려 줍니다(종료 코드 0 = 적용됨).
 debloat_unknown = 알 수 없는 옵션 또는 그룹: {0}
 debloat_dry_run = 시험 실행: 아무것도 변경하지 않습니다. --apply는 변경하고, --undo는 되돌립니다.
 debloat_group = [{0}]
@@ -1052,7 +1052,7 @@ tm_boost_game_what = Windows 업데이트, BITS, 배달 최적화, 인쇄, 검�
 tm_boost_work_what = Steam, Epic, Battle.net, EA, Ubisoft, GOG, Overwolf, Xbox, Game Bar를 닫고 그 서비스를 중지합니다. '끄기'를 누르면 런처를 다시 시작합니다.
 tm_boost_memnow_what = 대기 목록(아무도 잡고 있지 않은 캐시된 파일 데이터)을 버립니다. 여유 메모리가 없을 때 게임이 끊기는 현상에 도움이 됩니다.
 tm_boost_memauto_what = 백그라운드 작업이 10초마다 메모리를 확인하고, 여유 메모리가 5%(최소 512MB) 미만이면서 캐시가 1GB를 넘으면 캐시를 버립니다. 많아야 1분에 한 번입니다.
-tm_boost_shell_what = Windows 시작 메뉴, 위젯, 휴대폰과 연결이 시작되지 않습니다(WinCpp 작업 표시줄이 대신합니다). 알림과 텍스트 입력은 건드리지 않습니다.
+tm_boost_shell_what = Windows 시작 메뉴, Windows 검색 창, 위젯, 휴대폰과 연결이 시작되지 않습니다(WinCpp 작업 표시줄이 대신합니다). 알림과 텍스트 입력은 건드리지 않습니다.
 tm_boost_updaters_what = 다른 프로그램의 업데이트 서비스와 작업을 사용 중지하고, winget이 일주일에 한 번 모든 앱을 업데이트합니다. 브라우저는 계속 스스로 업데이트합니다.
 tm_boost_defender_what = Defender가 빌드 캐시, Steam과 Epic 라이브러리, 컴파일러를 검사하지 않습니다. 빌드와 게임 로딩이 빨라지지만 이 폴더들은 검사되지 않습니다.
 tm_boost_ntfs_what = NTFS가 읽을 때마다 마지막 액세스 시간을 쓰는 일과 8.3 짧은 이름을 만드는 일을 그만둡니다. 다시 시작한 뒤에 적용됩니다.
@@ -1165,3 +1165,36 @@ snap_usage = wincpp-snap   백그라운드에서 실행됩니다: 창을 화면 
 qp_no_events = 일정 없음
 qp_all_day = 하루 종일
 qp_more = 외 {0}개
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = 추가 옵션 표시
+desk_large = 큰 아이콘
+desk_medium = 보통 아이콘
+desk_small = 작은 아이콘
+desk_show_icons = 바탕 화면 아이콘 표시
+desk_sort = 정렬 기준
+desk_new = 새로 만들기
+desk_new_text = 텍스트 문서
+desk_new_text_name = 새 텍스트 문서
+desk_display = 디스플레이 설정
+desk_personalize = 개인 설정
+desk_terminal = 터미널에서 열기
+tb_cascade = 계단식 창 배열
+tb_stacked = 창 가로 정렬 보기
+tb_side_by_side = 창 세로 정렬 보기
+tb_show_desktop = 바탕 화면 보기
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = Windows 자체 검색 색인 (WinCpp 검색은 자체 색인을 씁니다)
+tm_boost_search = Windows 검색 색인 끄기
+tm_boost_search_what = Windows가 백그라운드에서 파일을 색인하지 않습니다. WinCpp 검색은 자체 파일 이름 색인을 그대로 씁니다. Outlook 안의 검색과 파일 내용 검색은 작동하지 않게 됩니다.
+
+# the input language on the taskbar
+tb_input_native = 해당 언어의 문자로 입력
+tb_input_latin = 영문자로 입력
+tb_input_settings = 언어 설정
+
+# the window switcher
+comp_switch = Alt+Tab 창 전환기: 창마다 미리 보기 표시, 탐색기가 셸이 아닐 때 작동; 로그인할 때 시작
+switch_title = 창 전환기
+switch_usage = wincpp-switch   백그라운드에서 실행: Alt+Tab으로 모든 창을 보여 주고, Alt를 놓으면 표시된 창이 앞으로 옵니다

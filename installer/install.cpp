@@ -38,6 +38,7 @@ constexpr Component kComponents[] = {
     {L"clip", L"wincpp-clip.exe", Text::comp_clip},
     {L"snip", L"wincpp-snip.exe", Text::comp_snip},
     {L"snap", L"wincpp-snap.exe", Text::comp_snap},
+    {L"switch", L"wincpp-switch.exe", Text::comp_switch},
     {L"updates", L"wincpp-installer.exe", Text::comp_updates},
     {L"taskbar", L"wincpp-taskbar.exe", Text::comp_taskbar},
     {L"desktop", L"wincpp-desktop.exe", Text::comp_desktop},
@@ -157,6 +158,9 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
     }
     if (c.id == L"snap") {
         return journal.set_reg(layout.run_key, Layout::kSnapRun, reg_sz(L"\"" + target.native() + L"\""));
+    }
+    if (c.id == L"switch") {
+        return journal.set_reg(layout.run_key, Layout::kSwitchRun, reg_sz(L"\"" + target.native() + L"\""));
     }
     if (c.id == L"taskbar") {
         // from the next sign-in on, for every user. Not started here: the command line leaves that to the person
@@ -348,6 +352,9 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
     }
     if (c.id == L"snap") {
         steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kSnapRun));
+    }
+    if (c.id == L"switch") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kSwitchRun));
     }
     if (c.id == L"taskbar") {
         steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kTaskbarRun));

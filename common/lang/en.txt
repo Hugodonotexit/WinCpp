@@ -103,7 +103,7 @@ defender_failed = Defender exclusion {0}: error {1}
 defender_unavailable = Microsoft Defender is not active on this PC (removed, or another antivirus took its place)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\nShows what would be changed; --apply changes it (administrator), --undo puts everything back.\nWithout a group: telemetry and ad settings and services. A group flag selects that group instead.\nwincpp-debloat --status <group>   says whether a group is applied (exit code 0 = applied).
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\nShows what would be changed; --apply changes it (administrator), --undo puts everything back.\nWithout a group: telemetry and ad settings and services. A group flag selects that group instead.\nwincpp-debloat --status <group>   says whether a group is applied (exit code 0 = applied).
 debloat_unknown = unknown option or group: {0}
 debloat_dry_run = Dry run: nothing is changed. --apply changes it, --undo puts it back.
 debloat_group = [{0}]
@@ -1056,7 +1056,7 @@ tm_boost_game_what = Stops Windows Update, BITS, Delivery Optimization, printing
 tm_boost_work_what = Closes Steam, Epic, Battle.net, EA, Ubisoft, GOG, Overwolf, Xbox and Game Bar, and stops their services. 'Turn off' starts the launchers again.
 tm_boost_memnow_what = Drops the standby list (cached file data that nobody holds). Helps against stutter in games when no memory is free.
 tm_boost_memauto_what = A background task checks memory every 10 s and drops the cache when less than 5% (at least 512 MB) is free and the cache holds over 1 GB; at most once a minute.
-tm_boost_shell_what = The Windows Start menu, widgets and Phone Link do not start (the WinCpp taskbar replaces them). Notifications and text input are not touched.
+tm_boost_shell_what = The Windows Start menu, the Windows search window, widgets and Phone Link do not start (the WinCpp taskbar replaces them). Notifications and text input are not touched.
 tm_boost_updaters_what = Disables the updater services and tasks of other programs; winget updates every app once a week. Browsers keep updating themselves.
 tm_boost_defender_what = Defender stops scanning build caches, the Steam and Epic libraries and the compilers. Builds and game loading get faster, but those folders are not scanned.
 tm_boost_ntfs_what = NTFS stops writing the last-access time on every read and creating 8.3 short names. Takes effect after a restart.
@@ -1169,3 +1169,36 @@ snap_usage = wincpp-snap   stays in the background: drag a window to the top of 
 qp_no_events = No events
 qp_all_day = All day
 qp_more = {0} more
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = Show more options
+desk_large = Large icons
+desk_medium = Medium icons
+desk_small = Small icons
+desk_show_icons = Show desktop icons
+desk_sort = Sort by
+desk_new = New
+desk_new_text = Text Document
+desk_new_text_name = New Text Document
+desk_display = Display settings
+desk_personalize = Personalize
+desk_terminal = Open in Terminal
+tb_cascade = Cascade windows
+tb_stacked = Show windows stacked
+tb_side_by_side = Show windows side by side
+tb_show_desktop = Show the desktop
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = Windows' own search index (WinCpp search has its own)
+tm_boost_search = Turn off the Windows search index
+tm_boost_search_what = Windows stops indexing files in the background; WinCpp search keeps its own index of file names. Search inside Outlook and search by file contents stop working.
+
+# the input language on the taskbar
+tb_input_native = Write the language's own script
+tb_input_latin = Write Latin letters
+tb_input_settings = Language settings
+
+# the window switcher
+comp_switch = window switcher on Alt+Tab with a picture of every window, where Explorer is not the shell; started at sign-in
+switch_title = Window switcher
+switch_usage = wincpp-switch   stays in the background: Alt+Tab shows every window, letting go of Alt brings the marked one forward

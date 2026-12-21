@@ -91,7 +91,7 @@ defender_failed = исключение Defender {0}: ошибка {1}
 defender_unavailable = Microsoft Defender на этом компьютере не работает (удалён или заменён другим антивирусом)
 
 # wincpp-debloat
-debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs]\nПоказывает, что будет изменено; --apply изменяет (администратор), --undo возвращает всё обратно.\nБез группы: настройки и службы телеметрии и рекламы. Флаг группы выбирает эту группу вместо них.\nwincpp-debloat --status <группа>   сообщает, применена ли группа (код завершения 0 = применена).
+debloat_usage = wincpp-debloat [--apply | --undo] [--updaters] [--defender] [--ntfs] [--dns] [--background] [--vbs] [--search]\nПоказывает, что будет изменено; --apply изменяет (администратор), --undo возвращает всё обратно.\nБез группы: настройки и службы телеметрии и рекламы. Флаг группы выбирает эту группу вместо них.\nwincpp-debloat --status <группа>   сообщает, применена ли группа (код завершения 0 = применена).
 debloat_unknown = неизвестный параметр или группа: {0}
 debloat_dry_run = Пробный прогон: ничего не изменяется. --apply изменяет, --undo возвращает обратно.
 debloat_group = [{0}]
@@ -1044,7 +1044,7 @@ tm_boost_game_what = Останавливает Windows Update, BITS, оптим
 tm_boost_work_what = Закрывает Steam, Epic, Battle.net, EA, Ubisoft, GOG, Overwolf, Xbox и Game Bar, останавливает их службы. «Выключить» запускает лаунчеры обратно.
 tm_boost_memnow_what = Сбрасывает список standby (кэш файлов, который никто не держит). Помогает от рывков в играх, когда свободной памяти нет.
 tm_boost_memauto_what = Фоновая задача каждые 10 с проверяет память и сбрасывает кэш, если свободно меньше 5% (не меньше 512 МБ), а кэш больше 1 ГБ; не чаще раза в минуту.
-tm_boost_shell_what = Меню «Пуск» Windows, виджеты и Связь с телефоном не запускаются (их заменяет панель WinCpp). Уведомления и ввод текста не трогаются.
+tm_boost_shell_what = Меню «Пуск» Windows, окно поиска Windows, виджеты и Связь с телефоном не запускаются (их заменяет панель WinCpp). Уведомления и ввод текста не трогаются.
 tm_boost_updaters_what = Отключает службы и задачи обновления других программ; раз в неделю winget обновляет все программы. Браузеры обновляются сами, как раньше.
 tm_boost_defender_what = Defender перестаёт проверять кэши сборок, библиотеки Steam и Epic и компиляторы. Сборка и загрузка игр быстрее, но эти папки не сканируются.
 tm_boost_ntfs_what = NTFS не пишет время последнего доступа при каждом чтении и не создаёт короткие имена 8.3. Действует после перезагрузки.
@@ -1157,3 +1157,36 @@ snap_usage = wincpp-snap   работает в фоне: перетащите о
 qp_no_events = Нет событий
 qp_all_day = Весь день
 qp_more = ещё {0}
+
+# right-click menus of the desktop and the taskbar
+fm_m_more = Показать дополнительные параметры
+desk_large = Крупные значки
+desk_medium = Обычные значки
+desk_small = Мелкие значки
+desk_show_icons = Отображать значки рабочего стола
+desk_sort = Сортировка
+desk_new = Создать
+desk_new_text = Текстовый документ
+desk_new_text_name = Новый текстовый документ
+desk_display = Параметры экрана
+desk_personalize = Персонализация
+desk_terminal = Открыть в Терминале
+tb_cascade = Окна каскадом
+tb_stacked = Отображать окна стопкой
+tb_side_by_side = Отображать окна рядом
+tb_show_desktop = Показать рабочий стол
+
+# the switch that turns Windows' own search index off
+d_svc_wsearch = собственный индекс поиска Windows (у поиска WinCpp свой)
+tm_boost_search = Отключить индекс поиска Windows
+tm_boost_search_what = Windows перестаёт индексировать файлы в фоне; поиск WinCpp сохраняет свой индекс имён файлов. Поиск в Outlook и поиск по содержимому файлов перестают работать.
+
+# the input language on the taskbar
+tb_input_native = Писать письменностью языка
+tb_input_latin = Писать латиницей
+tb_input_settings = Параметры языка
+
+# the window switcher
+comp_switch = переключатель окон по Alt+Tab с изображением каждого окна, где Проводник не является оболочкой; запускается при входе
+switch_title = Переключатель окон
+switch_usage = wincpp-switch   работает в фоне: Alt+Tab показывает все окна, при отпускании Alt выбранное выходит вперёд

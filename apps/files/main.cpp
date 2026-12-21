@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -20,6 +21,7 @@
 #include <windows.h>
 
 #include <commctrl.h>
+#include <imm.h>
 #include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -42,6 +44,7 @@
 #include "bin.h"
 #include "filecore.h"
 #include "fileops.h"
+#include "zipfile.h"
 
 using namespace wincpp;
 using namespace wincpp::ui;
@@ -52,8 +55,10 @@ namespace {
 constexpr UINT kLoaded = WM_APP + 1;  // from the reader: wParam is the request's number
 constexpr UINT kPacked = WM_APP + 4; // tar ended: lParam is a Packed, ours to delete
 constexpr UINT kSide = WM_APP + 3;    // from the side worker: answers wait in g.side_done
+constexpr UINT kPlaces = WM_APP + 5;  // from the thread that reads the known folders: they wait in g.early
 constexpr UINT kChanged = WM_APP + 2; // from the watcher: wParam is the number of the folder it watches
 constexpr UINT_PTR kChangeTimer = 1;
+constexpr UINT_PTR kLateTimer = 2; // once, after the window was drawn: what nobody needs before that
 constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId = 5, kListId = 6, kStatusId = 7, kTreeId = 8, kMoreId = 9, kPlacesId = 10, kHomeId = 11, kPlusId = 2999, kFirstTabId = 3000;
 enum Command : UINT {
     kNewFolder = 1001, kNewWindow, kClose, kCut, kCopy, kPaste, kSelectAll, kRename, kDelete, kDeleteForGood, kHidden, kRefresh, kBack, kForward, kUp, kThisPc, kHome,
@@ -134,7 +139,6 @@ struct State {
     std::vector<HWND> tab_buttons;
     HWND plus = nullptr, tree = nullptr, refresh = nullptr, more = nullptr, places = nullptr;
     std::vector<SideRow> places_known, side_rows; // the folders every user has; the panel's rows
-    std::future<std::vector<SideRow>> early;      // places_known on its way: read while the window is made
     std::vector<std::wstring> bookmarks;          // the folders the user pinned
     bool bookmarks_readable = true;               // false: a file of another version lies there, and is left alone
     std::vector<Disk> disks;
@@ -150,6 +154,7 @@ struct State {
     HMENU more_menus[std::size(kTools) + 1] = {}; // of the "more" button, by how many commands the bar shows
     std::size_t shown_tools = std::size(kTools);
     bool bar = false;                          // the bar of commands is shown, not the menu
+    std::vector<std::pair<HWND, HIMC>> input;  // the input method of each control, kept until the window is drawn
     std::vector<Node> nodes; // of the tree, by the node's number
     bool follow = false;     // the tree is still on its way down to the folder shown: a node is being read
     std::optional<std::size_t> drag_tab; // the tab under the pressed button
@@ -173,6 +178,9 @@ struct State {
     std::condition_variable_any side_wake;
     std::deque<SideJob> side_jobs;
     std::vector<SideDone> side_done;
+    std::vector<SideRow> early; // places_known on its way: read while the window is made
+    bool early_done = false;
+    HWND early_to = nullptr;    // the window that waits for them, where it was the quicker
     std::jthread reader, watcher, side;
 };
 State g;
@@ -975,18 +983,31 @@ std::vector<SideRow> read_places() {
     return out;
 }
 
-/// On a thread of its own, begun before the window is made: the known folders are there when the window asks.
-std::vector<SideRow> read_early() {
+/// On a thread of its own, begun before the window is made: the known folders are mostly there when the window
+/// asks. Where they are not (their names take 30 ms, and a folder moved to a sleeping share far longer), the window
+/// does not wait: it is told when they are.
+void read_early() {
     const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
     std::vector<SideRow> places = read_places();
     if (com) {
         CoUninitialize();
     }
-    return places;
+    HWND to = nullptr;
+    {
+        const std::lock_guard guard(g.lock);
+        g.early = std::move(places);
+        g.early_done = true;
+        to = g.early_to;
+    }
+    if (to != nullptr) {
+        PostMessageW(to, kPlaces, 0, 0);
+    }
 }
 
-/// The first question for the system's icon list loads it, for every thread of the program: asked early too.
+/// The first question for the system's icon list loads it, for every thread of the program: asked early too. So
+/// is the program's own icon, which the window's class wants.
 void warm_icons() {
+    app_icon();
     const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
     SHFILEINFOW info = {};
     SHGetFileInfoW(L"C:\\", FILE_ATTRIBUTE_DIRECTORY, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES);
@@ -995,8 +1016,19 @@ void warm_icons() {
     }
 }
 
-void find_places() {
-    g.places_known = g.early.valid() ? g.early.get() : read_places();
+/// The known folders go into the panel: at once where their thread was the quicker, on its message where the
+/// window was.
+void take_places() {
+    {
+        const std::lock_guard guard(g.lock);
+        if (!g.early_done) {
+            g.early_to = g.main;
+            return;
+        }
+        g.places_known = std::move(g.early);
+        g.early.clear();
+    }
+    show_side();
 }
 
 /// The rows of the panel from top to bottom, each with its place in it.
@@ -1508,35 +1540,24 @@ void undo() {
     reload();
 }
 
-/// One run of tar.exe, as the worker hands it back.
+/// One archive packed or unpacked, as the worker hands it back.
 struct Packed {
     DWORD code = 0;
     std::vector<fm::Done> step;
 };
 bool g_packing = false;
 
-/// Runs tar on a thread of its own: a big archive takes minutes, and the window stays usable meanwhile.
-void pack(std::wstring line, std::wstring made, fm::Done::Kind kind) {
-    if (line.empty()) {
-        return;
-    }
+/// Runs the work on a thread of its own: a big archive takes minutes, and the window stays usable meanwhile.
+/// `work` gives 0 or an error code; `made` is what it leaves behind, for undo.
+void pack(std::function<DWORD()> work, std::wstring made, fm::Done::Kind kind) {
     if (g_packing) {
         info(g.main, t(Text::fm_zip_busy));
         return;
     }
     g_packing = true;
-    std::thread([main = g.main, line = std::move(line), made = std::move(made), kind]() mutable {
+    std::thread([main = g.main, work = std::move(work), made = std::move(made), kind]() mutable {
         auto result = std::make_unique<Packed>();
-        result->code = ERROR_FILE_NOT_FOUND;
-        STARTUPINFOW start = {sizeof(start)};
-        PROCESS_INFORMATION process = {};
-        if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process)) {
-            const wil::unique_handle thread(process.hThread), ended(process.hProcess);
-            WaitForSingleObject(ended.get(), INFINITE);
-            GetExitCodeProcess(ended.get(), &result->code);
-        } else {
-            result->code = GetLastError();
-        }
+        result->code = work();
         result->step.push_back({kind, {}, std::move(made)});
         if (PostMessageW(main, kPacked, 0, reinterpret_cast<LPARAM>(result.get()))) {
             (void)result.release(); // the window deletes it
@@ -1548,6 +1569,20 @@ std::wstring tar_exe() {
     wchar_t system[MAX_PATH] = {};
     const UINT n = GetSystemDirectoryW(system, MAX_PATH);
     return n > 0 && n < MAX_PATH ? fm::join(system, L"tar.exe") : std::wstring();
+}
+
+/// One run of a command line without a window, to its end. Its exit code, or why it did not start.
+DWORD run_hidden(std::wstring line) {
+    STARTUPINFOW start = {sizeof(start)};
+    PROCESS_INFORMATION process = {};
+    if (line.empty() || !CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process)) {
+        return line.empty() ? ERROR_FILE_NOT_FOUND : GetLastError();
+    }
+    const wil::unique_handle thread(process.hThread), ended(process.hProcess);
+    WaitForSingleObject(ended.get(), INFINITE);
+    DWORD code = ERROR_FILE_NOT_FOUND;
+    GetExitCodeProcess(ended.get(), &code);
+    return code;
 }
 
 bool exists(const std::wstring& path) {
@@ -1571,7 +1606,8 @@ void zip_selected() {
     }
     const std::wstring name = fm::free_name(fm::zip_stem(names, g.shown) + L".zip", [](const std::wstring& candidate) { return exists(fm::join(g.shown, candidate)); });
     const std::wstring zip = fm::join(g.shown, name);
-    pack(fm::zip_command(tar_exe(), zip, g.shown, names), zip, fm::Done::Kind::copied);
+    // our own writer: it packs the files on every core at once
+    pack([folder = g.shown, names, zip] { return fm::zip::pack(folder, names, zip); }, zip, fm::Done::Kind::copied);
 }
 
 void unzip_selected() {
@@ -1586,7 +1622,7 @@ void unzip_selected() {
         os_error(g.main, into, GetLastError());
         return;
     }
-    pack(fm::unzip_command(tar_exe(), fm::join(g.shown, names.front()), into), into, fm::Done::Kind::made);
+    pack([line = fm::unzip_command(tar_exe(), fm::join(g.shown, names.front()), into)] { return run_hidden(line); }, into, fm::Done::Kind::made);
 }
 
 void rename_selected() {
@@ -1966,11 +2002,22 @@ void context_menu(POINT at) {
     if (picked <= 1 && (in_folder || picked == 1)) {
         offer(Text::fm_m_properties, kProperties);
     }
+    constexpr UINT kMore = 0xFFFF; // no command of the window: it is answered here, where the menu's place is known
+    if (in_folder) {
+        offer(Text::fm_m_more, kMore);
+    }
     if (labels.empty()) {
         return;
     }
     if (const auto choice = pick(g.main, labels, std::nullopt, at.x, at.y)) {
-        command(commands[*choice]);
+        if (commands[*choice] != kMore) {
+            command(commands[*choice]);
+            return;
+        }
+        // Windows' own menu, with what other programs added to it
+        if (const std::vector<std::wstring> paths = selected_paths(); paths.empty() ? fm::ops::folder_menu(g.main, g.shown, at) : fm::ops::shell_menu(g.main, paths, at)) {
+            reload();
+        }
     }
 }
 
@@ -2072,6 +2119,26 @@ void show_chrome() {
     layout();
 }
 
+/// The input method costs some 9 ms the first time a window of the program gets the keyboard, and nobody types in
+/// a window before it is drawn: the controls are made without it, and get it back right after the first drawing.
+void input_method(bool on) {
+    if (on) {
+        for (const auto& [window, context] : g.input) {
+            ImmAssociateContext(window, context);
+        }
+        g.input.clear();
+        return;
+    }
+    const auto take = [](HWND h, LPARAM) -> BOOL {
+        if (const HIMC context = ImmAssociateContext(h, nullptr)) {
+            g.input.emplace_back(h, context);
+        }
+        return TRUE;
+    };
+    take(g.main, 0);
+    EnumChildWindows(g.main, take, 0);
+}
+
 void create(HWND h) {
     g.main = h;
     hook_theme(h);
@@ -2142,19 +2209,16 @@ void create(HWND h) {
     g.small_font.reset(CreateFontIndirectW(&lesser));
     g.places = CreateWindowExW(0, kPlacesClass, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, h, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(kPlacesId)), GetModuleHandleW(nullptr), nullptr);
     g.home = CreateWindowExW(0, kHomeClass, L"", WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, h, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(kHomeId)), GetModuleHandleW(nullptr), nullptr);
-    find_places();
     load_bookmarks();
-    build_side();
+    build_side(); // the known folders come into it when they are read: take_places()
     SetWindowSubclass(g.list, list_proc, 1, 0);
     SetWindowSubclass(g.address, edit_proc, 1, 0);
     SetWindowSubclass(g.filter, edit_proc, 1, 0);
-    attach_theme(h);
     show_chrome();
     g.reader = std::jthread(read);
     g.side = std::jthread(side_work);
     ask_disks();
-    // "This PC" and the Recycle Bin have no folder: nothing can be dropped there
-    fm::ops::accept_drops(g.list, [] { return in_folder_now() ? g.shown : std::wstring(); });
+    input_method(false);
 }
 
 void notify(const NMHDR* n) {
@@ -2335,6 +2399,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case kSide:
         take_side();
         return 0;
+    case kPlaces:
+        take_places();
+        return 0;
     case WM_DEVICECHANGE:
         ask_disks(); // a stick went in or out
         return TRUE;
@@ -2353,6 +2420,11 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kChangeTimer) {
             KillTimer(h, kChangeTimer);
             reload();
+        } else if (wp == kLateTimer) {
+            KillTimer(h, kLateTimer);
+            input_method(true);
+            // "This PC" and the Recycle Bin have no folder: nothing can be dropped there
+            fm::ops::accept_drops(g.list, [] { return in_folder_now() ? g.shown : std::wstring(); });
         }
         return 0;
     case WM_DESTROY:
@@ -2375,10 +2447,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
-    apply_configured_language();
-    // a third of the start is waiting for the shell's first answers: they are asked for beside the making of the window
-    g.early = std::async(std::launch::async, read_early);
+    // a third of the start is waiting for answers that need no window: the shell's first ones, the program's icon
+    // and the font's first use. They are asked for beside the making of the window.
     const std::future<void> icons = std::async(std::launch::async, warm_icons);
+    apply_configured_language();
+    const std::future<void> early = std::async(std::launch::async, read_early);
+    const std::future<void> font = std::async(std::launch::async, [font = ui_font(), sample = std::wstring(t(Text::fm_title))] { warm_font(font, sample); });
     if (FAILED(OleInitialize(nullptr))) { // the clipboard and the shell's file operation need it
         return 1;
     }
@@ -2416,6 +2490,8 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     }
     show_place();
     reload();
+    take_places();
+    SetTimer(main, kLateTimer, USER_TIMER_MINIMUM, nullptr); // timers come after the drawing
     const Key keys[] = {{false, VK_F5, kRefresh}, {true, L'T', kNewTab}, {true, L'W', kCloseTab}, {true, VK_TAB, kNextTab}};
     const int code = run(main, keys);
     g.reader = {};

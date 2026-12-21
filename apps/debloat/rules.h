@@ -11,9 +11,9 @@
 
 namespace wincpp::debloat {
 
-enum class Group { base, updaters, defender, ntfs, dns, background, vbs };
+enum class Group { base, updaters, defender, ntfs, dns, background, vbs, search };
 
-/// "updaters", "defender", "ntfs", "dns", "background", "vbs". The base group has no name on the command line.
+/// "updaters", "defender", "ntfs", "dns", "background", "vbs", "search". The base group has no name on the command line.
 std::optional<Group> parse_group(std::wstring_view name) noexcept;
 /// The group's journal file name. All start with kJournalPrefix: the installer undoes them when debloat is uninstalled.
 std::wstring journal_name(Group group);

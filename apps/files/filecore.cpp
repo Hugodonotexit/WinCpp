@@ -489,21 +489,6 @@ std::wstring quoted(std::wstring_view argument) {
     return out;
 }
 
-std::wstring zip_command(std::wstring_view tar, std::wstring_view zip, std::wstring_view folder, std::span<const std::wstring> names) {
-    if (names.empty()) {
-        return {};
-    }
-    std::wstring line = quoted(tar) + L" -a -c -f " + quoted(zip) + L" -C " + quoted(folder) + L" --";
-    for (const std::wstring& name : names) {
-        // "@file" would make tar read names from that file
-        if (name.empty() || name.find_first_of(L"\\/:\"") != std::wstring::npos || name.front() == L'@') {
-            return {};
-        }
-        line += L' ' + quoted(name);
-    }
-    return line;
-}
-
 std::wstring unzip_command(std::wstring_view tar, std::wstring_view zip, std::wstring_view into) {
     return quoted(tar) + L" -x -f " + quoted(zip) + L" -C " + quoted(into);
 }

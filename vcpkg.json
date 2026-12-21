@@ -6,6 +6,7 @@
     "wil",
     "catch2",
     "lua",
-    "libsodium"
+    "libsodium",
+    "zlib"
   ]
 }
