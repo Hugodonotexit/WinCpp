@@ -27,13 +27,13 @@
 <rect x="28" y="388" width="824" height="132" rx="10" fill="#222222" stroke="#333333"/>
 <text x="48" y="418" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#efefef">Pack 5,000 files into a ZIP</text>
 <text x="48" y="438" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" fill="#9c9c9c">zipped folder  vs  wincpp-files</text>
-<text x="832" y="418" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#efefef" text-anchor="end">3.0× faster</text>
+<text x="832" y="418" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#efefef" text-anchor="end">8.9× faster</text>
 <text x="48" y="468" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#9c9c9c">Windows</text>
 <path d="M144,454 h574.0 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-574.0 z" fill="#338ced"/>
 <text x="732.0" y="468" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">2.8 s</text>
 <text x="48" y="494" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#9c9c9c">WinCpp</text>
-<path d="M144,480 h187.3 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-187.3 z" fill="#e76624"/>
-<text x="345.3" y="494" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">0.9 s</text>
+<path d="M144,480 h61.2 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-61.2 z" fill="#e76624"/>
+<text x="219.2" y="494" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">0.31 s</text>
 <rect x="28" y="534" width="824" height="132" rx="10" fill="#222222" stroke="#333333"/>
 <text x="48" y="564" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#efefef">Shell memory</text>
 <text x="48" y="584" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" fill="#9c9c9c">explorer.exe  vs  taskbar + desktop + shell + app host</text>

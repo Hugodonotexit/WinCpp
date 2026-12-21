@@ -12,9 +12,12 @@ installed on 21 December 2026, with everything it offers (bar, file manager as t
 |---|---:|---:|---:|
 | Find a file name on all of C: | 39,101 ms | 26 ms | 33 ms |
 | Open a folder window | 351 ms | 127 ms | 66 ms |
-| Pack 5,000 files into a ZIP | 2.8 s | 0.97 s | 0.89 s |
+| Pack 5,000 files into a ZIP | 2.8 s | 0.97 s | 0.31 s |
 | Shell memory, the shell's own processes | 205 MB | 63 MB | 78 MB |
 | Shell memory with Windows' host for Store apps | 205 MB | 103 MB | 118 MB |
+
+The ZIP figure of WinCpp is that of v0.2.1 (see "ZIP" under "Changes since the table"); with `tar.exe`, as in v0.2.0, it
+was 0.89 s. The other rows are still those of v0.2.0.
 
 The three were not installed at the same time: Windows and WinCpp were measured first, WinRust after WinCpp was
 removed. Only the folder window of WinRust and WinCpp was timed in one session, by turns.
@@ -46,8 +49,9 @@ answers a message; the window is then closed.
 - WinRust: "Compress to ZIP" of its file manager, picked from its menu by a script, five runs: 1.02, 0.97,
   0.97, 0.97, 0.97 s. From the pick until the finished file can be opened; the file appears after 0.38 s.
   ZIP: 5.3 MB.
-- WinCpp: the command its file manager runs, `tar.exe -a -c -f` as Windows ships it, three runs: 0.93, 0.89,
-  0.89 s. ZIP: 5.4 MB.
+- WinCpp in v0.2.0: the command its file manager ran, `tar.exe -a -c -f` as Windows ships it, three runs: 0.93,
+  0.89, 0.89 s. ZIP: 5.4 MB.
+- WinCpp in v0.2.1: "Compress to ZIP" picked from its menu by a script, five runs, middle 0.31 s. ZIP: 5.1 MB.
 
 **Shell memory.** Private working set, with the shell running for about twenty minutes.
 
