@@ -19,6 +19,7 @@
 
 #include <wincpp/config.h>
 #include <wincpp/text.h>
+#include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
 
 using namespace wincpp;
@@ -40,6 +41,10 @@ struct State {
     std::vector<std::wstring> history;
     std::size_t history_at = 0;
     bool escape = false, csi = false, osc = false;
+    std::wstring csi_data;
+    Colour foreground = palette().text;
+    Colour background = palette().bg;
+    bool bold = false;
 } g;
 
 std::wstring system_exe(std::wstring_view name) {
@@ -54,13 +59,106 @@ std::wstring system_exe(std::wstring_view name) {
     return path;
 }
 
-/// Keep ordinary command output readable while ignoring ANSI styling and cursor-control sequences.
-void append(std::wstring_view value) {
-    if (g.output_view == nullptr || value.empty()) {
-        return;
+/// ANSI SGR colours are kept as RichEdit character formatting; cursor-motion sequences are ignored.
+Colour ansi_colour(int index) {
+    static constexpr Colour basic[] = {
+        rgb(0, 0, 0), rgb(205, 49, 49), rgb(13, 188, 121), rgb(229, 229, 16),
+        rgb(36, 114, 200), rgb(188, 63, 188), rgb(17, 168, 205), rgb(229, 229, 229),
+        rgb(102, 102, 102), rgb(241, 76, 76), rgb(35, 209, 139), rgb(245, 245, 67),
+        rgb(59, 142, 234), rgb(214, 112, 214), rgb(41, 184, 219), rgb(255, 255, 255)
+    };
+    if (index < 0) return palette().text;
+    if (index < 16) return basic[index];
+    if (index < 232) {
+        const int n = index - 16;
+        const auto component = [](int v) { return v == 0 ? 0 : 55 + v * 40; };
+        return rgb(component(n / 36), component((n / 6) % 6), component(n % 6));
     }
-    std::wstring clean;
-    clean.reserve(value.size());
+    if (index < 256) {
+        const int v = 8 + (index - 232) * 10;
+        return rgb(v, v, v);
+    }
+    return palette().text;
+}
+
+void set_ansi_colour(CHARFORMAT2W& format) {
+    format = {};
+    format.cbSize = sizeof(format);
+    format.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
+    format.dwEffects = g.bold ? CFE_BOLD : 0;
+    format.crTextColor = g.foreground;
+    format.crBackColor = g.background;
+}
+
+void sgr(std::wstring_view sequence) {
+    std::vector<int> values;
+    int number = 0;
+    bool have_number = false;
+    for (std::size_t i = 0; i <= sequence.size(); ++i) {
+        const wchar_t ch = i < sequence.size() ? sequence[i] : L';';
+        if (ch >= L'0' && ch <= L'9') {
+            number = std::min(100000, number * 10 + static_cast<int>(ch - L'0'));
+            have_number = true;
+        } else if (ch == L';' || ch == L':') {
+            values.push_back(have_number ? number : 0);
+            number = 0;
+            have_number = false;
+        }
+    }
+    if (values.empty()) values.push_back(0);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const int code = values[i];
+        if (code == 0) {
+            g.foreground = palette().text;
+            g.background = palette().bg;
+            g.bold = false;
+        } else if (code == 1) {
+            g.bold = true;
+        } else if (code == 22) {
+            g.bold = false;
+        } else if (code >= 30 && code <= 37) {
+            g.foreground = ansi_colour(code - 30);
+        } else if (code == 39) {
+            g.foreground = palette().text;
+        } else if (code >= 40 && code <= 47) {
+            g.background = ansi_colour(code - 40);
+        } else if (code == 49) {
+            g.background = palette().bg;
+        } else if (code >= 90 && code <= 97) {
+            g.foreground = ansi_colour(code - 90 + 8);
+        } else if (code >= 100 && code <= 107) {
+            g.background = ansi_colour(code - 100 + 8);
+        } else if ((code == 38 || code == 48) && i + 1 < values.size()) {
+            Colour colour = code == 38 ? g.foreground : g.background;
+            if (values[i + 1] == 5 && i + 2 < values.size()) {
+                colour = ansi_colour(values[i + 2]);
+                i += 2;
+            } else if (values[i + 1] == 2 && i + 4 < values.size()) {
+                colour = rgb(std::clamp(values[i + 2], 0, 255), std::clamp(values[i + 3], 0, 255),
+                             std::clamp(values[i + 4], 0, 255));
+                i += 4;
+            }
+            if (code == 38) g.foreground = colour;
+            else g.background = colour;
+        }
+    }
+}
+
+/// Output is appended in batches. The worker only reads ConPTY; RichEdit and theme work stay on the UI thread.
+void append(std::wstring_view value) {
+    if (g.output_view == nullptr || value.empty()) return;
+    std::wstring run;
+    run.reserve(value.size());
+    const auto flush = [&] {
+        if (run.empty()) return;
+        const LRESULT end = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
+        SendMessageW(g.output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
+        CHARFORMAT2W format{};
+        set_ansi_colour(format);
+        SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+        SendMessageW(g.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(run.c_str()));
+        run.clear();
+    };
     for (wchar_t ch : value) {
         if (g.osc) {
             if (ch == 7 || ch == L'\\') {
@@ -72,18 +170,26 @@ void append(std::wstring_view value) {
         if (g.escape) {
             if (!g.csi && ch == L'[') {
                 g.csi = true;
+                g.csi_data.clear();
                 continue;
             }
             if (!g.csi && ch == L']') {
                 g.osc = true;
                 continue;
             }
-            if (g.csi && ch >= 0x40 && ch <= 0x7e) {
-                g.escape = g.csi = false;
-                continue;
-            }
-            if (!g.csi) {
-                g.escape = false;
+            g.escape = false;
+            continue;
+        }
+        if (g.csi) {
+            if (ch >= 0x40 && ch <= 0x7e) {
+                if (ch == L'm') {
+                    flush();
+                    sgr(g.csi_data);
+                }
+                g.csi = false;
+                g.csi_data.clear();
+            } else if (g.csi_data.size() < 64) {
+                g.csi_data += ch;
             }
             continue;
         }
@@ -91,17 +197,10 @@ void append(std::wstring_view value) {
             g.escape = true;
             continue;
         }
-        if (ch == L'\n' && (clean.empty() || clean.back() != L'\r')) {
-            clean += L'\r';
-        }
-        clean += ch;
+        if (ch == L'\n' && (run.empty() || run.back() != L'\r')) run += L'\r';
+        run += ch;
     }
-    if (clean.empty()) {
-        return;
-    }
-    const LRESULT length = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
-    SendMessageW(g.output_view, EM_SETSEL, static_cast<WPARAM>(length), static_cast<LPARAM>(length));
-    SendMessageW(g.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(clean.c_str()));
+    flush();
     SendMessageW(g.output_view, EM_SCROLLCARET, 0, 0);
 }
 
@@ -135,6 +234,10 @@ void stop_shell() {
 bool start_shell(bool use_cmd) {
     stop_shell();
     g.escape = g.csi = g.osc = false;
+    g.csi_data.clear();
+    g.foreground = palette().text;
+    g.background = palette().bg;
+    g.bold = false;
     SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
 
     wil::unique_handle child_input, parent_input, parent_output, child_output;
@@ -380,13 +483,20 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     SendMessageW(g.output_view, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(palette().bg));
     CHARFORMATW format{};
     format.cbSize = sizeof(format);
-    format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR;
+    format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BACKCOLOR;
     wcscpy_s(format.szFaceName, L"Cascadia Mono");
     format.yHeight = 10 * 20;
     format.crTextColor = palette().text;
+    format.crBackColor = palette().bg;
     SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&format));
     SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
     SendMessageW(g.input_view, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font()), TRUE);
+    // Reuse WinCpp's shared acrylic/glass implementation and keep native controls legible above it.
+    const Look look = current_look();
+    if (blur_behind(g.main, true, palette().bg, look.tint)) {
+        see_through(g.output_view, true, look.tint);
+        see_through(g.input_view, true, look.tint);
+    }
     SendMessageW(g.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
     SetWindowSubclass(g.input_view, input_proc, kInputSubclass, 0);
     layout();
