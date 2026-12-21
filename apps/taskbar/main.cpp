@@ -26,6 +26,7 @@
 #include <endpointvolume.h>
 #include <mmdeviceapi.h>
 #include <netlistmgr.h>
+#include <iphlpapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <propsys.h>
@@ -94,7 +95,7 @@ struct {
     wil::com_ptr<IAudioEndpointVolume> speakers;
     wil::com_ptr<INetworkListManager> network;
     int volume = -1; // percent; -1: no speakers
-    bool muted = false, online = false, battery = false, charging = false;
+    bool muted = false, online = false, wifi = false, battery = false, charging = false;
     int battery_percent = 0;
     tb::inputs::Now input; // what the window with the keyboard types with; its target is the last window that was not ours
     int ticks = 0;
@@ -541,7 +542,7 @@ tb::InputLabel input_label_now() {
 /// Network, volume and battery as they are now. True when something that shows changed.
 bool read_status() {
     const int volume = g.volume, percent = g.battery_percent;
-    const bool muted = g.muted, online = g.online, battery = g.battery, charging = g.charging;
+    const bool muted = g.muted, online = g.online, wifi = g.wifi, battery = g.battery, charging = g.charging;
     g.volume = -1;
     if (g.speakers) {
         float level = 0;
@@ -555,11 +556,33 @@ bool read_status() {
         VARIANT_BOOL connected = VARIANT_FALSE;
         g.online = SUCCEEDED(g.network->get_IsConnectedToInternet(&connected)) && connected != VARIANT_FALSE;
     }
+    // Internet reachability alone cannot distinguish Wi-Fi from a wired connection.
+    if (g.ticks % 5 == 0) {
+        ULONG bytes = 0;
+        const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+        DWORD result = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, nullptr, &bytes);
+        std::vector<BYTE> storage(bytes);
+        auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(storage.data());
+        if (result == ERROR_BUFFER_OVERFLOW && bytes != 0) {
+            storage.resize(bytes);
+            adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(storage.data());
+            result = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, adapters, &bytes);
+        }
+        g.wifi = false;
+        if (result == NO_ERROR) {
+            for (const IP_ADAPTER_ADDRESSES* adapter = adapters; adapter != nullptr; adapter = adapter->Next) {
+                if (adapter->IfType == IF_TYPE_IEEE80211 && adapter->OperStatus == IfOperStatusUp) {
+                    g.wifi = true;
+                    break;
+                }
+            }
+        }
+    }
     SYSTEM_POWER_STATUS power = {};
     g.battery = GetSystemPowerStatus(&power) && (power.BatteryFlag & 128) == 0 && power.BatteryFlag != 255 && power.BatteryLifePercent <= 100;
     g.battery_percent = g.battery ? power.BatteryLifePercent : 0;
     g.charging = g.battery && power.ACLineStatus == 1;
-    return volume != g.volume || percent != g.battery_percent || muted != g.muted || online != g.online || battery != g.battery || charging != g.charging;
+    return volume != g.volume || percent != g.battery_percent || muted != g.muted || online != g.online || wifi != g.wifi || battery != g.battery || charging != g.charging;
 }
 
 /// What the tooltip says about the part under the mouse; empty for none.
@@ -1137,7 +1160,7 @@ void paint(Surface& s, const RECT& r, bool background) {
         s.glyph(symbol, cell, colour, 12);
         x += px(kStatus);
     };
-    status(tb::Side::network, g.online ? L"\xE774" : L"\xF384", g.online ? p.text : p.dim); // a globe, or a globe struck out
+    status(tb::Side::network, g.wifi ? L"\xE701" : g.online ? L"\xE774" : L"\xF384", g.online || g.wifi ? p.text : p.dim); // Wi-Fi, wired internet, or offline
     status(tb::Side::volume, g.volume < 0 || g.muted ? L"\xE74F" : g.volume == 0 ? L"\xE992" : g.volume < 34 ? L"\xE993" : g.volume < 67 ? L"\xE994" : L"\xE995", g.volume < 0 ? p.dim : p.text);
     if (g.battery) {
         const RECT cell{x, top, x + px(kBattery), bottom};
