@@ -1207,3 +1207,6 @@ terminal_cmd = CMD
 
 terminal_clear = Vymazat
 comp_terminal = moderní terminál s PowerShellem a CMD
+
+widgets_title = Widgety WinCpp
+comp_widgets = widgety plochy
