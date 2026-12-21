@@ -19,6 +19,10 @@
 #include <thread>
 #include <vector>
 
+// Winsock declarations must precede windows.h before including iphlpapi.h.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include <windows.h>
 
 #include <windowsx.h>
