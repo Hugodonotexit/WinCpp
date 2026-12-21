@@ -123,7 +123,7 @@ The exes land in `build\release\bin`. Most run from there without installing. Mo
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md)
 
 
-- **Widgets** — clock and calendar, live network adapter details, printer queue controls, sticky notes and a to-do pad. Notes and tasks are saved under `%LOCALAPPDATA%\\WinCpp`.
+- **Widgets** — clock and calendar, live network adapter details, printer queue controls, sticky notes and a to-do pad. Notes and tasks are saved under `%LOCALAPPDATA%\\WinCpp`. Run `wincpp-widgets.exe --desktop` to place the widget dashboard on the desktop layer, beneath normal application windows.
 
 ## Credits and licence
 
