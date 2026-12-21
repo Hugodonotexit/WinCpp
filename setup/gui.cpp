@@ -38,6 +38,8 @@ using namespace wincpp::ui;
 namespace {
 
 constexpr UINT kList = 100, kLanguage = 101, kBack = 102, kNext = 103, kRemove = 104;
+/// The cards of the first page, from the top.
+constexpr int kFull = 0, kEverything = 1, kPrograms = 2, kChoose = 3;
 constexpr UINT kProgress = WM_APP + 1; // from the worker: a job changed; wParam 1: all of them are done
 
 struct Language {
@@ -73,8 +75,8 @@ struct State {
     installer::Layout layout;
     bool look = false;
     Page page = Page::options;
-    int option = 0; // the card chosen on the first page: everything, the programs only, choose yourself
-    RECT cards[3] = {}; // where the cards were painted
+    int option = 0; // the card chosen on the first page: kFull, kEverything, kPrograms or kChoose
+    RECT cards[4] = {}; // where the cards were painted
     int hot_card = -1;
     std::vector<installer::Mark> marks;
     bool restore_point = true;
@@ -559,7 +561,7 @@ void show_page(Page page) {
     const bool choosing = page == Page::options || page == Page::components;
     Text next = Text::setup_close;
     if (page == Page::options) {
-        next = g.option == 2 ? Text::setup_next : Text::setup_install;
+        next = g.option == kChoose ? Text::setup_next : Text::setup_install;
     } else if (page == Page::components) {
         next = Text::setup_apply;
     }
@@ -624,13 +626,14 @@ void next() {
         SendMessageW(g.main, WM_CLOSE, 0, 0);
     } else if (g.page == Page::components) {
         begin(true);
-    } else if (g.page == Page::options && g.option == 2) {
+    } else if (g.page == Page::options && g.option == kChoose) {
         show_page(Page::components);
     } else if (g.page == Page::options) {
         // what is installed stays; the card's components come on top
         const std::span<const installer::Component> all = installer::components();
         for (std::size_t i = 0; i < all.size(); ++i) {
-            g.marks[i].ticked = g.marks[i].installed || (g.option == 0 ? installer::full(all[i]) : installer::recommended(all[i]));
+            const bool wanted = g.option == kEverything || (g.option == kFull ? installer::full(all[i]) : installer::recommended(all[i]));
+            g.marks[i].ticked = g.marks[i].installed || wanted;
         }
         begin(false);
     }
@@ -718,7 +721,7 @@ int card(HDC dc, int which, Text title, Text about, int x, int y, int right) {
     const std::wstring_view words = t(about);
     const int inner = right - x - px(58) - px(20);
     const auto old_font = wil::SelectObject(dc, ui_font());
-    const RECT r = {x, y, right, y + px(50) + wrapped_height(dc, words, inner) + px(18)};
+    const RECT r = {x, y, right, y + px(50) + wrapped_height(dc, words, inner) + px(14)};
     g.cards[which] = r;
     round_rect(dc, r, px(8), chosen ? mix(p.bg, p.accent, 0.12f) : g.hot_card == which ? p.hover : mix(p.bg, p.hover, 0.5f), chosen ? p.accent : p.line);
     const RECT ring = {x + px(20), y + px(20), x + px(40), y + px(40)};
@@ -731,7 +734,7 @@ int card(HDC dc, int which, Text title, Text about, int x, int y, int right) {
         label(dc, t(title), {x + px(58), y + px(16), right - px(20), y + px(44)}, p.text, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     wrapped(dc, words, {x + px(58), y + px(48), x + px(58) + inner, r.bottom}, p.dim);
-    return r.bottom + px(16);
+    return r.bottom + px(10);
 }
 
 void paint_main() {
@@ -791,15 +794,16 @@ void paint_main() {
         y += px(82);
         y = sure_line(dc, t(g.look ? Text::setup_is_look : Text::setup_is_admin), x, y, right);
         y = sure_line(dc, t(Text::setup_point_note), x, y, right) + px(2);
-        y = card(dc, 0, Text::setup_full, Text::setup_full_about, x, y, right);
-        y = card(dc, 1, Text::setup_programs_only, Text::setup_recommended_about, x, y, right);
-        card(dc, 2, Text::setup_choose, Text::setup_choose_about, x, y, right);
+        y = card(dc, kFull, Text::setup_full, Text::setup_full_about, x, y, right);
+        y = card(dc, kEverything, Text::setup_all, Text::setup_all_about, x, y, right);
+        y = card(dc, kPrograms, Text::setup_programs_only, Text::setup_recommended_about, x, y, right);
+        card(dc, kChoose, Text::setup_choose, Text::setup_choose_about, x, y, right);
     });
 }
 
 int card_at(LPARAM lp) {
     const POINT at = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < static_cast<int>(std::size(g.cards)); ++i) {
         if (g.page == Page::options && PtInRect(&g.cards[i], at)) {
             return i;
         }
@@ -860,7 +864,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO& limits = *reinterpret_cast<MINMAXINFO*>(lp);
-        limits.ptMinTrackSize = {px(820), px(560)};
+        limits.ptMinTrackSize = {px(820), px(640)};
         return 0;
     }
     case WM_SETFOCUS:
@@ -951,5 +955,5 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     g.layout = installer::system_layout();
     // In Program Files, as the journal is: a folder a user could write to would let them swap an exe before it is installed.
     g.layout.source = g.layout.root / L"setup-payload";
-    return run(window(L"WinCppSetup", t(Text::setup_title), 980, 720, window_proc));
+    return run(window(L"WinCppSetup", t(Text::setup_title), 980, 790, window_proc));
 }

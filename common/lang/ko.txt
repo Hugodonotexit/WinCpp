@@ -1206,3 +1206,7 @@ inst_step_signin_task = 예약된 작업 {0} 만들기: 로그인할 때마다 �
 fm_open_with_more = 다른 프로그램
 fm_open_with_other = 다른 프로그램 선택...
 fm_pick_title = 프로그램 선택: 열면 선택됩니다
+
+# The installer: everything and the clean-up
+setup_all = 전부, Windows 정리 포함
+setup_all_about = 위 선택과 같고, 정리 프로그램 두 개도 설치합니다. 설치만으로는 아무것도 정리되지 않습니다: wincpp-debloat는 원격 분석, 광고, 백그라운드 서비스를 끄고 다시 켤 수 있고, wincpp-purge는 기본 제공 Store 앱을 영구히 제거합니다. 둘 다 직접 실행할 때만 동작합니다.

@@ -1206,3 +1206,7 @@ inst_step_signin_task = スケジュールされたタスク {0} を作成: サ�
 fm_open_with_more = その他のプログラム
 fm_open_with_other = 別のプログラムを選ぶ...
 fm_pick_title = プログラムを選択: 開くと選ばれます
+
+# The installer: everything and the clean-up
+setup_all = すべて (Windows のクリーンアップを含む)
+setup_all_about = 上の選択肢に加えて、2 つのクリーンアップ プログラムもインストールします。インストールしただけでは何も整理されません: wincpp-debloat はテレメトリ、広告、バックグラウンド サービスをオフにし、元に戻すこともできます。wincpp-purge は同梱の Store アプリを完全に削除します。どちらも実行したときだけ動作します。

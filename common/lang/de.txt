@@ -1206,3 +1206,7 @@ inst_step_signin_task = die geplante Aufgabe {0} anlegen: startet das Programm i
 fm_open_with_more = Weitere Programme
 fm_open_with_other = Anderes Programm wählen...
 fm_pick_title = Programm wählen: zum Auswählen öffnen
+
+# The installer: everything and the clean-up
+setup_all = Alles, mit dem Aufräumen von Windows
+setup_all_about = Wie die Auswahl darüber, dazu die beiden Aufräumprogramme. Ihre Installation räumt noch nichts auf: wincpp-debloat schaltet Telemetrie, Werbung und Hintergrunddienste aus und wieder ein, wincpp-purge entfernt mitgelieferte Store-Apps endgültig, jedes erst, wenn Sie es starten.

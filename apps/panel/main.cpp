@@ -766,27 +766,44 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
 }
 
+/// Our taskbar on one screen, as its window lies.
+struct Bar {
+    HMONITOR screen = nullptr;
+    RECT at{};
+    bool found = false, shown = false;
+};
+
 BOOL CALLBACK find_bar(HWND window, LPARAM out) {
     wchar_t name[64] = {};
     RECT r{};
-    auto& top = *reinterpret_cast<std::pair<HMONITOR, LONG>*>(out);
-    if (IsWindowVisible(window) && GetClassNameW(window, name, static_cast<int>(std::size(name))) != 0 && std::wstring_view(name) == L"WinCppTaskbar" && GetWindowRect(window, &r) &&
-        MonitorFromWindow(window, MONITOR_DEFAULTTONULL) == top.first) {
-        top.second = std::min(top.second, r.top);
+    auto& bar = *reinterpret_cast<Bar*>(out);
+    // a dock that a window lies under is out of the way and unseen, but still says where its middle is
+    if (GetClassNameW(window, name, static_cast<int>(std::size(name))) != 0 && std::wstring_view(name) == L"WinCppTaskbar" && GetWindowRect(window, &r) &&
+        MonitorFromWindow(window, MONITOR_DEFAULTTONULL) == bar.screen && (!bar.found || r.top < bar.at.top)) {
+        bar.at = r;
+        bar.found = true;
+        bar.shown = IsWindowVisible(window) != FALSE;
     }
     return TRUE;
 }
 
-/// The lower right corner of the screen the pointer is on, above the taskbar there.
+/// Where the window's lower right corner goes on the screen the pointer is on: above the taskbar, at the screen's
+/// right edge. Above a floating dock, which does not reach the screen's edges, the window stands in the middle of
+/// the dock, as the Start menu does.
 POINT corner_now() {
     POINT at{};
     GetCursorPos(&at);
-    const HMONITOR screen = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+    Bar bar;
+    bar.screen = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
     MONITORINFO info = {sizeof(info)};
-    GetMonitorInfoW(screen, &info);
-    std::pair<HMONITOR, LONG> top{screen, info.rcWork.bottom}; // a floating dock takes no room of the work area: its window says where it is
-    EnumWindows(find_bar, reinterpret_cast<LPARAM>(&top));
-    return {info.rcWork.right - px(12), top.second - px(12)};
+    GetMonitorInfoW(bar.screen, &info);
+    EnumWindows(find_bar, reinterpret_cast<LPARAM>(&bar));
+    const LONG edge = info.rcWork.right - px(12);
+    // a floating dock takes no room of the work area: its window says where it is
+    const LONG top = bar.found && bar.shown ? std::min(info.rcWork.bottom, bar.at.top) : info.rcWork.bottom;
+    const bool dock = bar.found && bar.at.left > info.rcMonitor.left + px(24) && bar.at.right < info.rcMonitor.right - px(24);
+    const LONG right = dock ? std::min(edge, (bar.at.left + bar.at.right + px(kWidth)) / 2) : edge;
+    return {right, top - px(12)};
 }
 
 } // namespace

@@ -1206,3 +1206,7 @@ inst_step_signin_task = criar a tarefa agendada {0}: inicia o programa no moment
 fm_open_with_more = Mais programas
 fm_open_with_other = Escolher outro programa...
 fm_pick_title = Escolha um programa: abra-o para o escolher
+
+# The installer: everything and the clean-up
+setup_all = Tudo, com a limpeza do Windows
+setup_all_about = Como a opção acima, e também os dois programas de limpeza. Instalá-los ainda não limpa nada: wincpp-debloat desliga e volta a ligar a telemetria, os anúncios e os serviços em segundo plano, wincpp-purge remove de vez os aplicativos da Store que vêm com o Windows, cada um só quando você o executa.

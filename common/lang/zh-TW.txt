@@ -1206,3 +1206,7 @@ inst_step_signin_task = 建立排定的工作 {0}: 每次登入的那一刻以�
 fm_open_with_more = 更多程式
 fm_open_with_other = 選擇其他程式...
 fm_pick_title = 選擇程式：開啟它即可選定
+
+# The installer: everything and the clean-up
+setup_all = 全部,包含 Windows 清理
+setup_all_about = 與上一項相同,另外安裝兩個清理程式。安裝它們還不會清理任何東西:wincpp-debloat 關閉遙測、廣告和背景服務,也能還原;wincpp-purge 永久移除預先安裝的 Store 應用程式。兩者都只在您執行時才動作。

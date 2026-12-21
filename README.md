@@ -54,35 +54,39 @@ WinCpp built from `main`). Treat them as orders of magnitude, not lab numbers.
 
 | What | Windows | WinCpp | Difference | How it was measured |
 |---|---:|---:|---:|---|
-| Find a file name on all of C: | 39,101 ms | 33 ms | 1,185× | `dir /s /b C:\*notepad*` against `wincpp-search notepad`, which searched three drives. The first `dir` run, before Windows had the folders in memory, took 107 s. `wincpp-search` asks its index servers, which stay in memory (about 150 MB here) |
-| Open a folder window | 351 ms | 63 ms | 5.6× | From starting `explorer.exe C:\Windows` (with Explorer already running as the shell) or `wincpp-files C:\Windows` until the new window is on screen and answers; 12 and 15 runs |
+| Find a file name on all of C: | 39,101 ms | 19 ms | 2,058× | `dir /s /b C:\*notepad*` against `wincpp-search notepad`, which searched three drives. The first `dir` run, before Windows had the folders in memory, took 107 s. `wincpp-search` asks its index servers, which stay in memory (about 150 MB here) |
+| Open a folder window | 351 ms | 53 ms | 6.6× | From starting `explorer.exe C:\Windows` (with Explorer already running as the shell) or `wincpp-files C:\Windows` until the new window is on screen and answers; 12 and 15 runs |
 | Pack 5,000 files into a ZIP | 2.8 s | 0.31 s | 8.9× | 5,000 text files, 25 MB together. Windows: its "Compressed (zipped) folder". WinCpp: "Compress to ZIP" picked from its file manager's menu, which writes the archive itself on all cores (0.2.1) |
-| Shell memory | 205 MB | 118 MB | 1.7× | Private working set after about twenty minutes as the shell. Windows: `explorer.exe`. WinCpp: taskbar, desktop and shell (78 MB) plus `ShellAppRuntime.exe` (41 MB), the host of Windows that WinCpp starts so that Store apps open without Explorer |
+| Shell memory in use | 205 MB | 3.7 MB | 55× | Private working set after about twenty minutes as the shell. Windows: `explorer.exe`. WinCpp: taskbar, desktop and shell (3.4 MB) plus `ShellAppRuntime.exe` (0.3 MB), the host of Windows that WinCpp starts so that Store apps open without Explorer. WinCpp hands memory it is not using back to Windows, so this is what stays in RAM while the shell is idle; what its own processes have reserved is 51 MB |
 
-The middle run of each is shown.
+The middle run of each is shown. Search, the folder window and memory are of 0.2.2; the ZIP row is of 0.2.1.
 
-The same four on the same machine with [WinRust](https://github.com/Lemxy/WinRust), the project WinCpp started from:
+The same on the same machine with [WinRust](https://github.com/Lemxy/WinRust), the project WinCpp started from:
 
-| What | Windows | WinRust | WinCpp |
-|---|---:|---:|---:|
-| Find a file name on all of C: | 39,101 ms | 26 ms | 33 ms |
-| Open a folder window | 351 ms | 127 ms | 66 ms |
-| Pack 5,000 files into a ZIP | 2.8 s | 0.97 s | 0.31 s |
-| Shell memory, the shell's own processes | 205 MB | 63 MB | 78 MB |
+![Benchmark: WinRust compared with WinCpp](docs/benchmark-winrust.svg)
 
-WinRust was measured after WinCpp was removed; only the folder windows were timed in one session, by turns (which
-is why WinCpp shows 66 ms here and 63 ms above). Every run and how it was made: [docs/benchmark.md](docs/benchmark.md).
+| What | Windows | WinRust | WinCpp | WinCpp against WinRust |
+|---|---:|---:|---:|---:|
+| Find a file name on all of C: | 39,101 ms | 26 ms | 19 ms | 1.4× faster |
+| Open a folder window | 351 ms | 127 ms | 53 ms | 2.4× faster |
+| Pack 5,000 files into a ZIP | 2.8 s | 0.97 s | 0.31 s | 3.1× faster |
+| Shell memory in use, the shell's own processes | 205 MB | 63 MB | 3.4 MB | 19× less |
+| Shell memory reserved, the same processes | not measured | 73 MB | 51 MB | 1.4× less |
 
-The ZIP row is from 0.2.1, where the file manager writes ZIP files itself on all cores; with `tar.exe`, as
-before, it took 0.89 s. The other rows were measured before 0.2.1 and are not measured again yet: there the
-folder window opens a quarter sooner (55 ms in place of 73 ms, not installed) and one question to the search
-index takes 2.9 ms in place of 20.4 ms. The figures and what they do not show are in the same document.
+WinRust was measured on 21 December 2026, after WinCpp was removed, so the two never ran side by side. Starting a
+program that does nothing took 17 to 22 ms on this machine on those days, which is most of both search figures.
+Every run and how it was made: [docs/benchmark.md](docs/benchmark.md).
+
+The file manager writes ZIP files itself on all cores since 0.2.1; with `tar.exe`, as before, the ZIP row was
+0.89 s. In 0.2.0 the search took 33 ms, the folder window 66 ms and the shell had 78 MB in use. What changed, and
+what the figures do not show, is in the same document.
 
 ## Install
 
 1. Download `WinCpp.exe` from the [latest release](https://github.com/Hugodonotexit/WinCpp/releases/latest) and
    start it. Windows asks for administrator rights.
-2. Pick **WinCpp in place of Windows** and press **Install**: everything but the Windows clean-up. Or
+2. Pick **WinCpp in place of Windows** and press **Install**: everything but the Windows clean-up
+   (**Everything, with the Windows clean-up** installs the two clean-up programs too). Or
    **Programs only**, which replaces and removes nothing in Windows, or **Choose yourself**: the list has four
    groups and is ticked as your PC is.
 3. The last page shows how each component went. The WinCpp taskbar, desktop and search card start at once, and

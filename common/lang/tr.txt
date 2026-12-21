@@ -1206,3 +1206,7 @@ inst_step_signin_task = {0} zamanlanmış görevini oluştur: programı her otur
 fm_open_with_more = Diğer programlar
 fm_open_with_other = Başka bir program seç...
 fm_pick_title = Bir program seçin: seçmek için açın
+
+# The installer: everything and the clean-up
+setup_all = Her şey, Windows temizliğiyle birlikte
+setup_all_about = Üstteki seçenek gibi, ayrıca iki temizlik programı da yüklenir. Yüklemek henüz hiçbir şeyi temizlemez: wincpp-debloat telemetriyi, reklamları ve arka plan hizmetlerini kapatır ve geri açar, wincpp-purge Windows'la gelen Store uygulamalarını kalıcı olarak kaldırır; her biri yalnızca çalıştırdığınızda.

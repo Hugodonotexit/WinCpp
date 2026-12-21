@@ -7,23 +7,23 @@
 <rect x="28" y="96" width="824" height="132" rx="10" fill="#222222" stroke="#333333"/>
 <text x="48" y="126" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#efefef">Find a file name on all of C:</text>
 <text x="48" y="146" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" fill="#9c9c9c">dir /s  vs  wincpp-search (index)</text>
-<text x="832" y="126" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#efefef" text-anchor="end">1,185× faster</text>
+<text x="832" y="126" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#efefef" text-anchor="end">2,058× faster</text>
 <text x="48" y="176" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#9c9c9c">Windows</text>
 <path d="M144,162 h574.0 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-574.0 z" fill="#338ced"/>
 <text x="732.0" y="176" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">39,101 ms</text>
 <text x="48" y="202" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#9c9c9c">WinCpp</text>
 <path d="M144,188 h1.5 a1.5,1.5 0 0 1 1.5,1.5 v15.0 a1.5,1.5 0 0 1 -1.5,1.5 h-1.5 z" fill="#e76624"/>
-<text x="157.0" y="202" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">33 ms</text>
+<text x="157.0" y="202" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">19 ms</text>
 <rect x="28" y="242" width="824" height="132" rx="10" fill="#222222" stroke="#333333"/>
 <text x="48" y="272" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#efefef">Open a folder window</text>
 <text x="48" y="292" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" fill="#9c9c9c">explorer.exe  vs  wincpp-files</text>
-<text x="832" y="272" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#efefef" text-anchor="end">5.6× faster</text>
+<text x="832" y="272" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#efefef" text-anchor="end">6.6× faster</text>
 <text x="48" y="322" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#9c9c9c">Windows</text>
 <path d="M144,308 h574.0 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-574.0 z" fill="#338ced"/>
 <text x="732.0" y="322" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">351 ms</text>
 <text x="48" y="348" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#9c9c9c">WinCpp</text>
-<path d="M144,334 h99.7 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-99.7 z" fill="#e76624"/>
-<text x="257.7" y="348" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">63 ms</text>
+<path d="M144,334 h83.3 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-83.3 z" fill="#e76624"/>
+<text x="241.3" y="348" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">53 ms</text>
 <rect x="28" y="388" width="824" height="132" rx="10" fill="#222222" stroke="#333333"/>
 <text x="48" y="418" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#efefef">Pack 5,000 files into a ZIP</text>
 <text x="48" y="438" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" fill="#9c9c9c">zipped folder  vs  wincpp-files</text>
@@ -35,14 +35,14 @@
 <path d="M144,480 h61.2 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-61.2 z" fill="#e76624"/>
 <text x="219.2" y="494" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">0.31 s</text>
 <rect x="28" y="534" width="824" height="132" rx="10" fill="#222222" stroke="#333333"/>
-<text x="48" y="564" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#efefef">Shell memory</text>
+<text x="48" y="564" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#efefef">Shell memory in use</text>
 <text x="48" y="584" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" fill="#9c9c9c">explorer.exe  vs  taskbar + desktop + shell + app host</text>
-<text x="832" y="564" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#efefef" text-anchor="end">1.7× less memory</text>
+<text x="832" y="564" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#efefef" text-anchor="end">55× less memory</text>
 <text x="48" y="614" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#9c9c9c">Windows</text>
 <path d="M144,600 h574.0 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-574.0 z" fill="#338ced"/>
 <text x="732.0" y="614" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">205 MB</text>
 <text x="48" y="640" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#9c9c9c">WinCpp</text>
-<path d="M144,626 h328.7 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-328.7 z" fill="#e76624"/>
-<text x="486.7" y="640" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">118 MB</text>
-<text x="28" y="698" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" fill="#9c9c9c">Ryzen 9 9950X3D · 32 GB · SATA SSD, NTFS · Windows 11 build 26340 · WinCpp built from main · treat as orders of magnitude, not lab numbers</text>
+<path d="M144,626 h6.4 a4.0,4.0 0 0 1 4.0,4.0 v10.0 a4.0,4.0 0 0 1 -4.0,4.0 h-6.4 z" fill="#e76624"/>
+<text x="164.4" y="640" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#efefef">3.7 MB</text>
+<text x="28" y="698" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" fill="#9c9c9c">Ryzen 9 9950X3D · 32 GB · SATA SSD, NTFS · Windows 11 build 26340 · WinCpp built from main on 22 Dec 2026 · orders of magnitude, not lab numbers</text>
 </svg>

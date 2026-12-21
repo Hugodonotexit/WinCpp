@@ -10,6 +10,8 @@ It has four steps, named at its left: Options, Components, Installing, Finish.
 
 - **WinCpp in place of Windows** on the first page installs every component but `purge` and `debloat`, which
   take things away from Windows. What is installed already stays.
+- **Everything, with the Windows clean-up** installs those two as well. Installing them cleans nothing: each
+  changes Windows only when it is run.
 - **Programs only** installs `du diskmap photo calc notepad player settings updates`: nothing in Windows is
   replaced or removed by them.
 - The taskbar of a user who has pinned nothing to it yet shows the WinCpp file manager and settings, then the

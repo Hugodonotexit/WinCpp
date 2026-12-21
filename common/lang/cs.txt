@@ -1206,3 +1206,7 @@ inst_step_signin_task = vytvořit naplánovanou úlohu {0}: spustí program v ok
 fm_open_with_more = Další programy
 fm_open_with_other = Vybrat jiný program...
 fm_pick_title = Vyberte program: otevřením jej zvolíte
+
+# The installer: everything and the clean-up
+setup_all = Vše, včetně úklidu Windows
+setup_all_about = Jako volba výše a k tomu oba úklidové programy. Jejich instalace zatím nic neuklidí: wincpp-debloat vypíná a zase zapíná telemetrii, reklamy a služby na pozadí, wincpp-purge natrvalo odebírá předinstalované aplikace ze Storu, každý až po spuštění.

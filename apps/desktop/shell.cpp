@@ -19,7 +19,7 @@
 //                          guard when its guard ends, so ending either one in Task Manager leaves the session guarded.
 //
 // It depends on one setting, the installer's "Shell" value, and writes one value, for seconds and only to bring
-// Explorer back (start_explorer). Windows' own rule stays as it is: a shell that crashes is started again by
+// Explorer back (start_explorer), and one key that ends with the session (mark_lists_run). Windows' own rule stays as it is: a shell that crashes is started again by
 // Windows (AutoRestartShell), which finds the programs of the sign-in started already. Explorer is ended with exit
 // code 1, which Windows takes as "ended on purpose". Folder windows of Explorer are other processes and are left
 // alone.
@@ -205,17 +205,32 @@ bool start_explorer() {
     return true;
 }
 
+/// The host below carries Explorer's own code for the `Run` lists and goes through them at its start, over half a
+/// minute and without asking Task Manager's switches: every program came a second time, and those switched off
+/// came too. It leaves them alone in a session that carries Explorer's mark for "the lists were run", a key that
+/// ends with the session. Explorer made it where it was the shell first; here it is made for it. True when it is there.
+bool mark_lists_run() {
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) {
+        return false;
+    }
+    const std::wstring key = LR"(Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\)" + std::to_wstring(session) + L"\\RunStuffHasBeenRun";
+    wil::unique_hkey made;
+    return RegCreateKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_READ, nullptr, &made, nullptr) == ERROR_SUCCESS;
+}
+
 /// Store apps (Snipping Tool, Calculator, Windows' own Settings) are started through services Explorer hosts while
 /// it is the shell; without them their start ends in "class not registered" and a process without a window.
 /// Windows has a small host for exactly this, for machines whose shell is not Explorer: it is started once Explorer's
-/// shell is gone, and left alone where it runs already.
+/// shell is gone, and left alone where it runs already. Not started where the mark above cannot be made: the
+/// programs a user switched off stay off.
 void start_app_runtime() {
     const std::filesystem::path runtime = app_runtime_exe();
     if (runtime.empty() || GetShellWindow() != nullptr || process_running(L"ShellAppRuntime.exe")) {
         return;
     }
     std::error_code ec;
-    if (std::filesystem::exists(runtime, ec)) {
+    if (std::filesystem::exists(runtime, ec) && mark_lists_run()) {
         (void)start(runtime, {});
     }
 }

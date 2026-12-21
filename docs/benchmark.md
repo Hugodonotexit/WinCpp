@@ -5,19 +5,30 @@ screens at 150%. Treat them as orders of magnitude, not lab numbers. The middle 
 
 ## Windows, WinRust and WinCpp
 
-Measured in December 2026. Windows and WinCpp: WinCpp built from `main` after v0.2.0. WinRust: the release
-installed on 21 December 2026, with everything it offers (bar, file manager as the shell, search).
+Measured in December 2026. Windows: before WinCpp was installed. WinRust: the release installed on 21 December
+2026, with everything it offers (bar, file manager as the shell, search). WinCpp: v0.2.2 as built on 22 December
+2026, installed and signed in with.
 
-| What | Windows | WinRust | WinCpp |
-|---|---:|---:|---:|
-| Find a file name on all of C: | 39,101 ms | 26 ms | 33 ms |
-| Open a folder window | 351 ms | 127 ms | 66 ms |
-| Pack 5,000 files into a ZIP | 2.8 s | 0.97 s | 0.31 s |
-| Shell memory, the shell's own processes | 205 MB | 63 MB | 78 MB |
-| Shell memory with Windows' host for Store apps | 205 MB | 103 MB | 118 MB |
+![Windows compared with WinCpp](benchmark.svg)
 
-The ZIP figure of WinCpp is that of v0.2.1 (see "ZIP" under "Changes since the table"); with `tar.exe`, as in v0.2.0, it
-was 0.89 s. The other rows are still those of v0.2.0.
+![WinRust compared with WinCpp](benchmark-winrust.svg)
+
+| What | Windows | WinRust | WinCpp | v0.2.0 |
+|---|---:|---:|---:|---:|
+| Find a file name on all of C: | 39,101 ms | 26 ms | 19 ms | 33 ms |
+| Open a folder window | 351 ms | 127 ms | 53 ms | 66 ms |
+| Pack 5,000 files into a ZIP | 2.8 s | 0.97 s | 0.31 s | 0.89 s |
+| Shell memory in use, the shell's own processes | 205 MB | 63 MB | 3.4 MB | 78 MB |
+| Shell memory in use with Windows' host for Store apps | 205 MB | 103 MB | 3.7 MB | 118 MB |
+| Shell memory reserved, the shell's own processes | not measured | 73 MB | 51 MB | not measured |
+
+The last column is WinCpp as it was first measured, the version "How each was measured" below describes. What
+changed since, and the runs behind the WinCpp column, are under "The changes of 0.2.2, as installed". The ZIP
+figure is that of v0.2.1 (see "ZIP" under "Changes since the table").
+
+"In use" is the private working set: what lies in RAM. WinCpp hands memory it has not touched lately back to
+Windows, its own and the host's, so its figure is that of an idle shell. "Reserved" is the private bytes: what the
+processes have asked for, in RAM or not.
 
 The three were not installed at the same time: Windows and WinCpp were measured first, WinRust after WinCpp was
 removed. Only the folder window of WinRust and WinCpp was timed in one session, by turns.
@@ -63,6 +74,35 @@ answers a message; the window is then closed.
 - Not counted on either side: the search index servers and the search card. Under WinRust,
   `StartMenuExperienceHost.exe` (57.5 MB) and `SearchHost.exe` (42.8 MB) of Windows were also running; whether
   they ran under WinCpp was not looked at.
+
+## The changes of 0.2.2, as installed
+
+Measured on 22 December 2026 with the build of that day installed over 0.2.1. Search and the folder window were
+timed before the first sign-in with it, memory 23 minutes after that sign-in. The same machine and the same ways
+of measuring as above.
+
+| What | WinRust | WinCpp 0.2.1 | WinCpp 0.2.2 |
+|---|---:|---:|---:|
+| Find a file name on all of C: | 26 ms | 28 ms | 19 ms |
+| Open a folder window | 127 ms | 66 ms | 53 ms |
+| Shell memory in use, the shell's own processes | 63 MB | 2.6 MB | 3.4 MB |
+| Shell memory reserved, the same processes | 73 MB | 268 MB | 51 MB |
+
+- Search: `wincpp-search notepad --top 100000`, 21 runs, three times: middle 19.0, 18.8 and 18.3 ms (the last for
+  `report 2024`). `whoami.exe`, which does nothing, took 16.8 ms the same way in the same minute, so a search is two
+  milliseconds more than starting a program. The 28 ms of 0.2.1 are from the day before, when `whoami.exe` took 22 ms.
+- Folder window: 15 runs, 91, 61, 52, 53, 49, 57, 53, 48, 46, 49, 67, 85, 55, 59, 50; middle 53 ms.
+- Memory, 23 minutes after the sign-in: `wincpp-taskbar` 1.3 and 0.8 MB in use, 9.0 and 1.9 MB reserved;
+  `wincpp-desktop` 0.1 and 37.0 MB; `wincpp-shell` 0.7 and 0.5 MB, 1.5 and 1.2 MB. Together 3.4 MB in use and 51 MB
+  reserved. The desktop's 37 MB are the wallpaper at the size of each of the three screens (14.1, 7.9 and 7.9 MB),
+  which GDI draws from. Seven minutes after a start, before that sign-in, 6.2 MB were in use. In use is more than
+  under 0.2.1 because the bar now draws in its own memory, not the graphics card's.
+- `ShellAppRuntime.exe`, Windows' host for Store apps: 0.3 MB in use and 90 MB reserved at the same moment.
+- The sign-in: the taskbar and the desktop were started 0.6 s after the sign-in began, and Explorer never ran.
+  No such figure was taken for Windows or WinRust.
+- The search card, the clipboard history, window snapping and the window switcher: one process, 1.8 MB in use and
+  2.4 MB reserved, where 0.2.1 had four with 2.3 MB in use and 7.0 MB reserved together.
+- The index server runs at the usual priority (8; 6 under 0.2.1).
 
 ## Whole-program optimisation
 
