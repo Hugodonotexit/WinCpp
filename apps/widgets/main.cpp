@@ -31,6 +31,7 @@ struct Job { DWORD id = 0; std::wstring title; };
 struct {
     HWND main = nullptr, clock = nullptr, calendar = nullptr, network = nullptr;
     HWND jobs = nullptr, note = nullptr, todo = nullptr, status = nullptr;
+    bool desktop = false;
     std::vector<Job> queue;
     wil::unique_hfont heading;
 } g;
@@ -225,6 +226,21 @@ void job_action(DWORD command) {
     if (!SetJobW(printer.get(), job.id, 0, nullptr, command)) SetWindowTextW(g.status, L"Printer action failed.");
     refresh_jobs();
 }
+HWND desktop_anchor() {
+    HWND current = FindWindowW(L"Progman", nullptr);
+    if (!current) return HWND_BOTTOM;
+    for (;;) {
+        HWND above = GetWindow(current, GW_HWNDPREV);
+        if (!above) return HWND_BOTTOM;
+        wchar_t name[32]{};
+        if (!GetClassNameW(above, name, static_cast<int>(std::size(name)))) return above;
+        if (std::wstring_view(name) == L"WorkerW") {
+            current = above;
+            continue;
+        }
+        return above;
+    }
+}
 void layout_widgets() {
     if (!g.main || !g.clock) return;
     const SIZE area = client(g.main);
@@ -266,6 +282,18 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
         layout_widgets();
         return 0;
+    case WM_NCHITTEST:
+        if (g.desktop) {
+            const LRESULT hit = DefWindowProcW(h, msg, wp, lp);
+            if (hit == HTCLIENT && GET_Y_LPARAM(lp) - (GetWindowRect(h, nullptr), 0) < px(42)) return HTCAPTION;
+            return hit;
+        }
+        break;
+    case WM_ACTIVATE:
+        if (g.desktop && LOWORD(wp) != WA_INACTIVE) {
+            SetWindowPos(h, desktop_anchor(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        break;
     case WM_COMMAND:
         if ((HIWORD(wp) == EN_CHANGE) && (LOWORD(wp) == kNote || LOWORD(wp) == kTodo)) {
             KillTimer(h, 2);
@@ -293,9 +321,12 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
+int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command, _In_ int) {
     apply_configured_language();
-    g.main = window(kClass, L"WinCpp Widgets", 900, 700, proc, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN);
+    g.desktop = command && std::wstring_view(command).find(L"--desktop") != std::wstring_view::npos;
+    const DWORD style = g.desktop ? WS_POPUP | WS_CLIPCHILDREN : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+    const DWORD ex = g.desktop ? WS_EX_TOOLWINDOW : 0;
+    g.main = window(kClass, L"WinCpp Widgets", 900, 700, proc, style, ex);
     if (!g.main) return 1;
     const int pad = px(16), gap = px(12), left = px(430), right = px(410);
     const int top = px(74), half = px(190);
@@ -340,6 +371,13 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     layout_widgets();
     SetTimer(g.main, 1, 1000, nullptr);
     SetTimer(g.main, 3, 15000, nullptr);
-    ShowWindow(g.main, SW_SHOW);
+    if (g.desktop) {
+        const int x = std::max(0, GetSystemMetrics(SM_CXSCREEN) - px(924));
+        const int y = std::max(0, GetSystemMetrics(SM_CYSCREEN) - px(724));
+        SetWindowPos(g.main, desktop_anchor(), x, y, px(900), px(700), SWP_NOACTIVATE);
+        ShowWindow(g.main, SW_SHOWNOACTIVATE);
+    } else {
+        ShowWindow(g.main, SW_SHOW);
+    }
     return ui::run(g.main);
 }
