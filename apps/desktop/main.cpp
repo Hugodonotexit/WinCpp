@@ -562,11 +562,11 @@ void watch_video() {
 }
 
 /// A veil of white over `r`: the wallpaper shows through, lighter. `strength` of 255.
-void veil(HDC dc, const RECT& r, BYTE strength) {
+void veil(HDC dc, const RECT& r, BYTE strength, COLORREF colour = RGB(255, 255, 255)) {
     const wil::unique_hdc memory(CreateCompatibleDC(dc));
     const wil::unique_hbitmap dot(CreateCompatibleBitmap(dc, 1, 1));
     const auto before = wil::SelectObject(memory.get(), dot.get());
-    SetPixel(memory.get(), 0, 0, RGB(255, 255, 255));
+    SetPixel(memory.get(), 0, 0, colour);
     const BLENDFUNCTION blend = {AC_SRC_OVER, 0, strength, 0};
     AlphaBlend(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, memory.get(), 0, 0, 1, 1, blend);
 }
@@ -600,12 +600,7 @@ void paint(HWND window, HDC dc, const RECT& r) {
         }
         const RECT cell{spot.x + sx(window, 2), spot.y + sx(window, 2), spot.x + grid.cell_w - sx(window, 2), spot.y + grid.cell_h - sx(window, 2)};
         if (static_cast<int>(i) == g.selected) {
-            const Colour tint = is_macos(current_style()) ? palette().accent : RGB(255, 255, 255);
-            const wil::unique_hbrush brush(CreateSolidBrush(tint));
-            const wil::unique_hpen pen(CreatePen(PS_NULL, 0, tint));
-            const auto old_brush = wil::SelectObject(dc, brush.get());
-            const auto old_pen = wil::SelectObject(dc, pen.get());
-            RoundRect(dc, cell.left, cell.top, cell.right, cell.bottom, sx(window, is_macos(current_style()) ? 10 : 0), sx(window, is_macos(current_style()) ? 10 : 0));
+            veil(dc, cell, 70, is_macos(current_style()) ? palette().accent : RGB(255, 255, 255));
         } else if (static_cast<int>(i) == g.hover) {
             veil(dc, cell, 35);
         }
