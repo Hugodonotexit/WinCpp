@@ -1190,3 +1190,12 @@ tb_input_settings = Параметры языка
 comp_switch = переключатель окон по Alt+Tab с изображением каждого окна, где Проводник не является оболочкой; запускается при входе
 switch_title = Переключатель окон
 switch_usage = wincpp-switch   работает в фоне: Alt+Tab показывает все окна, при отпускании Alt выбранное выходит вперёд
+
+terminal_title = Терминал WinCpp
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = Очистить
+comp_terminal = современный терминал с PowerShell и CMD

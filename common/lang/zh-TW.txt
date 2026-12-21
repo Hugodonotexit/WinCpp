@@ -1198,3 +1198,12 @@ tb_input_settings = 語言設定
 comp_switch = Alt+Tab 視窗切換器：顯示每個視窗的畫面，在檔案總管不是殼層時生效；登入時啟動
 switch_title = 視窗切換器
 switch_usage = wincpp-switch   在背景執行：Alt+Tab 顯示所有視窗，放開 Alt 後選取的視窗來到前面
+
+terminal_title = WinCpp 終端機
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = 清除
+comp_terminal = 支援 PowerShell 和 CMD 的現代終端機

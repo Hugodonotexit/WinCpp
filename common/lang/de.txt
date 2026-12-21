@@ -1198,3 +1198,12 @@ tb_input_settings = Spracheinstellungen
 comp_switch = Fensterumschalter auf Alt+Tab mit einem Bild jedes Fensters, wo der Explorer nicht die Shell ist; startet bei der Anmeldung
 switch_title = Fensterumschalter
 switch_usage = wincpp-switch   bleibt im Hintergrund: Alt+Tab zeigt jedes Fenster, beim Loslassen von Alt kommt das markierte nach vorn
+
+terminal_title = WinCpp-Terminal
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = Leeren
+comp_terminal = modernes Terminal mit PowerShell und CMD

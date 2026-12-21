@@ -18,6 +18,7 @@
 #include <wil/resource.h>
 
 #include <wincpp/config.h>
+#include <wincpp/text.h>
 #include <wincpp/ui/ui.h>
 
 using namespace wincpp;
@@ -336,16 +337,16 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
 int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line, _In_ int) {
     apply_configured_language();
     LoadLibraryW(L"Msftedit.dll");
-    g.main = window(kClass, L"WinCpp Terminal", 920, 620, proc, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN);
+    g.main = window(kClass, t(Text::terminal_title), 920, 620, proc, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN);
     if (g.main == nullptr) {
         return 1;
     }
     g.output_view = ctl(g.main, L"RICHEDIT50W", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 1);
     g.input_view = ctl(g.main, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 2);
     g.status = ctl(g.main, L"STATIC", L"", SS_CENTERIMAGE, 0, 3);
-    g.powershell = ctl(g.main, L"BUTTON", L"PowerShell", WS_TABSTOP, 0, kPowerShell);
-    g.cmd = ctl(g.main, L"BUTTON", L"CMD", WS_TABSTOP, 0, kCmd);
-    g.clear = ctl(g.main, L"BUTTON", L"Clear", WS_TABSTOP, 0, kClear);
+    g.powershell = ctl(g.main, L"BUTTON", t(Text::terminal_power_shell), WS_TABSTOP, 0, kPowerShell);
+    g.cmd = ctl(g.main, L"BUTTON", t(Text::terminal_cmd), WS_TABSTOP, 0, kCmd);
+    g.clear = ctl(g.main, L"BUTTON", t(Text::terminal_clear), WS_TABSTOP, 0, kClear);
     if (g.output_view == nullptr || g.input_view == nullptr || g.status == nullptr) {
         return 1;
     }

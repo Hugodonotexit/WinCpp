@@ -1198,3 +1198,12 @@ tb_input_settings = 语言设置
 comp_switch = Alt+Tab 窗口切换器：显示每个窗口的画面，在资源管理器不是外壳时生效；登录时启动
 switch_title = 窗口切换器
 switch_usage = wincpp-switch   在后台运行：Alt+Tab 显示所有窗口，松开 Alt 后选中的窗口来到前面
+
+terminal_title = WinCpp 终端
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = 清除
+comp_terminal = 支持 PowerShell 和 CMD 的现代终端

@@ -1202,3 +1202,12 @@ tb_input_settings = Language settings
 comp_switch = window switcher on Alt+Tab with a picture of every window, where Explorer is not the shell; started at sign-in
 switch_title = Window switcher
 switch_usage = wincpp-switch   stays in the background: Alt+Tab shows every window, letting go of Alt brings the marked one forward
+
+terminal_title = WinCpp Terminal
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = Clear
+comp_terminal = modern terminal with PowerShell and CMD

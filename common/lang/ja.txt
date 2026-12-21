@@ -1198,3 +1198,12 @@ tb_input_settings = 言語の設定
 comp_switch = Alt+Tab のウィンドウ切り替え。各ウィンドウの画像付き。エクスプローラーがシェルでない場合に働きます。サインイン時に起動
 switch_title = ウィンドウ切り替え
 switch_usage = wincpp-switch   バックグラウンドで動作: Alt+Tab ですべてのウィンドウを表示し、Alt を離すと選んだウィンドウが前面に出ます
+
+terminal_title = WinCpp ターミナル
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = クリア
+comp_terminal = PowerShell と CMD に対応した最新のターミナル

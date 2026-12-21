@@ -1198,3 +1198,12 @@ tb_input_settings = Paramètres de langue
 comp_switch = sélecteur de fenêtres sur Alt+Tab avec une image de chaque fenêtre, là où l'Explorateur n'est pas le shell ; démarre à l'ouverture de session
 switch_title = Sélecteur de fenêtres
 switch_usage = wincpp-switch   reste en arrière-plan : Alt+Tab montre chaque fenêtre, relâcher Alt amène la fenêtre marquée au premier plan
+
+terminal_title = Terminal WinCpp
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = Effacer
+comp_terminal = terminal moderne avec PowerShell et CMD

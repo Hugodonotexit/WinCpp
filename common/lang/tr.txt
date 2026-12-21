@@ -1198,3 +1198,12 @@ tb_input_settings = Dil ayarları
 comp_switch = Alt+Tab pencere değiştirici: her pencerenin resmiyle, Explorer kabuk olmadığında çalışır; oturum açılırken başlar
 switch_title = Pencere değiştirici
 switch_usage = wincpp-switch   arka planda kalır: Alt+Tab her pencereyi gösterir, Alt bırakılınca işaretli pencere öne gelir
+
+terminal_title = WinCpp Terminali
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = Temizle
+comp_terminal = PowerShell ve CMD destekli modern terminal

@@ -1198,3 +1198,12 @@ tb_input_settings = Nastavení jazyka
 comp_switch = přepínač oken na Alt+Tab s náhledem každého okna, kde Průzkumník není shellem; spouští se při přihlášení
 switch_title = Přepínač oken
 switch_usage = wincpp-switch   zůstává na pozadí: Alt+Tab ukáže všechna okna, po puštění klávesy Alt se označené okno dostane dopředu
+
+terminal_title = Terminál WinCpp
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = Vymazat
+comp_terminal = moderní terminál s PowerShellem a CMD

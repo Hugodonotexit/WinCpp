@@ -1198,3 +1198,12 @@ tb_input_settings = 언어 설정
 comp_switch = Alt+Tab 창 전환기: 창마다 미리 보기 표시, 탐색기가 셸이 아닐 때 작동; 로그인할 때 시작
 switch_title = 창 전환기
 switch_usage = wincpp-switch   백그라운드에서 실행: Alt+Tab으로 모든 창을 보여 주고, Alt를 놓으면 표시된 창이 앞으로 옵니다
+
+terminal_title = WinCpp 터미널
+
+terminal_power_shell = PowerShell
+
+terminal_cmd = CMD
+
+terminal_clear = 지우기
+comp_terminal = PowerShell 및 CMD를 지원하는 최신 터미널
