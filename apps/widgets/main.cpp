@@ -256,6 +256,17 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     if (!g.main) return 1;
     const int pad = px(16), gap = px(12), left = px(430), right = px(410);
     const int top = px(74), half = px(190);
+    const int lower = top + px(252);
+    HWND calendar_card = ctl(g.main, L"BUTTON", L"Calendar", BS_GROUPBOX, 0, 200);
+    HWND network_card = ctl(g.main, L"BUTTON", L"Network", BS_GROUPBOX, 0, 201);
+    HWND printer_card = ctl(g.main, L"BUTTON", L"Printer queue", BS_GROUPBOX, 0, 202);
+    HWND note_card = ctl(g.main, L"BUTTON", L"Sticky note", BS_GROUPBOX, 0, 203);
+    HWND todo_card = ctl(g.main, L"BUTTON", L"To-do list", BS_GROUPBOX, 0, 204);
+    place(calendar_card, pad, top - px(8), left, half + px(16));
+    place(network_card, pad, top + half + gap - px(8), left, px(196));
+    place(printer_card, pad + left + gap, top - px(8), right, px(250));
+    place(note_card, pad, lower - px(8), left, px(246));
+    place(todo_card, pad + left + gap, lower - px(8), right, px(246));
     g.clock = label(g.main, L"", kClock);
     place(g.clock, pad, pad, client(g.main).cx - 2 * pad, px(40));
     g.calendar = label(g.main, L"", kCalendar);
@@ -272,7 +283,6 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     place(del, pad + left + gap + px(252), top + px(176), px(112), px(32));
     g.status = label(g.main, L"", 0);
     place(g.status, pad + left + gap, top + px(214), right, px(26));
-    const int lower = top + px(252);
     label(g.main, L"Sticky note", kNote);
     g.note = ctl(g.main, L"EDIT", L"", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, kNote);
     place(g.note, pad, lower, left, px(230));
