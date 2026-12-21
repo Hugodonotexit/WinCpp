@@ -224,13 +224,53 @@ void job_action(DWORD command) {
     if (!SetJobW(printer.get(), job.id, 0, nullptr, command)) SetWindowTextW(g.status, L"Printer action failed.");
     refresh_jobs();
 }
+void layout_widgets() {
+    if (!g.main || !g.clock) return;
+    const SIZE area = client(g.main);
+    const int pad = px(16), gap = px(12);
+    const int width = std::max(px(300), area.cx - pad * 2);
+    const int left = std::max(px(300), (width - gap) / 2);
+    const int right = std::max(px(260), width - left - gap);
+    const int x2 = pad + left + gap;
+    const int top = px(74), half = px(190), lower = top + px(252);
+    const int card_height = std::max(px(170), area.cy - lower - pad);
+    place(g.clock, pad, pad, width, px(40));
+    place(g.calendar, pad, top, left, half);
+    place(g.network, pad, top + half + gap, left, px(180));
+    place(g.jobs, x2, top, right, px(170));
+    place(g.status, x2, top + px(214), right, px(26));
+    place(g.note, pad, lower, left, card_height);
+    place(g.todo, x2, lower, right, card_height);
+    for (const auto [id, x, y, w, h] : std::array<std::array<int,5>,5>{{
+        {{200,pad,top - px(8),left,half + px(16)}},
+        {{201,pad,top + half + gap - px(8),left,px(196)}},
+        {{202,x2,top - px(8),right,px(250)}},
+        {{203,pad,lower - px(8),left,card_height + px(16)}},
+        {{204,x2,lower - px(8),right,card_height + px(16)}}
+    }}) {
+        HWND card = GetDlgItem(g.main, id);
+        if (card) place(card, x, y, w, h);
+    }
+    place(GetDlgItem(g.main, kRefresh), x2, top + px(176), px(124), px(32));
+    place(GetDlgItem(g.main, kPause), x2 + px(132), top + px(176), px(112), px(32));
+    place(GetDlgItem(g.main, kDelete), x2 + px(252), top + px(176), px(112), px(32));
+}
 LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_TIMER:
+        if (wp == 2) { KillTimer(h, 2); save_text(); return 0; }
         update_clock();
         update_network();
         return 0;
+    case WM_SIZE:
+        layout_widgets();
+        return 0;
     case WM_COMMAND:
+        if ((HIWORD(wp) == EN_CHANGE) && (LOWORD(wp) == kNote || LOWORD(wp) == kTodo)) {
+            KillTimer(h, 2);
+            SetTimer(h, 2, 900, nullptr);
+            return 0;
+        }
         switch (LOWORD(wp)) {
         case kRefresh: refresh_jobs(); return 0;
         case kPause: job_action(JOB_CONTROL_PAUSE); return 0;
@@ -243,6 +283,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         KillTimer(h, 1);
+        KillTimer(h, 2);
         PostQuitMessage(0);
         return 0;
     }
@@ -294,6 +335,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     update_clock();
     update_network();
     refresh_jobs();
+    layout_widgets();
     SetTimer(g.main, 1, 1000, nullptr);
     ShowWindow(g.main, SW_SHOW);
     return ui::run(g.main);
