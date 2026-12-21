@@ -45,6 +45,7 @@ struct State {
     Colour foreground = palette().text;
     Colour background = palette().bg;
     bool bold = false;
+    bool glass = false;
 } g;
 
 std::wstring system_exe(std::wstring_view name) {
@@ -432,6 +433,16 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
         layout();
         return 0;
+    case WM_PAINT:
+        if (g.glass) {
+            paint_glass(h, palette().bg, [](HDC dc, const RECT& area) {
+                const HBRUSH brush = CreateSolidBrush(palette().bg);
+                FillRect(dc, &area, brush);
+                DeleteObject(brush);
+            });
+            return 0;
+        }
+        break;
     case WM_COMMAND:
         if (LOWORD(wp) == kPowerShell) {
             start_shell(false);
@@ -493,7 +504,9 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     SendMessageW(g.input_view, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font()), TRUE);
     // Reuse WinCpp's shared acrylic/glass implementation and keep native controls legible above it.
     const Look look = current_look();
-    if (blur_behind(g.main, true, palette().bg, look.tint)) {
+    g.glass = blur_behind(g.main, true, palette().bg, look.tint);
+    if (g.glass) {
+        paints_itself(g.main);
         see_through(g.output_view, true, look.tint);
         see_through(g.input_view, true, look.tint);
     }
