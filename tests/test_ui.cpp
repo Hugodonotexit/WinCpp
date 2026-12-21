@@ -138,6 +138,8 @@ TEST_CASE("glass and the dock follow the style unless the user says otherwise", 
     CHECK(!glass_on(plain, Style::normal));
     CHECK(dock_on(plain, Style::oxid));
     CHECK(dock_on(plain, Style::dock));
+    CHECK(dock_on(plain, Style::macos));
+    CHECK(glass_on(plain, Style::macos));
     CHECK(!dock_on(plain, Style::win11_dark));
 
     const Look forced = parse_look(" on\r\n", "off", "30");
