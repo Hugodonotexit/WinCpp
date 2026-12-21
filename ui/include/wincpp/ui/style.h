@@ -20,6 +20,7 @@ enum class Style {
     win11_light,
     win11_dark,
     oxid,
+    ubuntu,
 };
 
 std::span<const Style> all_styles() noexcept;
