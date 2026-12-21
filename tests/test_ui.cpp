@@ -19,8 +19,9 @@ TEST_CASE("a style is found by its name, anything else is the normal one", "[ui]
     CHECK(parse_style("") == Style::normal);
     CHECK(parse_style("no such style") == Style::normal);
     CHECK(parse_style("win11") == Style::normal);
-    CHECK(all_styles().size() == 12);
+    CHECK(all_styles().size() == 13);
     CHECK(parse_style("Ubuntu-26.10") == Style::ubuntu);
+    CHECK(parse_style("MacOS") == Style::macos);
 }
 
 TEST_CASE("every style's text reads on its background", "[ui]") {
@@ -41,6 +42,10 @@ TEST_CASE("every style's text reads on its background", "[ui]") {
     CHECK(is_fluent(Style::win11_light));
     CHECK_FALSE(is_fluent(Style::normal));
     CHECK_FALSE(is_light(Style::ubuntu));
+    CHECK(is_macos(Style::macos));
+    CHECK(is_light(Style::macos));
+    CHECK(palette_of(Style::macos).accent == rgb(0, 122, 255));
+    CHECK(control_radius(Style::macos) == 10);
     CHECK(palette_of(Style::ubuntu).accent == rgb(233, 84, 32));
     CHECK(control_radius(Style::win11_dark) == 4);
     CHECK(control_radius(Style::terminal) == 0);
