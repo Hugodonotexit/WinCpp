@@ -54,6 +54,8 @@ namespace {
 
 constexpr const wchar_t* kClass = shellmarks::kDesktopClass;
 constexpr wchar_t kSideClass[] = L"WinCppDesktopSide"; // the windows of the other screens
+constexpr wchar_t kMenuClass[] = L"WinCppMacMenuBar";
+constexpr UINT_PTR kMenuClock = 20;
 constexpr UINT kChanged = WM_APP + 1; // the shell: something in a desktop folder changed
 constexpr UINT kLoaded = WM_APP + 2;  // the reader thread: the icons are read (lParam: a Loaded to take over)
 constexpr UINT kFrame = WM_APP + 3;   // the video wallpaper: a new picture waits
@@ -73,6 +75,7 @@ struct Surface {
     gpu::Picture wall;                   // `fitted` on the card
 };
 std::vector<Surface> g_surfaces;
+HWND g_menu_bar = nullptr;
 
 struct {
     HWND main = nullptr;          // the first surface's window: it owns the timers and the folder watch
@@ -903,6 +906,37 @@ void open_terminal(HWND owner) {
 }
 
 /// Asks for a name, starting from a free one, and makes the folder or the empty text file on the user's desktop.
+/// A topmost, non-activating menu strip; desktop wallpaper windows themselves stay at the bottom.
+LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps{}; HDC dc = BeginPaint(h, &ps); RECT r{}; GetClientRect(h, &r);
+        const Palette& p = palette(); HBRUSH bg = CreateSolidBrush(p.bg); FillRect(dc, &r, bg); DeleteObject(bg);
+        SetBkMode(dc, TRANSPARENT); SetTextColor(dc, p.text);
+        HFONT font = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        auto old = wil::SelectObject(dc, font); RECT left{18,0,120,r.bottom}; DrawTextW(dc,L"●  WinCpp",-1,&left,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+        SetTextColor(dc,p.dim); RECT mid{132,0,420,r.bottom}; DrawTextW(dc,L"File     Edit     View     Window     Help",-1,&mid,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+        SYSTEMTIME now{}; GetLocalTime(&now); wchar_t time[32]{}, date[64]{};
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&now,nullptr,time,32); GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,L"ddd MMM d",&now,nullptr,date,64,nullptr);
+        SetTextColor(dc,p.text); RECT right{r.right-260,0,r.right-18,r.bottom}; std::wstring status=L"◖)))     "+std::wstring(date)+L"  "+time;
+        DrawTextW(dc,status.c_str(),-1,&right,DT_RIGHT|DT_VCENTER|DT_SINGLELINE); SelectObject(dc,old); DeleteObject(font); EndPaint(h,&ps); return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_TIMER: InvalidateRect(h,nullptr,FALSE); return 0;
+    case WM_LBUTTONUP: open_settings(h, GET_X_LPARAM(lp)<120 ? L"personalization" : L"network"); return 0;
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_DESTROY: KillTimer(h,kMenuClock); if(g_menu_bar==h) g_menu_bar=nullptr; return 0;
+    default: return DefWindowProcW(h,msg,wp,lp);
+    }
+}
+
+void create_menu_bar() {
+    if(!g.whole || !is_macos(current_style())) return;
+    HMONITOR monitor=MonitorFromPoint(POINT{0,0},MONITOR_DEFAULTTOPRIMARY); MONITORINFO mi={sizeof(mi)};
+    if(!GetMonitorInfoW(monitor,&mi)) return; const RECT& r=mi.rcMonitor; const int height=MulDiv(30,static_cast<int>(GetDpiForSystem()),96);
+    g_menu_bar=window(kMenuClass,L"WinCpp Menu Bar",r.right-r.left,height,menu_proc,WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOACTIVATE);
+    if(!g_menu_bar) return; SetWindowPos(g_menu_bar,HWND_TOPMOST,r.left,r.top,r.right-r.left,height,SWP_NOACTIVATE|SWP_SHOWWINDOW); SetTimer(g_menu_bar,kMenuClock,15000,nullptr);
+}
 void make_new(HWND owner, bool folder) {
     if (g.own.empty()) {
         return;
@@ -1488,6 +1522,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0; // another screen's window: the list is kept by whoever destroys it
         }
         g.video.reset(); // its thread posts to this window
+        if (g_menu_bar != nullptr) DestroyWindow(g_menu_bar);
         drop_card();
         g.gpu = false;
         if (g.watch != 0) {
@@ -1550,6 +1585,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     if (g.whole) {
         cover_screens();
         SetPropW(g.main, shellmarks::kDesktopMark, reinterpret_cast<HANDLE>(1)); // wincpp-shell looks for it
+        create_menu_bar();
     } else {
         fit_wallpaper();
     }
