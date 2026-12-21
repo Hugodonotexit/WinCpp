@@ -1207,3 +1207,6 @@ terminal_cmd = CMD
 
 terminal_clear = 지우기
 comp_terminal = PowerShell 및 CMD를 지원하는 최신 터미널
+
+widgets_title = WinCpp 위젯
+comp_widgets = 데스크톱 위젯
