@@ -937,7 +937,15 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SYSTEMTIME now{}; GetLocalTime(&now); wchar_t time[32]{}, date[64]{};
         GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&now,nullptr,time,32); GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,L"ddd MMM d",&now,nullptr,date,64,nullptr);
         SetTextColor(dc,p.text); RECT right{r.right-260,0,r.right-18,r.bottom};
-        const std::wstring status = std::wstring(wifi_connected() ? L"Wi-Fi" : L"◌") + L"     " + date + L"  " + time;
+        SYSTEM_POWER_STATUS power{};
+        const bool has_battery = GetSystemPowerStatus(&power) && power.BatteryFlag != 255 &&
+            (power.BatteryFlag & 128) == 0 && power.BatteryLifePercent <= 100;
+        std::wstring status = wifi_connected() ? L"Wi-Fi" : L"◌";
+        if (has_battery) {
+            status += L"     " + std::to_wstring(power.BatteryLifePercent) + L"%";
+            if (power.ACLineStatus == 1) status += L" ⚡";
+        }
+        status += L"     " + std::wstring(date) + L"  " + time;
         DrawTextW(dc,status.c_str(),-1,&right,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
         SelectObject(dc,old); DeleteObject(font); EndPaint(h,&ps); return 0;
     }
