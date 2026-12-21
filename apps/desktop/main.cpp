@@ -80,7 +80,7 @@ struct Surface {
     gpu::Picture wall;                   // `fitted` on the card
 };
 std::vector<Surface> g_surfaces;
-HWND g_menu_bar = nullptr;
+std::vector<HWND> g_menu_bars;
 
 struct {
     HWND main = nullptr;          // the first surface's window: it owns the timers and the folder watch
@@ -1055,21 +1055,38 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_DESTROY: KillTimer(h,kMenuClock); if(g_menu_bar==h) g_menu_bar=nullptr; return 0;
+    case WM_DESTROY: {
+        KillTimer(h, kMenuClock);
+        g_menu_bars.erase(std::remove(g_menu_bars.begin(), g_menu_bars.end(), h), g_menu_bars.end());
+        return 0;
+    }
     default: return DefWindowProcW(h,msg,wp,lp);
     }
 }
 
 void create_menu_bar() {
-    if(!g.whole || !is_macos(current_style())) return;
-    HMONITOR monitor=MonitorFromPoint(POINT{0,0},MONITOR_DEFAULTTOPRIMARY); MONITORINFO mi={sizeof(mi)};
-    if(!GetMonitorInfoW(monitor,&mi)) return; const RECT& r=mi.rcMonitor; const int height=MulDiv(30,static_cast<int>(GetDpiForSystem()),96);
-    g_menu_bar=window(kMenuClass,L"WinCpp Menu Bar",r.right-r.left,height,menu_proc,WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOACTIVATE);
-    if(!g_menu_bar) return; SetWindowPos(g_menu_bar,HWND_TOPMOST,r.left,r.top,r.right-r.left,height,SWP_NOACTIVATE|SWP_SHOWWINDOW); SetTimer(g_menu_bar,kMenuClock,15000,nullptr);
+    if (!g.whole || !is_macos(current_style())) return;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM) -> BOOL {
+        MONITORINFO info{sizeof(info)};
+        if (!GetMonitorInfoW(monitor, &info)) return TRUE;
+        const RECT& r = info.rcMonitor;
+        const UINT dpi = GetDpiForSystem();
+        const int height = MulDiv(30, static_cast<int>(dpi), 96);
+        HWND bar = window(kMenuClass, L"WinCpp Menu Bar", r.right - r.left, height,
+            menu_proc, WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
+        if (bar == nullptr) return TRUE;
+        g_menu_bars.push_back(bar);
+        SetWindowPos(bar, HWND_TOPMOST, r.left, r.top, r.right - r.left, height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetTimer(bar, kMenuClock, 15000, nullptr);
+        return TRUE;
+    }, 0);
 }
 
 void sync_menu_bar() {
-    if (g_menu_bar != nullptr) DestroyWindow(g_menu_bar);
+    while (!g_menu_bars.empty()) {
+        DestroyWindow(g_menu_bars.back());
+    }
     create_menu_bar();
 }
 void make_new(HWND owner, bool folder) {
@@ -1659,7 +1676,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0; // another screen's window: the list is kept by whoever destroys it
         }
         g.video.reset(); // its thread posts to this window
-        if (g_menu_bar != nullptr) DestroyWindow(g_menu_bar);
+        while (!g_menu_bars.empty()) {
+            DestroyWindow(g_menu_bars.back());
+        }
         drop_card();
         g.gpu = false;
         if (g.watch != 0) {
