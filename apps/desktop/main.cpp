@@ -937,6 +937,11 @@ void create_menu_bar() {
     g_menu_bar=window(kMenuClass,L"WinCpp Menu Bar",r.right-r.left,height,menu_proc,WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOACTIVATE);
     if(!g_menu_bar) return; SetWindowPos(g_menu_bar,HWND_TOPMOST,r.left,r.top,r.right-r.left,height,SWP_NOACTIVATE|SWP_SHOWWINDOW); SetTimer(g_menu_bar,kMenuClock,15000,nullptr);
 }
+
+void sync_menu_bar() {
+    if (g_menu_bar != nullptr) DestroyWindow(g_menu_bar);
+    create_menu_bar();
+}
 void make_new(HWND owner, bool folder) {
     if (g.own.empty()) {
         return;
@@ -1326,6 +1331,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == settings_message()) {
         if (h == g.main) {
             apply_video();
+            if (g.whole) sync_menu_bar();
         }
         InvalidateRect(h, nullptr, FALSE);
         return 0;
@@ -1424,6 +1430,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DISPLAYCHANGE:
         if (g.whole && h == g.main) {
             cover_screens();
+            sync_menu_bar();
         }
         return 0;
     case WM_WINDOWPOSCHANGING:
