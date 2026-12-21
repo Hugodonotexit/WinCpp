@@ -1207,3 +1207,6 @@ terminal_cmd = CMD
 
 terminal_clear = Temizle
 comp_terminal = PowerShell ve CMD destekli modern terminal
+
+widgets_title = WinCpp Araç Takımları
+comp_widgets = masaüstü araç takımları
