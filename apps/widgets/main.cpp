@@ -28,7 +28,7 @@ using namespace wincpp::ui;
 
 namespace {
 constexpr wchar_t kClass[] = L"WinCppWidgets";
-enum : int { kClock = 100, kCalendar, kNetwork, kPrinter, kNote, kTodo, kJobs, kRefresh, kPause, kDelete };
+enum : int { kClock = 100, kCalendar, kNetwork, kPrinter, kNote, kTodo, kJobs, kRefresh, kPause, kResume, kDelete };
 struct Job { DWORD id = 0; std::wstring title; };
 struct {
     HWND main = nullptr, clock = nullptr, calendar = nullptr, network = nullptr;
@@ -213,7 +213,7 @@ void refresh_jobs() {
             g.queue.push_back({jobs[j].JobId, printers[i].pPrinterName});
         }
     }
-    SetWindowTextW(g.status, g.queue.empty() ? L"Print queue is clear." : L"Select a job to pause or delete it.");
+    SetWindowTextW(g.status, g.queue.empty() ? L"Print queue is clear." : L"Select a job to pause, resume or delete it.");
 }
 void job_action(DWORD command) {
     const LRESULT row = SendMessageW(g.jobs, LB_GETCURSEL, 0, 0);
@@ -271,9 +271,11 @@ void layout_widgets() {
         HWND card = GetDlgItem(g.main, id);
         if (card) place(card, x, y, w, h);
     }
-    place(GetDlgItem(g.main, kRefresh), x2, top + px(176), px(124), px(32));
-    place(GetDlgItem(g.main, kPause), x2 + px(132), top + px(176), px(112), px(32));
-    place(GetDlgItem(g.main, kDelete), x2 + px(252), top + px(176), px(112), px(32));
+    const int action_y = top + px(176), action_w = std::max(px(72), (right - px(18)) / 4), action_gap = px(6);
+    place(GetDlgItem(g.main, kRefresh), x2, action_y, action_w, px(32));
+    place(GetDlgItem(g.main, kPause), x2 + action_w + action_gap, action_y, action_w, px(32));
+    place(GetDlgItem(g.main, kResume), x2 + 2 * (action_w + action_gap), action_y, action_w, px(32));
+    place(GetDlgItem(g.main, kDelete), x2 + 3 * (action_w + action_gap), action_y, action_w, px(32));
 }
 LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -307,6 +309,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         switch (LOWORD(wp)) {
         case kRefresh: refresh_jobs(); return 0;
         case kPause: job_action(JOB_CONTROL_PAUSE); return 0;
+        case kResume: job_action(JOB_CONTROL_RESUME); return 0;
         case kDelete: job_action(JOB_CONTROL_DELETE); return 0;
         }
         break;
@@ -353,12 +356,15 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command, _In_
     place(g.network, pad, top + half + gap, left, px(180));
     g.jobs = ctl(g.main, L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE, kJobs);
     place(g.jobs, pad + left + gap, top, right, px(170));
-    HWND refresh = button(g.main, L"Refresh queue", kRefresh);
-    HWND pause = button(g.main, L"Pause job", kPause);
-    HWND del = button(g.main, L"Delete job", kDelete);
-    place(refresh, pad + left + gap, top + px(176), px(124), px(32));
-    place(pause, pad + left + gap + px(132), top + px(176), px(112), px(32));
-    place(del, pad + left + gap + px(252), top + px(176), px(112), px(32));
+    HWND refresh = button(g.main, L"Refresh", kRefresh);
+    HWND pause = button(g.main, L"Pause", kPause);
+    HWND resume = button(g.main, L"Resume", kResume);
+    HWND del = button(g.main, L"Delete", kDelete);
+    const int action_w = std::max(px(72), (right - px(18)) / 4), action_gap = px(6);
+    place(refresh, pad + left + gap, top + px(176), action_w, px(32));
+    place(pause, pad + left + gap + action_w + action_gap, top + px(176), action_w, px(32));
+    place(resume, pad + left + gap + 2 * (action_w + action_gap), top + px(176), action_w, px(32));
+    place(del, pad + left + gap + 3 * (action_w + action_gap), top + px(176), action_w, px(32));
     g.status = label(g.main, L"", 0);
     place(g.status, pad + left + gap, top + px(214), right, px(26));
     label(g.main, L"Sticky note", kNote);
