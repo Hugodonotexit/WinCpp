@@ -122,6 +122,9 @@ The exes land in `build\release\bin`. Most run from there without installing. Mo
 - [mods/README.md](mods/README.md): writing a mod for the search card
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md)
 
+
+- **Widgets** — clock and calendar, live network adapter details, printer queue controls, sticky notes and a to-do pad. Notes and tasks are saved under `%LOCALAPPDATA%\\WinCpp`.
+
 ## Credits and licence
 
 WinCpp follows the design of WinRust by Lemxy and its contributors, listed in [CONTRIBUTORS.md](CONTRIBUTORS.md).
