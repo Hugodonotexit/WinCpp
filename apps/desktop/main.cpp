@@ -923,6 +923,54 @@ bool wifi_connected() {
     return false;
 }
 
+enum MenuCommand : UINT {
+    kMenuOpenDesktop = 1001, kMenuNewFolder, kMenuNewText, kMenuRefresh, kMenuClose,
+    kMenuClipboard, kMenuDisplay, kMenuPersonalize, kMenuTaskbar, kMenuHelp
+};
+
+/// A real popup is used for each menu title; the desktop itself remains non-activating.
+void show_menu(HWND owner, UINT menu_id, POINT at) {
+    HMENU popup = CreatePopupMenu();
+    if (popup == nullptr) return;
+    const auto destroy = wil::scope_exit([popup] { DestroyMenu(popup); });
+    const auto add = [popup](UINT id, const wchar_t* label) { AppendMenuW(popup, MF_STRING, id, label); };
+    switch (menu_id) {
+    case 0:
+        add(kMenuOpenDesktop, L"Open Desktop Folder");
+        add(kMenuNewFolder, L"New Folder");
+        add(kMenuNewText, L"New Text File");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        add(kMenuRefresh, L"Refresh");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        add(kMenuClose, L"Close Desktop");
+        break;
+    case 1: add(kMenuClipboard, L"Clipboard Settings…"); break;
+    case 2:
+        add(kMenuDisplay, L"Display Settings…");
+        add(kMenuPersonalize, L"Personalization…");
+        break;
+    case 3: add(kMenuTaskbar, L"Taskbar Settings…"); break;
+    case 4: add(kMenuHelp, L"WinCpp on GitHub"); break;
+    default: return;
+    }
+    SetForegroundWindow(owner);
+    const UINT command = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+        at.x, at.y, 0, owner, nullptr);
+    switch (command) {
+    case kMenuOpenDesktop: ShellExecuteW(owner, L"open", L"explorer.exe", g.own.c_str(), nullptr, SW_SHOWNORMAL); break;
+    case kMenuNewFolder: make_new(owner, true); break;
+    case kMenuNewText: make_new(owner, false); break;
+    case kMenuRefresh: load_wallpaper(); fit_wallpaper(); reload(); break;
+    case kMenuClose: DestroyWindow(g.main); break;
+    case kMenuClipboard: open_settings(owner, L"clipboard"); break;
+    case kMenuDisplay: open_settings(owner, L"display"); break;
+    case kMenuPersonalize: open_settings(owner, L"personalization"); break;
+    case kMenuTaskbar: open_settings(owner, L"taskbar"); break;
+    case kMenuHelp: ShellExecuteW(owner, L"open", L"https://github.com/syedshabir336/WinCpp", nullptr, nullptr, SW_SHOWNORMAL); break;
+    default: break;
+    }
+}
+
 /// A topmost, non-activating menu strip; desktop wallpaper windows themselves stay at the bottom.
 LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -933,7 +981,12 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         const std::wstring face(font_face(current_style()));
         HFONT font = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, face.c_str());
         auto old = wil::SelectObject(dc, font); RECT left{18,0,120,r.bottom}; DrawTextW(dc,L"●  WinCpp",-1,&left,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
-        SetTextColor(dc,p.dim); RECT mid{132,0,420,r.bottom}; DrawTextW(dc,L"File     Edit     View     Window     Help",-1,&mid,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+        SetTextColor(dc,p.dim);
+        for (const auto& entry : std::array<std::pair<const wchar_t*, int>, 5>{{
+            {L"File", 132}, {L"Edit", 174}, {L"View", 214}, {L"Window", 254}, {L"Help", 322}}}) {
+            RECT item{entry.second, 0, entry.second + 58, r.bottom};
+            DrawTextW(dc, entry.first, -1, &item, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
         SYSTEMTIME now{}; GetLocalTime(&now); wchar_t time[32]{}, date[64]{};
         GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&now,nullptr,time,32); GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,L"ddd MMM d",&now,nullptr,date,64,nullptr);
         SetTextColor(dc,p.text); RECT right{r.right-260,0,r.right-18,r.bottom};
@@ -954,13 +1007,14 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONUP: {
         const int x = GET_X_LPARAM(lp);
         RECT r{}; GetClientRect(h, &r);
-        if (x < 120) open_settings(h, L"personalization");
-        else if (x < 180) ShellExecuteW(h, L"open", L"explorer.exe", g.own.c_str(), nullptr, SW_SHOWNORMAL);
-        else if (x < 240) open_settings(h, L"clipboard");
-        else if (x < 305) open_settings(h, L"personalization");
-        else if (x < 385) open_settings(h, L"taskbar");
-        else if (x < r.right - 260) ShellExecuteW(h, L"open", L"https://github.com/syedshabir336/WinCpp", nullptr, nullptr, SW_SHOWNORMAL);
-        else open_settings(h, L"network");
+        POINT at{x, r.bottom};
+        ClientToScreen(h, &at);
+        if (x >= 126 && x < 170) show_menu(h, 0, at);
+        else if (x >= 170 && x < 210) show_menu(h, 1, at);
+        else if (x >= 210 && x < 250) show_menu(h, 2, at);
+        else if (x >= 250 && x < 318) show_menu(h, 3, at);
+        else if (x >= 318 && x < 378) show_menu(h, 4, at);
+        else if (x >= r.right - 260) open_settings(h, L"network");
         return 0;
     }
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
