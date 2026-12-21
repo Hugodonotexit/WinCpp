@@ -327,14 +327,17 @@ int g_dock_wanted = 0;                // the width the dock was last placed for
 
 /// The strip the bar reserves: the dock's is higher by the gap it floats above the edge.
 int strip_height() {
-    return px(is_fluent(current_style()) && !g_dock ? 48 : kHeight) + (g_dock ? px(kDockGap) : 0); // Windows 11's own is 48 high
+    const Style style = current_style();
+    const int height = g_dock && is_macos(style) ? 64 : is_fluent(style) && !g_dock ? 48 : kHeight;
+    return px(height) + (g_dock ? px(kDockGap) : 0); // the macOS dock gets room for larger icons
 }
 
 int side_now();
 
 /// As wide as the dock's buttons want to be.
 int dock_wanted() {
-    return px(kGap) * 3 + px(kStart) + static_cast<int>(g.items.size()) * (px(kMinButton) + px(kGap)) + side_now();
+    const int button = is_macos(current_style()) ? 56 : kMinButton;
+    return px(kGap) * 3 + px(kStart) + static_cast<int>(g.items.size()) * (px(button) + px(kGap)) + side_now();
 }
 
 RECT bar_rect() {
@@ -512,7 +515,8 @@ tb::Layout layout_now() {
     if (is_fluent(current_style()) && !g_dock) { // Windows 11: icons without names, in the middle of the bar
         return tb::centred(tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMinButton)), c.cx, px(kGap));
     }
-    return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMinButton));
+    const int button = g_dock && is_macos(current_style()) ? 56 : kMinButton;
+    return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(button), px(button));
 }
 
 /// Which part of the right side is at client x.
@@ -1046,12 +1050,18 @@ void refresh(bool redraw) {
 /// `background`: false when the bar's ground (glass, or a pill) is drawn already.
 void paint(Surface& s, const RECT& r, bool background) {
     const Palette& p = palette();
+    const Style style = current_style();
+    const bool mac_dock = g_dock && is_macos(style);
     if (background) {
-        s.fill(r, p.bg);
+        if (mac_dock) {
+            s.round(r, px(18), p.bg, p.line);
+        } else {
+            s.fill(r, p.bg);
+        }
     }
-    const bool fluent = is_fluent(current_style()) && !g_dock;
+    const bool fluent = is_fluent(style) && !g_dock;
     const Colour soft = mix(p.bg, p.text, 0.08F), softer = mix(p.bg, p.text, 0.05F); // under the pointer, and under the window in use
-    if (background) {
+    if (background && !mac_dock) {
         s.fill(RECT{r.left, r.top, r.right, r.top + 1}, fluent ? soft : p.line);
     }
     const tb::Layout lay = layout_now();
@@ -1061,7 +1071,12 @@ void paint(Surface& s, const RECT& r, bool background) {
     if (g.hover.part == tb::Part::start) {
         s.round(start, px(fluent ? 8 : 6), fluent ? soft : p.hover);
     }
-    if (is_ubuntu(current_style())) { // Ubuntu's three-circle mark, in its orange roundel
+    if (is_macos(style)) { // a simple blue launch mark for the macOS-inspired dock
+        const int middle = (top + bottom) / 2, cx = (start.left + start.right) / 2;
+        const int outer = px(16), inner = px(5);
+        s.round(RECT{cx - outer, middle - outer, cx + outer, middle + outer}, outer, p.accent);
+        s.round(RECT{cx - inner, middle - inner, cx + inner, middle + inner}, inner, p.text);
+    } else if (is_ubuntu(style)) { // Ubuntu's three-circle mark, in its orange roundel
         const int middle = (top + bottom) / 2, cx = (start.left + start.right) / 2;
         const int outer = px(17), dot = px(4), orbit = px(7);
         s.round(RECT{cx - outer, middle - outer, cx + outer, middle + outer}, outer, p.accent);
@@ -1109,7 +1124,7 @@ void paint(Surface& s, const RECT& r, bool background) {
         } else if (hovered) {
             s.round(button, px(6), p.hover);
         }
-        const int icon = px(24); // a button is its icon: the name is in the tooltip
+        const int icon = px(mac_dock ? 32 : 24); // the macOS dock gives app icons more room
         if (e.icon != nullptr) {
             s.icon(e.icon, left + (lay.button - icon) / 2, (top + bottom - icon) / 2, icon);
         }
