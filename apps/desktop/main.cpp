@@ -22,6 +22,7 @@
 #include <windows.h>
 
 #include <windowsx.h>
+#include <iphlpapi.h>
 
 #include <commctrl.h>
 #include <commoncontrols.h>
@@ -906,6 +907,22 @@ void open_terminal(HWND owner) {
 }
 
 /// Asks for a name, starting from a free one, and makes the folder or the empty text file on the user's desktop.
+/// Whether a wireless network adapter is currently associated with an active interface.
+bool wifi_connected() {
+    ULONG bytes = 0;
+    const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    DWORD result = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, nullptr, &bytes);
+    if (result != ERROR_BUFFER_OVERFLOW || bytes == 0) return false;
+    std::vector<BYTE> storage(bytes);
+    auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(storage.data());
+    result = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, adapters, &bytes);
+    if (result != NO_ERROR) return false;
+    for (const IP_ADAPTER_ADDRESSES* item = adapters; item != nullptr; item = item->Next) {
+        if (item->IfType == IF_TYPE_IEEE80211 && item->OperStatus == IfOperStatusUp) return true;
+    }
+    return false;
+}
+
 /// A topmost, non-activating menu strip; desktop wallpaper windows themselves stay at the bottom.
 LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -919,8 +936,10 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetTextColor(dc,p.dim); RECT mid{132,0,420,r.bottom}; DrawTextW(dc,L"File     Edit     View     Window     Help",-1,&mid,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
         SYSTEMTIME now{}; GetLocalTime(&now); wchar_t time[32]{}, date[64]{};
         GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&now,nullptr,time,32); GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,L"ddd MMM d",&now,nullptr,date,64,nullptr);
-        SetTextColor(dc,p.text); RECT right{r.right-260,0,r.right-18,r.bottom}; std::wstring status=L"◖)))     "+std::wstring(date)+L"  "+time;
-        DrawTextW(dc,status.c_str(),-1,&right,DT_RIGHT|DT_VCENTER|DT_SINGLELINE); SelectObject(dc,old); DeleteObject(font); EndPaint(h,&ps); return 0;
+        SetTextColor(dc,p.text); RECT right{r.right-260,0,r.right-18,r.bottom};
+        const std::wstring status = std::wstring(wifi_connected() ? L"Wi-Fi" : L"◌") + L"     " + date + L"  " + time;
+        DrawTextW(dc,status.c_str(),-1,&right,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
+        SelectObject(dc,old); DeleteObject(font); EndPaint(h,&ps); return 0;
     }
     case WM_ERASEBKGND: return 1;
     case WM_TIMER: InvalidateRect(h,nullptr,FALSE); return 0;
@@ -928,7 +947,12 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         const int x = GET_X_LPARAM(lp);
         RECT r{}; GetClientRect(h, &r);
         if (x < 120) open_settings(h, L"personalization");
-        else if (x >= r.right - 260) open_settings(h, L"network");
+        else if (x < 180) ShellExecuteW(h, L"open", L"explorer.exe", g.own.c_str(), nullptr, SW_SHOWNORMAL);
+        else if (x < 240) open_settings(h, L"clipboard");
+        else if (x < 305) open_settings(h, L"personalization");
+        else if (x < 385) open_settings(h, L"taskbar");
+        else if (x < r.right - 260) ShellExecuteW(h, L"open", L"https://github.com/syedshabir336/WinCpp", nullptr, nullptr, SW_SHOWNORMAL);
+        else open_settings(h, L"network");
         return 0;
     }
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
