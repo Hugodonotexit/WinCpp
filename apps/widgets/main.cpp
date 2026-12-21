@@ -28,7 +28,7 @@ using namespace wincpp::ui;
 
 namespace {
 constexpr wchar_t kClass[] = L"WinCppWidgets";
-enum : int { kClock = 100, kCalendar, kNetwork, kPrinter, kNote, kTodo, kJobs, kRefresh, kPause, kResume, kDelete };
+enum : int { kClock = 100, kCalendar, kNetwork, kPrinter, kNote, kTodo, kJobs, kRefresh, kPause, kResume, kDelete, kViewClock = 300, kViewCalendar, kViewNetwork, kViewPrinter, kViewNote, kViewTodo };
 struct Job { DWORD id = 0; std::wstring title; };
 struct {
     HWND main = nullptr, clock = nullptr, calendar = nullptr, network = nullptr;
@@ -244,6 +244,54 @@ HWND desktop_anchor() {
         return above;
     }
 }
+
+void show_widget_group(int command, bool visible) {
+    HWND card = nullptr;
+    std::array<HWND, 5> controls{};
+    switch (command) {
+    case kViewClock: card = GetDlgItem(g.main, 205); controls[0] = g.clock; break;
+    case kViewCalendar: card = GetDlgItem(g.main, 200); controls[0] = g.calendar; break;
+    case kViewNetwork: card = GetDlgItem(g.main, 201); controls[0] = g.network; break;
+    case kViewPrinter:
+        card = GetDlgItem(g.main, 202);
+        controls = {g.jobs, GetDlgItem(g.main, kRefresh), GetDlgItem(g.main, kPause),
+                    GetDlgItem(g.main, kResume), GetDlgItem(g.main, kDelete)};
+        if (g.status) ShowWindow(g.status, visible ? SW_SHOW : SW_HIDE);
+        break;
+    case kViewNote: card = GetDlgItem(g.main, 203); controls[0] = g.note; break;
+    case kViewTodo: card = GetDlgItem(g.main, 204); controls[0] = g.todo; break;
+    default: return;
+    }
+    if (card) ShowWindow(card, visible ? SW_SHOW : SW_HIDE);
+    for (HWND control : controls) if (control) ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+}
+void show_widget_menu(HWND owner) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    const std::array<std::pair<int, const wchar_t*>, 6> entries{{
+        {kViewClock, L"Clock"}, {kViewCalendar, L"Calendar"},
+        {kViewNetwork, L"Network"}, {kViewPrinter, L"Printer queue"},
+        {kViewNote, L"Sticky note"}, {kViewTodo, L"To-do list"}
+    }};
+    for (const auto& [id, name] : entries) {
+        HWND target = id == kViewClock ? g.clock : id == kViewCalendar ? g.calendar :
+            id == kViewNetwork ? g.network : id == kViewPrinter ? g.jobs :
+            id == kViewNote ? g.note : g.todo;
+        AppendMenuW(menu, MF_STRING | (IsWindowVisible(target) ? MF_CHECKED : MF_UNCHECKED), id, name);
+    }
+    POINT point{};
+    GetCursorPos(&point);
+    const int selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                        point.x, point.y, 0, owner, nullptr);
+    DestroyMenu(menu);
+    if (selected >= kViewClock && selected <= kViewTodo) {
+        HWND target = selected == kViewClock ? g.clock : selected == kViewCalendar ? g.calendar :
+            selected == kViewNetwork ? g.network : selected == kViewPrinter ? g.jobs :
+            selected == kViewNote ? g.note : g.todo;
+        show_widget_group(selected, !IsWindowVisible(target));
+    }
+}
+
 void layout_widgets() {
     if (!g.main || !g.clock) return;
     const SIZE area = client(g.main);
@@ -261,7 +309,8 @@ void layout_widgets() {
     place(g.status, x2, top + px(214), right, px(26));
     place(g.note, pad, lower, left, card_height);
     place(g.todo, x2, lower, right, card_height);
-    for (const auto [id, x, y, w, h] : std::array<std::array<int,5>,5>{{
+    for (const auto [id, x, y, w, h] : std::array<std::array<int,5>,6>{{
+        {{205,pad - px(4),pad - px(8),width + px(8),px(56)}},
         {{200,pad,top - px(8),left,half + px(16)}},
         {{201,pad,top + half + gap - px(8),left,px(196)}},
         {{202,x2,top - px(8),right,px(250)}},
@@ -283,6 +332,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 2) { KillTimer(h, 2); save_text(); return 0; }
         if (wp == 1) update_clock();
         else if (wp == 3) update_network();
+        return 0;
+    case WM_CONTEXTMENU:
+        show_widget_menu(h);
         return 0;
     case WM_SIZE:
         layout_widgets();
@@ -338,6 +390,8 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command, _In_
     const int pad = px(16), gap = px(12), left = px(430), right = px(410);
     const int top = px(74), half = px(190);
     const int lower = top + px(252);
+    HWND clock_card = ctl(g.main, L"BUTTON", L"Clock", BS_GROUPBOX, 0, 205);
+    place(clock_card, pad - px(4), pad - px(8), px(868), px(56));
     HWND calendar_card = ctl(g.main, L"BUTTON", L"Calendar", BS_GROUPBOX, 0, 200);
     HWND network_card = ctl(g.main, L"BUTTON", L"Network", BS_GROUPBOX, 0, 201);
     HWND printer_card = ctl(g.main, L"BUTTON", L"Printer queue", BS_GROUPBOX, 0, 202);
