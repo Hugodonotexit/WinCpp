@@ -923,6 +923,8 @@ bool wifi_connected() {
     return false;
 }
 
+void make_new(HWND owner, bool folder);
+
 enum MenuCommand : UINT {
     kMenuOpenDesktop = 1001, kMenuNewFolder, kMenuNewText, kMenuRefresh, kMenuClose,
     kMenuClipboard, kMenuDisplay, kMenuPersonalize, kMenuTaskbar, kMenuHelp
