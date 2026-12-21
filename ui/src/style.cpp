@@ -15,8 +15,8 @@ namespace wincpp::ui {
 namespace {
 
 constexpr Style kAll[] = {Style::normal, Style::terminal, Style::dock, Style::tiling, Style::road, Style::ruby,
-                          Style::win98, Style::win7, Style::win11_light, Style::win11_dark, Style::oxid, Style::ubuntu};
-constexpr std::string_view kNames[] = {"normal", "terminal", "dock", "tiling", "road", "ruby", "win98", "win7", "win11-light", "win11-dark", "oxid", "ubuntu-26.10"};
+                          Style::win98, Style::win7, Style::win11_light, Style::win11_dark, Style::oxid, Style::ubuntu, Style::macos};
+constexpr std::string_view kNames[] = {"normal", "terminal", "dock", "tiling", "road", "ruby", "win98", "win7", "win11-light", "win11-dark", "oxid", "ubuntu-26.10", "macos"};
 
 /// In the order of kAll. Neutral, low-contrast surfaces and one restrained accent.
 constexpr Palette kPalettes[] = {
@@ -44,6 +44,8 @@ constexpr Palette kPalettes[] = {
     {rgb(30, 30, 32), rgb(62, 62, 66), rgb(50, 50, 54), rgb(64, 64, 68), rgb(10, 132, 255), rgb(242, 242, 247), rgb(152, 152, 158)},
     // Ubuntu 26.10: Yaru-inspired aubergine surfaces, Ubuntu orange and warm white text
     {rgb(44, 0, 30), rgb(91, 43, 70), rgb(62, 18, 46), rgb(78, 26, 56), rgb(233, 84, 32), rgb(250, 244, 247), rgb(195, 169, 184)},
+    // macOS: soft graphite glass, pale surfaces and the familiar system blue
+    {rgb(238, 238, 242), rgb(202, 202, 210), rgb(225, 225, 232), rgb(214, 214, 224), rgb(0, 122, 255), rgb(28, 28, 30), rgb(105, 105, 115)},
 };
 static_assert(std::size(kNames) == std::size(kAll) && std::size(kPalettes) == std::size(kAll));
 
@@ -140,8 +142,12 @@ bool is_ubuntu(Style style) noexcept {
     return style == Style::ubuntu;
 }
 
+bool is_macos(Style style) noexcept {
+    return style == Style::macos;
+}
+
 bool is_light(Style style) noexcept {
-    return style == Style::road || style == Style::win98 || style == Style::win11_light;
+    return style == Style::road || style == Style::win98 || style == Style::win11_light || style == Style::macos;
 }
 
 bool is_fluent(Style style) noexcept {
@@ -149,11 +155,11 @@ bool is_fluent(Style style) noexcept {
 }
 
 int control_radius(Style style) noexcept {
-    return is_square(style) ? 0 : is_fluent(style) ? 4 : is_ubuntu(style) ? 8 : 12;
+    return is_square(style) ? 0 : is_fluent(style) ? 4 : is_ubuntu(style) ? 8 : is_macos(style) ? 10 : 12;
 }
 
 int card_radius(Style style) noexcept {
-    return is_square(style) ? 0 : is_fluent(style) ? 6 : 8;
+    return is_square(style) ? 0 : is_fluent(style) ? 6 : is_macos(style) ? 12 : 8;
 }
 
 Style default_style(bool light) noexcept {
@@ -178,6 +184,7 @@ std::wstring_view font_face(Style style) noexcept {
         return variable ? L"Segoe UI Variable Text" : L"Segoe UI";
     }
     case Style::ubuntu: return font_installed(L"Ubuntu") ? L"Ubuntu" : L"Segoe UI";
+    case Style::macos: return font_installed(L"SF Pro Display") ? L"SF Pro Display" : font_installed(L"Arial") ? L"Arial" : L"Segoe UI";
     default: return L"Segoe UI";
     }
 }
