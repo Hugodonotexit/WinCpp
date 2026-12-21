@@ -1,0 +1,368 @@
+// wincpp-terminal: a native command terminal backed by Windows Pseudo Console (ConPTY).
+// PowerShell is the default; CMD is one click away. The shell runs as the user, in its own process,
+// and is stopped when this window closes. Output is read away from the UI thread.
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <new>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#include <windows.h>
+#include <consoleapi3.h>
+#include <commctrl.h>
+#include <richedit.h>
+
+#include <wil/resource.h>
+
+#include <wincpp/config.h>
+#include <wincpp/ui/ui.h>
+
+using namespace wincpp;
+using namespace wincpp::ui;
+
+namespace {
+constexpr wchar_t kClass[] = L"WinCppTerminal";
+constexpr UINT kOutput = WM_APP + 1;
+constexpr UINT kPowerShell = 100, kCmd = 101, kClear = 102;
+constexpr UINT_PTR kInputSubclass = 1;
+constexpr int kStrip = 42, kInputHeight = 38, kStatus = 24;
+
+struct State {
+    HWND main = nullptr, output_view = nullptr, input_view = nullptr, status = nullptr;
+    HWND powershell = nullptr, cmd = nullptr, clear = nullptr;
+    HPCON pseudo = nullptr;
+    wil::unique_handle input, output, process, process_thread;
+    std::jthread reader;
+    std::vector<std::wstring> history;
+    std::size_t history_at = 0;
+    bool escape = false, csi = false, osc = false;
+} g;
+
+std::wstring system_exe(std::wstring_view name) {
+    std::wstring path(32768, L'\0');
+    const UINT n = GetSystemDirectoryW(path.data(), static_cast<UINT>(path.size()));
+    if (n == 0 || n >= static_cast<UINT>(path.size())) {
+        return std::wstring(name);
+    }
+    path.resize(n);
+    path += L'\\';
+    path += name;
+    return path;
+}
+
+/// Keep ordinary command output readable while ignoring ANSI styling and cursor-control sequences.
+void append(std::wstring_view value) {
+    if (g.output_view == nullptr || value.empty()) {
+        return;
+    }
+    std::wstring clean;
+    clean.reserve(value.size());
+    for (wchar_t ch : value) {
+        if (g.osc) {
+            if (ch == 7 || ch == L'\\') {
+                g.osc = false;
+                g.escape = false;
+            }
+            continue;
+        }
+        if (g.escape) {
+            if (!g.csi && ch == L'[') {
+                g.csi = true;
+                continue;
+            }
+            if (!g.csi && ch == L']') {
+                g.osc = true;
+                continue;
+            }
+            if (g.csi && ch >= 0x40 && ch <= 0x7e) {
+                g.escape = g.csi = false;
+                continue;
+            }
+            if (!g.csi) {
+                g.escape = false;
+            }
+            continue;
+        }
+        if (ch == 0x1b) {
+            g.escape = true;
+            continue;
+        }
+        if (ch == L'\n' && (clean.empty() || clean.back() != L'\r')) {
+            clean += L'\r';
+        }
+        clean += ch;
+    }
+    if (clean.empty()) {
+        return;
+    }
+    const LRESULT length = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
+    SendMessageW(g.output_view, EM_SETSEL, static_cast<WPARAM>(length), static_cast<LPARAM>(length));
+    SendMessageW(g.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(clean.c_str()));
+    SendMessageW(g.output_view, EM_SCROLLCARET, 0, 0);
+}
+
+void stop_shell() {
+    if (g.process) {
+        TerminateProcess(g.process.get(), 0);
+        WaitForSingleObject(g.process.get(), 1500);
+    }
+    if (g.pseudo != nullptr) {
+        ClosePseudoConsole(g.pseudo);
+        g.pseudo = nullptr;
+    }
+    if (g.reader.joinable()) {
+        g.reader.join();
+    }
+    g.input.reset();
+    g.output.reset();
+    g.process_thread.reset();
+    g.process.reset();
+}
+
+bool start_shell(bool use_cmd) {
+    stop_shell();
+    g.escape = g.csi = g.osc = false;
+    SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+
+    wil::unique_handle child_input, parent_input, parent_output, child_output;
+    SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
+    HANDLE read_pipe = nullptr, write_pipe = nullptr;
+    if (!CreatePipe(&read_pipe, &write_pipe, &security, 0)) {
+        append(L"Could not create the terminal input pipe.\r\n");
+        return false;
+    }
+    child_input.reset(read_pipe);
+    parent_input.reset(write_pipe);
+    read_pipe = write_pipe = nullptr;
+    if (!CreatePipe(&read_pipe, &write_pipe, &security, 0)) {
+        append(L"Could not create the terminal output pipe.\r\n");
+        return false;
+    }
+    parent_output.reset(read_pipe);
+    child_output.reset(write_pipe);
+    SetHandleInformation(parent_input.get(), HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(parent_output.get(), HANDLE_FLAG_INHERIT, 0);
+
+    RECT area{};
+    GetClientRect(g.main, &area);
+    COORD size{static_cast<SHORT>(std::clamp((area.right - px(20)) / px(9), 40, 300)),
+               static_cast<SHORT>(std::clamp((area.bottom - px(110)) / px(19), 8, 120))};
+    if (FAILED(CreatePseudoConsole(size, child_input.get(), child_output.get(), 0, &g.pseudo))) {
+        append(L"Windows Pseudo Console (ConPTY) is not available on this version of Windows.\r\n");
+        g.pseudo = nullptr;
+        return false;
+    }
+    child_input.reset();
+    child_output.reset();
+
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    std::vector<std::byte> storage(bytes);
+    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &bytes)) {
+        append(L"Could not prepare the terminal process.\r\n");
+        stop_shell();
+        return false;
+    }
+    const auto delete_attributes = wil::scope_exit([attributes] { DeleteProcThreadAttributeList(attributes); });
+    if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, g.pseudo, sizeof(g.pseudo), nullptr, nullptr)) {
+        append(L"Could not attach the terminal process.\r\n");
+        stop_shell();
+        return false;
+    }
+
+    const std::wstring exe = use_cmd ? system_exe(L"cmd.exe") : system_exe(L"WindowsPowerShell\\v1.0\\powershell.exe");
+    std::wstring command = L"\"" + exe + L"\"" + (use_cmd ? L" /Q /K" : L" -NoLogo -NoProfile -NoExit");
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.lpAttributeList = attributes;
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
+                        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr,
+                        &startup.StartupInfo, &process)) {
+        append(L"Could not start the shell. Check that PowerShell or CMD is available.\r\n");
+        stop_shell();
+        return false;
+    }
+    g.process.reset(process.hProcess);
+    g.process_thread.reset(process.hThread);
+    g.input = std::move(parent_input);
+    g.output = std::move(parent_output);
+    SetWindowTextW(g.status, use_cmd ? L"CMD  •  ConPTY" : L"PowerShell  •  ConPTY");
+
+    const HWND target = g.main;
+    const HANDLE output = g.output.get();
+    g.reader = std::jthread([target, output](std::stop_token stop) {
+        char bytes[8192];
+        while (!stop.stop_requested()) {
+            DWORD read = 0;
+            if (!ReadFile(output, bytes, sizeof(bytes), &read, nullptr) || read == 0) {
+                break;
+            }
+            const int count = MultiByteToWideChar(CP_UTF8, 0, bytes, static_cast<int>(read), nullptr, 0);
+            if (count <= 0) {
+                continue;
+            }
+            auto* text = new (std::nothrow) std::wstring(static_cast<std::size_t>(count), L'\0');
+            if (text == nullptr) {
+                break;
+            }
+            MultiByteToWideChar(CP_UTF8, 0, bytes, static_cast<int>(read), text->data(), count);
+            if (!PostMessageW(target, kOutput, 0, reinterpret_cast<LPARAM>(text))) {
+                delete text;
+                break;
+            }
+        }
+    });
+    SetFocus(g.input_view);
+    return true;
+}
+
+void write_input(std::wstring_view text) {
+    if (!g.input || text.empty()) {
+        return;
+    }
+    const int count = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    if (count <= 0) {
+        return;
+    }
+    std::string bytes(static_cast<std::size_t>(count), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), bytes.data(), count, nullptr, nullptr);
+    DWORD written = 0;
+    WriteFile(g.input.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+}
+
+void submit() {
+    const int length = GetWindowTextLengthW(g.input_view);
+    std::wstring line(static_cast<std::size_t>(length) + 1, L'\0');
+    GetWindowTextW(g.input_view, line.data(), length + 1);
+    line.resize(static_cast<std::size_t>(length));
+    write_input(line + L"\r");
+    if (!line.empty() && (g.history.empty() || g.history.back() != line)) {
+        g.history.push_back(line);
+        if (g.history.size() > 500) {
+            g.history.erase(g.history.begin());
+        }
+    }
+    g.history_at = g.history.size();
+    SetWindowTextW(g.input_view, L"");
+}
+
+LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (message == WM_KEYDOWN) {
+        if (wp == VK_RETURN) {
+            submit();
+            return 0;
+        }
+        if (wp == VK_UP && !g.history.empty()) {
+            if (g.history_at > 0) {
+                --g.history_at;
+            }
+            SetWindowTextW(h, g.history[g.history_at].c_str());
+            SendMessageW(h, EM_SETSEL, -1, -1);
+            return 0;
+        }
+        if (wp == VK_DOWN && g.history_at < g.history.size()) {
+            ++g.history_at;
+            SetWindowTextW(h, g.history_at < g.history.size() ? g.history[g.history_at].c_str() : L"");
+            SendMessageW(h, EM_SETSEL, -1, -1);
+            return 0;
+        }
+        if (wp == 'C' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+            write_input(L"\x03");
+            return 0;
+        }
+    }
+    return DefSubclassProc(h, message, wp, lp);
+}
+
+void layout() {
+    const SIZE size = client(g.main);
+    const int strip = px(kStrip), input = px(kInputHeight), status = px(kStatus);
+    place(g.powershell, px(10), px(6), px(116), strip - px(12));
+    place(g.cmd, px(132), px(6), px(72), strip - px(12));
+    place(g.clear, px(210), px(6), px(72), strip - px(12));
+    place(g.output_view, px(10), strip, size.cx - px(20), size.cy - strip - input - status - px(6));
+    place(g.input_view, px(10), size.cy - input - status, size.cx - px(20), input - px(4));
+    place(g.status, px(10), size.cy - status, size.cx - px(20), status);
+    if (g.pseudo != nullptr) {
+        COORD cells{static_cast<SHORT>(std::clamp((size.cx - px(20)) / px(9), 40, 300)),
+                    static_cast<SHORT>(std::clamp((size.cy - strip - input - status) / px(19), 8, 120))};
+        ResizePseudoConsole(g.pseudo, cells);
+    }
+}
+
+LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
+    switch (message) {
+    case WM_SIZE:
+        layout();
+        return 0;
+    case WM_COMMAND:
+        if (LOWORD(wp) == kPowerShell) {
+            start_shell(false);
+        } else if (LOWORD(wp) == kCmd) {
+            start_shell(true);
+        } else if (LOWORD(wp) == kClear) {
+            SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+            SetFocus(g.input_view);
+        }
+        return 0;
+    case kOutput: {
+        std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lp));
+        append(*text);
+        return 0;
+    }
+    case WM_CLOSE:
+        stop_shell();
+        DestroyWindow(h);
+        return 0;
+    case WM_DESTROY:
+        RemoveWindowSubclass(g.input_view, input_proc, kInputSubclass);
+        PostQuitMessage(0);
+        return 0;
+    default:
+        return DefWindowProcW(h, message, wp, lp);
+    }
+}
+} // namespace
+
+int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line, _In_ int) {
+    apply_configured_language();
+    LoadLibraryW(L"Msftedit.dll");
+    g.main = window(kClass, L"WinCpp Terminal", 920, 620, proc, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN);
+    if (g.main == nullptr) {
+        return 1;
+    }
+    g.output_view = ctl(g.main, L"RICHEDIT50W", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 1);
+    g.input_view = ctl(g.main, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 2);
+    g.status = ctl(g.main, L"STATIC", L"", SS_CENTERIMAGE, 0, 3);
+    g.powershell = ctl(g.main, L"BUTTON", L"PowerShell", WS_TABSTOP, 0, kPowerShell);
+    g.cmd = ctl(g.main, L"BUTTON", L"CMD", WS_TABSTOP, 0, kCmd);
+    g.clear = ctl(g.main, L"BUTTON", L"Clear", WS_TABSTOP, 0, kClear);
+    if (g.output_view == nullptr || g.input_view == nullptr || g.status == nullptr) {
+        return 1;
+    }
+    set_kind(g.powershell, Kind::page);
+    set_kind(g.cmd, Kind::page);
+    set_kind(g.clear, Kind::page);
+    SendMessageW(g.output_view, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(palette().bg));
+    CHARFORMATW format{};
+    format.cbSize = sizeof(format);
+    format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR;
+    wcscpy_s(format.szFaceName, L"Cascadia Mono");
+    format.yHeight = 10 * 20;
+    format.crTextColor = palette().text;
+    SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
+    SendMessageW(g.input_view, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font()), TRUE);
+    SendMessageW(g.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
+    SetWindowSubclass(g.input_view, input_proc, kInputSubclass, 0);
+    layout();
+    ShowWindow(g.main, SW_SHOW);
+    UpdateWindow(g.main);
+    const bool cmd = command_line != nullptr && std::wstring_view(command_line).find(L"--cmd") != std::wstring_view::npos;
+    start_shell(cmd);
+    return ui::run(g.main);
+}

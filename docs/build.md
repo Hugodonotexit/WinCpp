@@ -64,6 +64,7 @@ For one process, without touching the settings file:
 | `apps/photo/` | `wincpp-photo`: picture viewer (WIC decoder, GDI window) |
 | `apps/debloat/` | `wincpp-debloat`: turns telemetry, ads and background services off through a journal, `--undo` puts them back |
 | `apps/calc/` | `wincpp-calc`: calculator with scientific, programmer and unit converter modes |
+| `apps/terminal/` | `wincpp-terminal`: native PowerShell and CMD sessions hosted by Windows Pseudo Console (ConPTY), with command history and scrollback |
 | `apps/notepad/` | `wincpp-notepad`: tabbed text editor that keeps a file's encoding and line ends |
 | `apps/regedit/` | `wincpp-regedit`: registry editor with search and permissions; every delete and rename is backed up to a `.reg` file first |
 | `apps/taskbar/` | `wincpp-taskbar`: the taskbar. Without options it is a harmless preview strip; `--replace` hides the Windows taskbar and starts a watchdog that brings it back if the bar dies; `--restore` brings it back by hand. The bar and its Start menu are drawn by the graphics card on see-through windows where that works (GDI otherwise); with glass on, the screen behind them is copied, blurred and bent at the rim by a shader of our own (`ui/src/glass.cpp`) |

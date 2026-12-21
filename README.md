@@ -24,6 +24,7 @@ uninstall that first.
 | `launcher` | `wincpp-launcher` | Alt+Space search card: programs, sums, files, Run mode, Lua mods |
 | `search` | `wincpp-search` | File search by name and inside files, with an index of every NTFS drive |
 | `notepad` | `wincpp-notepad` | Text editor with tabs that keeps a file's encoding and line ends |
+| `terminal` | `wincpp-terminal` | Native PowerShell and CMD terminal using ConPTY, with command history and scrollback |
 | `calc` | `wincpp-calc` | Calculator: scientific, programmer, unit converter |
 | `photo` | `wincpp-photo` | Picture viewer |
 | `player` | `wincpp-player` | Audio and video player with playlists and subtitles |
