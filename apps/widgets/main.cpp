@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cwchar>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <winsock2.h>
@@ -381,6 +382,15 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command, _In_
         ShowWindow(g.main, SW_SHOWNOACTIVATE);
     } else {
         ShowWindow(g.main, SW_SHOW);
+    }
+    if (g.desktop) {
+        attach_theme(g.main);
+        MSG message{};
+        while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        return static_cast<int>(message.wParam);
     }
     return ui::run(g.main);
 }
