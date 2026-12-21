@@ -1207,3 +1207,6 @@ terminal_cmd = CMD
 
 terminal_clear = Limpiar
 comp_terminal = terminal moderno con PowerShell y CMD
+
+widgets_title = Widgets de WinCpp
+comp_widgets = widgets de escritorio
