@@ -10,6 +10,7 @@
 // shortcut: one bar on the primary screen; a button per window and per pinned program, no Start of its own yet; tray icons have no
 // tooltips and no balloons.
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <string>
