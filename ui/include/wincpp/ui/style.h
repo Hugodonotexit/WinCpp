@@ -21,6 +21,7 @@ enum class Style {
     win11_dark,
     oxid,
     ubuntu,
+    macos,
 };
 
 std::span<const Style> all_styles() noexcept;
@@ -32,6 +33,8 @@ Style parse_style(std::string_view name) noexcept;
 bool is_square(Style style) noexcept;
 /// The Ubuntu Yaru-inspired aubergine and orange style.
 bool is_ubuntu(Style style) noexcept;
+/// The macOS-inspired light glass, graphite and blue style.
+bool is_macos(Style style) noexcept;
 /// The look of Windows 11: flat surfaces, small corners, a mark of the accent colour on what is chosen.
 bool is_fluent(Style style) noexcept;
 /// How round buttons and cards are, in logical pixels.
