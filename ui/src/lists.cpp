@@ -191,9 +191,10 @@ LRESULT CALLBACK rows_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
     return DefSubclassProc(h, msg, wp, lp);
 }
 
-HWND make_list(HWND parent, UINT id, std::span<const Column> columns, DWORD extra) {
+HWND make_list(HWND parent, UINT id, std::span<const Column> columns, DWORD extra, bool multi_select) {
     SetWindowSubclass(parent, rows_proc, 7, 0); // before the list is made: it asks for its row height at once
-    const HWND h = ctl(parent, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_OWNERDRAWFIXED | extra, WS_EX_CLIENTEDGE, id);
+    const DWORD selection = multi_select ? 0 : LVS_SINGLESEL;
+    const HWND h = ctl(parent, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | selection | LVS_SHOWSELALWAYS | LVS_OWNERDRAWFIXED | extra, WS_EX_CLIENTEDGE, id);
     SendMessageW(h, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     SetWindowSubclass(h, hot_proc, 8, 0);
     int index = 0;
@@ -212,11 +213,11 @@ HWND make_list(HWND parent, UINT id, std::span<const Column> columns, DWORD extr
 } // namespace
 
 HWND list(HWND parent, UINT id, std::span<const Column> columns) {
-    return make_list(parent, id, columns, 0);
+    return make_list(parent, id, columns, 0, false);
 }
 
 HWND virtual_list(HWND parent, UINT id, std::span<const Column> columns) {
-    return make_list(parent, id, columns, LVS_OWNERDATA);
+    return make_list(parent, id, columns, LVS_OWNERDATA, true);
 }
 
 void set_row_count(HWND h, std::size_t rows) {
