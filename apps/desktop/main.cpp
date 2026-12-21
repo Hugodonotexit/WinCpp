@@ -927,7 +927,8 @@ void make_new(HWND owner, bool folder);
 
 enum MenuCommand : UINT {
     kMenuOpenDesktop = 1001, kMenuNewFolder, kMenuNewText, kMenuRefresh, kMenuClose,
-    kMenuClipboard, kMenuDisplay, kMenuPersonalize, kMenuTaskbar, kMenuHelp
+    kMenuClipboard, kMenuDisplay, kMenuPersonalize, kMenuTaskbar, kMenuHelp,
+    kMenuVolumeUp, kMenuVolumeDown, kMenuVolumeMute, kMenuSoundSettings
 };
 
 /// A real popup is used for each menu title; the desktop itself remains non-activating.
@@ -973,6 +974,35 @@ void show_menu(HWND owner, UINT menu_id, POINT at) {
     }
 }
 
+/// Send a media-key press through the normal Windows input path so the system mixer handles it.
+void send_volume_key(WORD key) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = key;
+    SendInput(1, &input, sizeof(input));
+    input.ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(1, &input, sizeof(input));
+}
+
+void show_volume_menu(HWND owner, POINT at) {
+    HMENU popup = CreatePopupMenu();
+    if (!popup) return;
+    const auto destroy = wil::scope_exit([popup] { DestroyMenu(popup); });
+    AppendMenuW(popup, MF_STRING, kMenuVolumeUp, L"Volume Up");
+    AppendMenuW(popup, MF_STRING, kMenuVolumeDown, L"Volume Down");
+    AppendMenuW(popup, MF_STRING, kMenuVolumeMute, L"Mute / Unmute");
+    AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(popup, MF_STRING, kMenuSoundSettings, L"Sound Settings…");
+    SetForegroundWindow(owner);
+    switch (TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, nullptr)) {
+    case kMenuVolumeUp: send_volume_key(VK_VOLUME_UP); break;
+    case kMenuVolumeDown: send_volume_key(VK_VOLUME_DOWN); break;
+    case kMenuVolumeMute: send_volume_key(VK_VOLUME_MUTE); break;
+    case kMenuSoundSettings: open_settings(owner, L"sound"); break;
+    default: break;
+    }
+}
+
 /// A topmost, non-activating menu strip; desktop wallpaper windows themselves stay at the bottom.
 LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -1000,7 +1030,7 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             status += L"     " + std::to_wstring(power.BatteryLifePercent) + L"%";
             if (power.ACLineStatus == 1) status += L" ⚡";
         }
-        status += L"     " + std::wstring(date) + L"  " + time;
+        status += L"     🔊     " + std::wstring(date) + L"  " + time;
         DrawTextW(dc,status.c_str(),-1,&right,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
         SelectObject(dc,old); DeleteObject(font); EndPaint(h,&ps); return 0;
     }
@@ -1016,7 +1046,8 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         else if (x >= 210 && x < 250) show_menu(h, 2, at);
         else if (x >= 250 && x < 318) show_menu(h, 3, at);
         else if (x >= 318 && x < 378) show_menu(h, 4, at);
-        else if (x >= r.right - 260) open_settings(h, L"network");
+        else if (x >= r.right - 420 && x < r.right - 330) show_volume_menu(h, at);
+        else if (x >= r.right - 330 && x < r.right - 260) open_settings(h, L"network");
         return 0;
     }
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
