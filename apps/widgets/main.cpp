@@ -1,12 +1,14 @@
 // wincpp-widgets: lightweight desktop information cards and small personal tools.
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cwchar>
 #include <string>
 #include <vector>
 
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
-#include <iphlpapi.h>
 #include <iphlpapi.h>
 #include <winspool.h>
 #include <shlobj.h>
@@ -35,7 +37,6 @@ struct {
 
 HWND label(HWND parent, const wchar_t* text, int id) {
     HWND h = ctl(parent, L"STATIC", text, SS_LEFT | SS_NOPREFIX, 0, id);
-    set_kind(h, Kind::label);
     return h;
 }
 HWND button(HWND parent, const wchar_t* text, int id) {
@@ -112,10 +113,13 @@ void update_clock() {
     SYSTEMTIME next = first;
     next.wMonth = now.wMonth == 12 ? 1 : now.wMonth + 1;
     if (now.wMonth == 12) ++next.wYear;
-    FILETIME a{}, b{};
-    SystemTimeToFileTime(&first, &a);
-    SystemTimeToFileTime(&next, &b);
-    const int count = static_cast<int>((((ULARGE_INTEGER&)b).QuadPart - ((ULARGE_INTEGER&)a).QuadPart) / (24ULL * 60 * 60 * 10000000));
+    FILETIME a_file{}, b_file{};
+    SystemTimeToFileTime(&first, &a_file);
+    SystemTimeToFileTime(&next, &b_file);
+    ULARGE_INTEGER a{}, b{};
+    a.LowPart = a_file.dwLowDateTime; a.HighPart = a_file.dwHighDateTime;
+    b.LowPart = b_file.dwLowDateTime; b.HighPart = b_file.dwHighDateTime;
+    const int count = static_cast<int>((b.QuadPart - a.QuadPart) / (24ULL * 60 * 60 * 10000000));
     std::wstring grid = month;
     grid += L"\r\n";
     for (auto day : days) { grid += day; grid += L"  "; }
