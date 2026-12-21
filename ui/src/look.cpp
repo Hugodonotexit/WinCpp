@@ -83,11 +83,11 @@ bool glass_on(const Look& look, Style style) noexcept {
     if (is_square(style)) {
         return false; // a terminal and Windows 98 are solid by their nature
     }
-    return look.glass == Choice::on || (look.glass == Choice::by_style && style == Style::oxid);
+    return look.glass == Choice::on || (look.glass == Choice::by_style && (style == Style::oxid || is_macos(style)));
 }
 
 bool dock_on(const Look& look, Style style) noexcept {
-    return look.dock == Choice::on || (look.dock == Choice::by_style && (style == Style::dock || style == Style::oxid));
+    return look.dock == Choice::on || (look.dock == Choice::by_style && (style == Style::dock || style == Style::oxid || is_macos(style)));
 }
 
 Look current_look() {
