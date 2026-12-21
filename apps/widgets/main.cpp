@@ -232,9 +232,10 @@ HWND desktop_anchor() {
     if (!current) return HWND_BOTTOM;
     for (;;) {
         HWND above = GetWindow(current, GW_HWNDPREV);
+        while (above && above == g.main) above = GetWindow(above, GW_HWNDPREV);
         if (!above) return HWND_BOTTOM;
         wchar_t name[32]{};
-        if (!GetClassNameW(above, name, static_cast<int>(std::size(name)))) return above;
+        if (!GetClassNameW(above, name, 32)) return above;
         if (std::wstring_view(name) == L"WorkerW") {
             current = above;
             continue;
