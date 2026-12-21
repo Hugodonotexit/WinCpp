@@ -103,3 +103,6 @@ For one process, without touching the settings file:
 - A change to Windows goes through `journal::Journal`, which writes the old state down before the change.
 - Win32 handles are WIL RAII types; no raw `new` / `delete`. Functions return `Result<T>` with a message in the user's language.
 - Logic that needs no Windows call stays in pure functions with tests (`mft.cpp`, `treemap.cpp`, the journal and config parsers).
+
+
+`wincpp-widgets` builds the native desktop widgets dashboard. It uses Win32 controls and Windows networking and print-spooler APIs.
