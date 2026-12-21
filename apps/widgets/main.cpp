@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <windowsx.h>
 #include <iphlpapi.h>
 #include <winspool.h>
 #include <shlobj.h>
@@ -285,7 +286,8 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NCHITTEST:
         if (g.desktop) {
             const LRESULT hit = DefWindowProcW(h, msg, wp, lp);
-            if (hit == HTCLIENT && GET_Y_LPARAM(lp) - (GetWindowRect(h, nullptr), 0) < px(42)) return HTCAPTION;
+            RECT bounds{};
+            if (hit == HTCLIENT && GetWindowRect(h, &bounds) && GET_Y_LPARAM(lp) < bounds.top + px(42)) return HTCAPTION;
             return hit;
         }
         break;
