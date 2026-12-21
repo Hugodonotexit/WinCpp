@@ -136,6 +136,10 @@ bool is_square(Style style) noexcept {
     return style == Style::terminal || style == Style::win98;
 }
 
+bool is_ubuntu(Style style) noexcept {
+    return style == Style::ubuntu;
+}
+
 bool is_light(Style style) noexcept {
     return style == Style::road || style == Style::win98 || style == Style::win11_light;
 }
@@ -145,7 +149,7 @@ bool is_fluent(Style style) noexcept {
 }
 
 int control_radius(Style style) noexcept {
-    return is_square(style) ? 0 : is_fluent(style) ? 4 : 12;
+    return is_square(style) ? 0 : is_fluent(style) ? 4 : is_ubuntu(style) ? 8 : 12;
 }
 
 int card_radius(Style style) noexcept {
