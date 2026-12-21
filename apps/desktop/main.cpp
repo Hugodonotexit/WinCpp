@@ -1016,7 +1016,7 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetBkMode(dc, TRANSPARENT); SetTextColor(dc, p.text);
         const std::wstring face(font_face(current_style()));
         HFONT font = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, face.c_str());
-        auto old = wil::SelectObject(dc, font); RECT left{18,0,120,r.bottom}; DrawTextW(dc,L"●  WinCpp",-1,&left,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+        HGDIOBJ old = ::SelectObject(dc, font); RECT left{18,0,120,r.bottom}; DrawTextW(dc,L"●  WinCpp",-1,&left,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
         SetTextColor(dc,p.dim);
         for (const auto& entry : std::array<std::pair<const wchar_t*, int>, 5>{{
             {L"File", 132}, {L"Edit", 174}, {L"View", 214}, {L"Window", 254}, {L"Help", 322}}}) {
@@ -1024,7 +1024,7 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             DrawTextW(dc, entry.first, -1, &item, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
         SYSTEMTIME now{}; GetLocalTime(&now); wchar_t time[32]{}, date[64]{};
-        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&now,nullptr,time,32); GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,L"ddd MMM d",&now,nullptr,date,64,nullptr);
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&now,nullptr,time,32); GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &now, L"ddd MMM d", date, 64, nullptr);
         SetTextColor(dc,p.text); RECT right{r.right-260,0,r.right-18,r.bottom};
         SYSTEM_POWER_STATUS power{};
         const bool has_battery = GetSystemPowerStatus(&power) && power.BatteryFlag != 255 &&
