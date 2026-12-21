@@ -1199,3 +1199,6 @@ terminal_cmd = CMD
 
 terminal_clear = Очистить
 comp_terminal = современный терминал с PowerShell и CMD
+
+widgets_title = Виджеты WinCpp
+comp_widgets = виджеты рабочего стола
