@@ -1124,7 +1124,7 @@ void paint(Surface& s, const RECT& r, bool background) {
         } else if (hovered) {
             s.round(button, px(6), p.hover);
         }
-        const int icon = px(mac_dock ? 32 : 24); // the macOS dock gives app icons more room
+        const int icon = px(mac_dock ? (hovered ? 40 : 32) : 24); // the hovered macOS dock icon lifts and grows
         if (e.icon != nullptr) {
             s.icon(e.icon, left + (lay.button - icon) / 2, (top + bottom - icon) / 2, icon);
         }
