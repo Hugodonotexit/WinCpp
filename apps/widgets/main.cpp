@@ -182,7 +182,7 @@ void refresh_jobs() {
     for (DWORD i = 0; i < returned; ++i) {
         HANDLE raw = nullptr;
         if (!OpenPrinterW(printers[i].pPrinterName, &raw, nullptr)) continue;
-        wil::unique_hprinter printer(raw);
+        const auto close_printer = wil::scope_exit([raw] { ClosePrinter(raw); });
         DWORD count = 0, required = 0;
         EnumJobsW(printer.get(), 0, 256, 1, nullptr, 0, &required, &count);
         if (!required) continue;
@@ -212,7 +212,7 @@ void job_action(DWORD command) {
         SetWindowTextW(g.status, L"Could not open the printer.");
         return;
     }
-    wil::unique_hprinter printer(raw);
+    const auto close_printer = wil::scope_exit([raw] { ClosePrinter(raw); });
     if (!SetJobW(printer.get(), job.id, 0, nullptr, command)) SetWindowTextW(g.status, L"Printer action failed.");
     refresh_jobs();
 }
