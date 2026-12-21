@@ -1124,9 +1124,16 @@ void paint(Surface& s, const RECT& r, bool background) {
         } else if (hovered) {
             s.round(button, px(6), p.hover);
         }
-        const int icon = px(mac_dock ? (hovered ? 40 : 32) : 24); // the hovered macOS dock icon lifts and grows
+        // macOS dock magnification is centred on the pointer: the focused icon grows most,
+        // its immediate neighbours grow slightly, and the rest keep their normal size.
+        int icon_size = 24;
+        if (mac_dock) {
+            const int distance = std::abs(i - g.hover.window);
+            icon_size = hovered ? 40 : distance == 1 ? 36 : distance == 2 ? 33 : 30;
+        }
+        const int icon = px(icon_size);
         if (e.icon != nullptr) {
-            s.icon(e.icon, left + (lay.button - icon) / 2, (top + bottom - icon) / 2, icon);
+            s.icon(e.icon, left + (lay.button - icon) / 2, (top + bottom - icon) / 2 - (mac_dock && hovered ? px(5) : 0), icon);
         }
         if (item.window >= 0 && !in_use) { // a program that runs has a mark under it, wider for several windows; the one in use has the line
             const int middle = left + lay.button / 2, half = many ? px(6) : px(3);
