@@ -913,7 +913,8 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         PAINTSTRUCT ps{}; HDC dc = BeginPaint(h, &ps); RECT r{}; GetClientRect(h, &r);
         const Palette& p = palette(); HBRUSH bg = CreateSolidBrush(p.bg); FillRect(dc, &r, bg); DeleteObject(bg);
         SetBkMode(dc, TRANSPARENT); SetTextColor(dc, p.text);
-        HFONT font = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        const std::wstring face(font_face(current_style()));
+        HFONT font = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, face.c_str());
         auto old = wil::SelectObject(dc, font); RECT left{18,0,120,r.bottom}; DrawTextW(dc,L"●  WinCpp",-1,&left,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
         SetTextColor(dc,p.dim); RECT mid{132,0,420,r.bottom}; DrawTextW(dc,L"File     Edit     View     Window     Help",-1,&mid,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
         SYSTEMTIME now{}; GetLocalTime(&now); wchar_t time[32]{}, date[64]{};
@@ -923,7 +924,13 @@ LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND: return 1;
     case WM_TIMER: InvalidateRect(h,nullptr,FALSE); return 0;
-    case WM_LBUTTONUP: open_settings(h, GET_X_LPARAM(lp)<120 ? L"personalization" : L"network"); return 0;
+    case WM_LBUTTONUP: {
+        const int x = GET_X_LPARAM(lp);
+        RECT r{}; GetClientRect(h, &r);
+        if (x < 120) open_settings(h, L"personalization");
+        else if (x >= r.right - 260) open_settings(h, L"network");
+        return 0;
+    }
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_DESTROY: KillTimer(h,kMenuClock); if(g_menu_bar==h) g_menu_bar=nullptr; return 0;
     default: return DefWindowProcW(h,msg,wp,lp);
