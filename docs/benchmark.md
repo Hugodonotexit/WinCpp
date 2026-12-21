@@ -121,8 +121,64 @@ script, the way WinRust's was measured, from the pick until the finished file ca
 More than four threads gain nothing with files this small: the packing alone (`wincpp-tests "[.zipbench]"` with
 `WINCPP_BENCH_ZIP` naming the folder) took 0.72 s with one thread, 0.51 s with two and 0.37 s with four as with
 32. The archive was read back with Python's `zipfile` (5,001 entries, every checksum right), with Windows'
-`tar.exe` (unpacked, then compared file by file with the originals) and with `Expand-Archive`. Unpacking still
+`tar.exe` (unpacked, then compared file by file with the originals) and with `Expand-Archive`. Unpacking: see below.
 uses `tar.exe`.
+
+**Reserved memory of the desktop (after 0.2.1).** Installed, on three screens, the desktop had 194 MB reserved and
+70 threads, the taskbar 74 MB and 39 threads; WinRust's four shell processes reserve 73 MB together. The graphics
+driver is the cause: a program that draws with the card gets some 70 MB and forty threads from it, however little it
+draws. The desktop's still picture with icons looks the same drawn by GDI, so it now uses the card only once a video
+wallpaper is chosen. The preview window: 85 to 92 MB reserved and 46 threads before, 11.8 MB and 9 threads after.
+The taskbar and the Start menu no longer use the card either: a preview bar had 71.3 MB reserved and 45 threads with
+it, 8.9 MB and 9 threads without. What changes to the eye: the bar's see-through look is Windows' own blur and no
+longer a blur of ours, and the corners of the dock's pill are cut, not smoothed. `WINCPP_GPU=on` draws all three with
+the card as before; a program that does then asks the driver, when it rests, to give back what it holds (13 MB less
+in the desktop preview). As installed on three screens the figures are still to be measured.
+
+**Search from the command line (after 0.2.1).** Timed inside `wincpp-search` as installed: 5.6 ms passed before the
+question was sent, on loading `shell32.dll` twice over (to take the command line apart, and to ask for the settings
+folder), and the answer took 3 to 17 ms by turns and 200 ms now and then. The libraries are now loaded only by the
+paths that need them (0.4 ms before the question is sent). The slow answers came from the server: Windows starts a
+task's program below the usual priority for processor and memory, and the server now puts itself back to the usual
+one. Against the server of 0.2.1, still running at low priority, by turns, 21 runs each, twice: 39.7 and 27.7 ms
+before, 21.8 and 21.5 ms after; `whoami.exe`, which does nothing, takes 17.8 ms the
+same way. What the new server's priority adds is to be measured installed.
+
+**Unpacking a ZIP (after 0.2.1).** The file manager reads the archive itself (`apps/files/zipfile.cpp`) and no longer
+starts `tar.exe`; files are unpacked on up to 32 threads. `wincpp-tests "[.unzipbench]"` with `WINCPP_BENCH_UNZIP`
+naming the archive, against `tar.exe -x -f`, the usual of four or five runs:
+
+| Archive | `tar.exe` | WinCpp |
+|---|---:|---:|
+| The 5,000 text files of the table, 25.3 MB, 5.3 MB packed | 2.0 s | 1.8 s |
+| 48 text files of 20 MB each, 130 MB packed | 0.79 s | 0.34 s |
+
+With thousands of small files the threads gain nothing: one thread takes the same 1.8 s as 32. The time is Windows
+making 5,000 new files, about a third of a millisecond each, and that is not ours to shorten. An archive whose entry
+would land outside the folder it is unpacked into ("..", a drive, a device name) is refused before anything is
+written; a password or a way of packing other than "stored" and "deflated" is refused too, where `tar.exe` knew a few
+more.
+
+**The question itself (after 0.2.1).** Two changes in the index server. Its worker threads stay from one question to
+the next; before, fifteen were started for every question. And a name is compared 32 places at once where the
+processor has AVX2 (asked when the server starts; 16 places otherwise), reading past a short name into the names
+that follow it, where before every name shorter than 16 places and the word was compared byte by byte, which is
+most names. An index of 1,074,176 names collected from this PC's drive C:, the middle of 15 runs, twice
+(`wincpp-tests "[.bench]"`):
+
+| Question | Hits | Before | After |
+|---|---:|---:|---:|
+| `notepad` | 138 | 2.22 and 2.24 ms | 1.49 and 1.03 ms |
+| `report 2024` | 0 | 1.92 and 2.07 ms | 1.25 and 0.91 ms |
+| `a` | 760,025 | 8.77 and 9.09 ms | 10.00 and 9.36 ms |
+
+A single letter is not faster: there the time goes into ranking three quarters of a million hits.
+
+**One process for the programs that wait (after 0.2.1).** The search card, the clipboard history, window snapping
+and the window switcher were four processes that each keep a hidden window and wait for a key or a drag: 0.5 to
+0.7 MB in use and 1.6 to 2.2 MB reserved each, as installed. Installed together they are now one process, the first
+of them running the others on its one thread. What that saves is to be measured installed; the price is that a fault
+in one of them ends all four until the next sign-in.
 
 **Folder window.** A trace of the start showed where the 66 ms went, and four parts of it did not have to be
 waited for:

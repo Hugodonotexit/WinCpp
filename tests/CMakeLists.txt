@@ -15,6 +15,7 @@ add_executable(wincpp-tests
     test_update.cpp
     test_taskbar.cpp
     test_desktop.cpp
+    test_together.cpp
     test_livewall.cpp
     test_fingerprint.cpp
     test_barwidgets.cpp

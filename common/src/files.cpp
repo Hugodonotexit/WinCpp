@@ -43,6 +43,13 @@ std::filesystem::path program_files() {
 }
 
 std::filesystem::path roaming_app_data() {
+    // what Windows gave the process at its start, where it is there: asking the shell for the folder loads
+    // shell32.dll, which the small programs that only read their settings otherwise never need
+    wchar_t given[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"APPDATA", given, MAX_PATH);
+    if (n > 3 && n < MAX_PATH && given[1] == L':' && given[2] == L'\\') {
+        return given;
+    }
     return known_folder(FOLDERID_RoamingAppData);
 }
 

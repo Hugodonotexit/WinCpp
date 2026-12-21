@@ -3,6 +3,8 @@
 // screen. Where Windows 11 shows its own such card (Explorer is running and the setting is on) this one keeps out
 // of the way.
 
+#include "snapapp.h"
+
 #include <optional>
 #include <string>
 
@@ -14,6 +16,7 @@
 
 #include <wincpp/config.h>
 #include <wincpp/processes.h>
+#include <wincpp/together.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
@@ -235,7 +238,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_DESTROY:
-        PostQuitMessage(0);
+        together::leave(); // the loop is shared with the other programs that wait in the background
         return 0;
     default:
         break;
@@ -259,8 +262,8 @@ LRESULT CALLBACK shade_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
-    if (const auto code = start_from_task(arguments != nullptr ? arguments : L"")) {
+int wincpp::snap::start(HINSTANCE instance, const wchar_t* arguments) {
+    if (const auto code = start_from_task(arguments != nullptr ? arguments : L"", together::kQuiet)) {
         return *code; // the sign-in task: the program starts beside it
     }
     apply_configured_language();
@@ -306,10 +309,5 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
             return 1;
         }
     }
-    MSG m{};
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
-    return 0;
+    return together::loop();
 }

@@ -1201,3 +1201,8 @@ switch_usage = wincpp-switch   arka planda kalır: Alt+Tab her pencereyi göster
 
 # the tasks that start the taskbar and the background programs at the moment of sign-in
 inst_step_signin_task = {0} zamanlanmış görevini oluştur: programı her oturum açılışı anında, oturum açan kullanıcının haklarıyla başlatır
+
+# the file manager's own "Open with" list, and its window when it is asked to pick a program
+fm_open_with_more = Diğer programlar
+fm_open_with_other = Başka bir program seç...
+fm_pick_title = Bir program seçin: seçmek için açın

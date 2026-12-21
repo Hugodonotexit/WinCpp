@@ -37,7 +37,12 @@ bool shell_menu(HWND owner, std::span<const std::wstring> paths, POINT at);
 /// Windows' menu for the empty space of a folder: its New menu with every kind of file, and what programs added.
 bool folder_menu(HWND owner, const std::wstring& folder, POINT at);
 /// Windows' "Open with" dialog for a file.
+/// A list of the programs Windows knows for the file's kind, at the pointer; the last line lets the user pick any
+/// program in a file-manager window of ours (`wincpp-files --pick`). Not Windows' "Open with" dialog.
 void open_with(HWND owner, const std::wstring& path);
+/// The option of wincpp-files that makes its window a picker: `--pick "<file>"`, into which it writes the path of the
+/// program the user opened, as UTF-8.
+inline constexpr std::wstring_view kPickOption = L"--pick ";
 /// Drags the files out of the window, to any program that takes files. Returns when the button is released.
 void drag(HWND owner, std::span<const std::wstring> paths);
 /// Lets files be dropped on `window`: they go to the folder `folder` names at that moment, through the shell's own

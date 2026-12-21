@@ -3,6 +3,8 @@
 // shows them on Win+V: a click or Enter puts one back on the clipboard and pastes it into the window that was in
 // use. `--show` asks the running one for its list.
 
+#include "clipapp.h"
+
 #include <algorithm>
 #include <optional>
 #include <string>
@@ -15,6 +17,7 @@
 
 #include <wincpp/config.h>
 #include <wincpp/processes.h>
+#include <wincpp/together.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
@@ -412,7 +415,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         RemoveClipboardFormatListener(h);
         UnregisterHotKey(h, kHotkey);
-        PostQuitMessage(0);
+        together::leave(); // the loop is shared with the other programs that wait in the background
         return 0;
     default:
         return DefWindowProcW(h, msg, wp, lp);
@@ -421,8 +424,8 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
-    if (const auto code = start_from_task(arguments != nullptr ? arguments : L"")) {
+int wincpp::clip::start(HINSTANCE instance, const wchar_t* arguments) {
+    if (const auto code = start_from_task(arguments != nullptr ? arguments : L"", together::kQuiet)) {
         return *code; // the sign-in task: the program starts beside it
     }
     apply_configured_language();
@@ -473,10 +476,5 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
             show_list();
         }
     }
-    MSG m{};
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
-    return 0;
+    return together::loop();
 }

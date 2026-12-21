@@ -139,6 +139,15 @@ int ask_all(const std::wstring& typed, std::size_t top) {
 
 } // namespace
 
+/// A task of Windows starts its program below the usual priority, for the processor and for memory: right for
+/// work nobody waits for, wrong for a server whose answer somebody is waiting for. Measured as installed: answers
+/// took 3 to 17 ms by turns, and now and then 200 ms, while the question itself needs 3 ms.
+static void serve_at_usual_priority() {
+    SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+    MEMORY_PRIORITY_INFORMATION memory = {MEMORY_PRIORITY_NORMAL};
+    SetProcessInformation(GetCurrentProcess(), ProcessMemoryPriority, &memory, sizeof(memory));
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (const auto done = search::serve_filter()) {
         return *done; // this process only reads one document for another
@@ -155,6 +164,7 @@ int wmain(int argc, wchar_t** argv) {
             write_err(std::wstring(t(Text::search_usage)) + L"\n");
             return 2;
         }
+        serve_at_usual_priority();
         return search::serve_all(allow ? args[2] : std::wstring_view());
     }
     if (args[0] == L"--serve") {
@@ -164,6 +174,7 @@ int wmain(int argc, wchar_t** argv) {
             write_err(std::wstring(t(Text::search_bad_drive)) + L"\n");
             return 2;
         }
+        serve_at_usual_priority();
         return search::serve(drive, allow ? args[3] : std::wstring_view());
     }
     std::wstring typed;

@@ -118,8 +118,6 @@ std::wstring stem_of(std::wstring_view name);
 std::wstring zip_stem(std::span<const std::wstring> names, std::wstring_view folder);
 /// One argument of a command line, quoted the way Windows programs read it.
 std::wstring quoted(std::wstring_view argument);
-/// The command that unpacks `zip` into the folder `into`, which must exist.
-std::wstring unzip_command(std::wstring_view tar, std::wstring_view zip, std::wstring_view into);
 
 class History {
   public:

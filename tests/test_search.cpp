@@ -487,6 +487,64 @@ TEST_CASE("names outside ASCII are searched as before", "[search]") {
     CHECK(made.query(anger, 'C').total == 1);
 }
 
+TEST_CASE("a word is found at every place of names of every length", "[search][index]") {
+    // the index compares 16 or 32 places at once and reads past a short name into the next one: every length around
+    // those widths, the word at the start, in the middle and at the very end, and names that only nearly hold it
+    wincpp::index::Index index;
+    std::vector<std::string> names;
+    std::uint64_t record = 100;
+    const std::string word = "needle", near_miss = "needlf";
+    for (std::size_t length = 1; length <= 80; ++length) {
+        for (std::size_t at = 0; at + word.size() <= length; ++at) {
+            std::string name(length, 'x');
+            name.replace(at, word.size(), (at % 2 == 0) ? "NeEdLe" : word); // capitals count as small letters
+            names.push_back(name);
+            name.replace(at, word.size(), near_miss);
+            names.push_back(name);
+        }
+        names.push_back(std::string(length, 'n')); // the first letter everywhere, the word nowhere
+        names.push_back(std::string(length, 'e')); // the last letter everywhere
+    }
+    names.push_back("needl");  // the word cut off where the next name begins with its last letter
+    names.push_back("e tail");
+    for (const std::string& name : names) {
+        index.insert(record++, 5, name);
+    }
+    for (const std::string& typed : {std::string("needle"), std::string("n"), std::string("xn"), std::string("ex"), std::string("needlex"), std::string("e t"),
+             std::string(40, 'x'), std::string("needle x")}) {
+        const std::vector<std::string> words = wincpp::index::split_words(typed);
+        std::size_t expected = 0;
+        for (const std::string& name : names) {
+            bool all = true;
+            for (const std::string& one : words) {
+                all = all && wincpp::index::contains_word(name, one);
+            }
+            expected += all ? 1 : 0;
+        }
+        INFO(typed);
+        CHECK(index.query(words, 'C').total == expected);
+    }
+    // asked from several threads at once, as the servers of several drives do: the workers are shared
+    std::vector<std::size_t> totals(6, 0);
+    {
+        std::vector<std::jthread> asking;
+        for (std::size_t i = 0; i < totals.size(); ++i) {
+            asking.emplace_back([&index, &totals, i] {
+                const std::vector<std::string> words = {"needle"};
+                for (int run = 0; run < 50; ++run) {
+                    totals[i] = index.query(words, 'C').total;
+                }
+            });
+        }
+    }
+    const std::vector<std::string> words = {"needle"};
+    const std::size_t alone = index.query(words, 'C').total;
+    CHECK(alone > 1000);
+    for (const std::size_t total : totals) {
+        CHECK(total == alone);
+    }
+}
+
 // Not part of a normal run: wincpp-tests "[.bench]" with WINCPP_BENCH_NAMES naming a file of "record<TAB>parent<TAB>name"
 // lines (the names of a real drive) prints how long a question takes.
 TEST_CASE("how long a question to a drive's index takes", "[.bench]") {

@@ -2588,7 +2588,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     if (FindWindowW(kClass, nullptr) != nullptr) {
         return 0; // one bar
     }
-    g_gpu = gpu::see_through_works(); // a bar is made as a see-through window, or not, from the start
+    g_gpu = gpu::asked_for() && gpu::see_through_works(); // a bar is made as a see-through window, or not, from the start
     g.main = window(kClass, t(Text::tb_title), 800, kHeight, proc, WS_POPUP | WS_CLIPCHILDREN, bar_ex());
     if (g.main == nullptr) {
         return 1;

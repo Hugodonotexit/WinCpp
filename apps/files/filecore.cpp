@@ -489,8 +489,4 @@ std::wstring quoted(std::wstring_view argument) {
     return out;
 }
 
-std::wstring unzip_command(std::wstring_view tar, std::wstring_view zip, std::wstring_view into) {
-    return quoted(tar) + L" -x -f " + quoted(zip) + L" -C " + quoted(into);
-}
-
 } // namespace wincpp::files

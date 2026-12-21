@@ -28,7 +28,8 @@ These change the live system:
   and `update --check` change nothing and are fine).
 - `wincpp-taskbar --replace`, `--signin` or `--task` (hides the Windows taskbar), `wincpp-desktop --desktop`,
   `wincpp-shell` in any mode but `--dry-run <file>` (ends Explorer's taskbar and desktop, starts the programs
-  of a sign-in), and `--task` with the launcher, clip, snap or switch (starts it without `--stay`).
+  of a sign-in), and `--task`, `--together` or no option with the launcher, clip, snap or switch (starts it without `--stay`;
+  installed, one of them runs the others in its process: `common/src/together.cpp`).
 - `wincpp-purge --apply` (no undo), `wincpp-debloat --apply` / `--undo`, `wincpp-settings --nightlight`,
   `wincpp-taskmgr --memwatch`, `wincpp-search --serve`.
 - Any path that writes, deletes, kills, formats or changes a service, device, registry value or startup entry in
@@ -53,7 +54,7 @@ The secret update key is the owner's. Do not read it, generate a real one, commi
 ## For a look at a window
 
 `WINCPP_STYLE` (`win11-dark`, `win11-light`, `terminal`, ...), `WINCPP_LANG=<code>`, `WINCPP_GLASS=on|off`,
-`WINCPP_DOCK=on|off`, `WINCPP_GPU=off`, `WINCPP_MICA=off`, `WINCPP_SCROLL=windows` override the settings file for
+`WINCPP_DOCK=on|off`, `WINCPP_GPU=on|off`, `WINCPP_MICA=off`, `WINCPP_SCROLL=windows` override the settings file for
 one process.
 
 ## Code shape

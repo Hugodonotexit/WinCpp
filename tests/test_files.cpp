@@ -387,6 +387,4 @@ TEST_CASE("the tar command line keeps every name one argument", "[files]") {
     CHECK(fm::quoted(L"a\"b") == L"\"a\\\"b\"");
     CHECK(fm::quoted(L"a\\\"b") == L"\"a\\\\\\\"b\"");
     CHECK(fm::quoted(L"") == L"\"\"");
-
-    CHECK(fm::unzip_command(L"tar", L"D:\\a b\\x.zip", L"D:\\a b\\x") == L"\"tar\" -x -f \"D:\\a b\\x.zip\" -C \"D:\\a b\\x\"");
 }

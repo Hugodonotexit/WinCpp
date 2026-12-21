@@ -1,15 +1,23 @@
 #include "fileops.h"
 
+#include <algorithm>
+#include <filesystem>
 #include <vector>
 
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 
 #include <wrl/implements.h>
 
 #include <wil/com.h>
 #include <wil/resource.h>
+
+#include <wincpp/files.h>
+#include <wincpp/text.h>
+#include <wincpp/ui/ui.h>
+#include <wincpp/utf16.h>
 
 namespace wincpp::files::ops {
 
@@ -138,9 +146,145 @@ class FolderDrop : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeCl
 
 } // namespace
 
+namespace {
+
+struct Handler {
+    std::wstring name;
+    wil::com_ptr<IAssocHandler> handler;
+};
+
+/// The programs registered for the file's kind: the ones Windows recommends, or all that say they can open it.
+std::vector<Handler> handlers_of(const std::wstring& path, ASSOC_FILTER filter) {
+    std::vector<Handler> out;
+    const wchar_t* extension = PathFindExtensionW(path.c_str());
+    wil::com_ptr<IEnumAssocHandlers> all;
+    if (FAILED(SHAssocEnumHandlers(*extension != 0 ? extension : L".", filter, &all))) {
+        return out;
+    }
+    for (;;) {
+        wil::com_ptr<IAssocHandler> one;
+        ULONG got = 0;
+        if (all->Next(1, &one, &got) != S_OK || got == 0) {
+            break;
+        }
+        wil::unique_cotaskmem_string name;
+        if (SUCCEEDED(one->GetUIName(&name)) && name && name.get()[0] != 0) {
+            out.push_back({name.get(), std::move(one)});
+        }
+    }
+    return out;
+}
+
+/// wincpp-files: this program, the one beside it, or the one in its installed folder.
+std::filesystem::path files_exe() {
+    const std::filesystem::path own = exe_path();
+    std::error_code ec;
+    for (const std::filesystem::path& candidate : {own.parent_path() / L"wincpp-files.exe", own.parent_path().parent_path() / L"files" / L"wincpp-files.exe"}) {
+        if (std::filesystem::is_regular_file(candidate, ec)) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+/// Lets the user pick a program in a file-manager window of ours; the owner waits behind it meanwhile.
+std::optional<std::wstring> pick_program(HWND owner) {
+    const std::filesystem::path exe = files_exe();
+    wchar_t temp[MAX_PATH] = {};
+    if (exe.empty() || GetTempPathW(MAX_PATH, temp) == 0) {
+        return std::nullopt;
+    }
+    const std::filesystem::path result = std::filesystem::path(temp) / (L"wincpp-pick-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L".txt");
+    std::wstring line = L"\"" + exe.native() + L"\" " + std::wstring(kPickOption) + L"\"" + result.native() + L"\"";
+    STARTUPINFOW startup = {sizeof(startup)};
+    wil::unique_process_information made;
+    if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &made)) {
+        return std::nullopt;
+    }
+    EnableWindow(owner, FALSE);
+    for (;;) {
+        const HANDLE ended = made.hProcess;
+        if (MsgWaitForMultipleObjects(1, &ended, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0 + 1) {
+            break; // the window was closed, with a pick or without
+        }
+        MSG m{};
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) {
+                PostQuitMessage(static_cast<int>(m.wParam)); // ours to end as well, once this is through
+                EnableWindow(owner, TRUE);
+                return std::nullopt;
+            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    EnableWindow(owner, TRUE);
+    SetForegroundWindow(owner);
+    const auto picked = read_file(result);
+    DeleteFileW(result.c_str());
+    if (!picked || !picked.value() || picked.value()->empty()) {
+        return std::nullopt;
+    }
+    std::wstring program = to_wide(*picked.value());
+    return GetFileAttributesW(program.c_str()) != INVALID_FILE_ATTRIBUTES ? std::optional<std::wstring>(std::move(program)) : std::nullopt;
+}
+
+} // namespace
+
 void open_with(HWND owner, const std::wstring& path) {
-    const OPENASINFO ask = {path.c_str(), nullptr, OAIF_EXEC | OAIF_HIDE_REGISTRATION};
-    SHOpenWithDialog(owner, &ask);
+    constexpr UINT kOther = 10'000;
+    constexpr std::size_t kMost = 40; // a menu, not a catalogue
+    const std::vector<Handler> recommended = handlers_of(path, ASSOC_FILTER_RECOMMENDED);
+    std::vector<Handler> others = handlers_of(path, ASSOC_FILTER_NONE);
+    std::erase_if(others, [&recommended](const Handler& other) {
+        return std::any_of(recommended.begin(), recommended.end(), [&other](const Handler& known) { return known.name == other.name; });
+    });
+    std::sort(others.begin(), others.end(), [](const Handler& a, const Handler& b) { return CompareStringOrdinal(a.name.c_str(), -1, b.name.c_str(), -1, TRUE) == CSTR_LESS_THAN; });
+    others.erase(std::unique(others.begin(), others.end(), [](const Handler& a, const Handler& b) { return a.name == b.name; }), others.end());
+    if (others.size() > kMost) {
+        others.resize(kMost);
+    }
+    // ids: 1.. the recommended ones, then the others
+    std::vector<ui::MenuLine> lines;
+    UINT id = 0;
+    for (const Handler& one : recommended) {
+        lines.push_back({one.name, ++id, false, {}});
+    }
+    if (!others.empty()) {
+        ui::MenuLine more{std::wstring(t(Text::fm_open_with_more)), 0, false, {}};
+        for (const Handler& one : others) {
+            more.more.push_back({one.name, ++id, false, {}});
+        }
+        lines.push_back(std::move(more));
+    }
+    if (!lines.empty()) {
+        lines.push_back({});
+    }
+    lines.push_back({std::wstring(t(Text::fm_open_with_other)), kOther, false, {}});
+    POINT at{};
+    GetCursorPos(&at);
+    const UINT chosen = ui::choose(owner, lines, at.x, at.y);
+    if (chosen == 0) {
+        return;
+    }
+    if (chosen == kOther) {
+        if (const auto program = pick_program(owner)) {
+            const std::wstring argument = L"\"" + path + L"\"";
+            SHELLEXECUTEINFOW run = {sizeof(run)};
+            run.hwnd = owner;
+            run.lpFile = program->c_str();
+            run.lpParameters = argument.c_str();
+            run.nShow = SW_SHOWNORMAL;
+            ShellExecuteExW(&run);
+        }
+        return;
+    }
+    const std::size_t index = chosen - 1;
+    const Handler& picked = index < recommended.size() ? recommended[index] : others[index - recommended.size()];
+    const std::wstring one[] = {path};
+    if (const wil::com_ptr<IDataObject> data = data_of(one)) {
+        (void)picked.handler->Invoke(data.get());
+    }
 }
 
 void drag(HWND owner, std::span<const std::wstring> paths) {

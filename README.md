@@ -14,7 +14,7 @@ uninstall that first.
 
 | Component | Program | What it is |
 |---|---|---|
-| `taskbar` | `wincpp-taskbar` | Taskbar with Start menu, pinned programs, tray, clock; drawn by the graphics card, optional glass |
+| `taskbar` | `wincpp-taskbar` | Taskbar with Start menu, pinned programs, tray, clock; optional glass |
 | `dock` | `wincpp-dock` | The taskbar's look: bar or floating dock, glass or solid, tint |
 | `desktop` | `wincpp-desktop` | Desktop icons over a picture or video wallpaper |
 | `shell` | `wincpp-shell` | The shell Windows starts at sign-in in place of Explorer: starts the two above and your startup programs, and brings Explorer back if they fail |

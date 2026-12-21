@@ -3,6 +3,8 @@
 // The card: type to find Start Menu programs, a calculated value, and files by name from the index servers
 // (wincpp-search --serve). Enter opens, Ctrl+Enter shows the file in its folder, Esc hides.
 // shortcut: no history, no right-click menu, no Run mode and no mods yet (WinRust's rs-launcher has them).
+#include "launcherapp.h"
+
 #include <algorithm>
 #include <condition_variable>
 #include <filesystem>
@@ -27,6 +29,7 @@
 #include <wincpp/content.h>
 #include <wincpp/files.h>
 #include <wincpp/processes.h>
+#include <wincpp/together.h>
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
 #include <wincpp/registry.h>
@@ -908,7 +911,7 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         for (std::size_t i = 0; i < g.mod_keys; ++i) {
             UnregisterHotKey(h, kModHotkeyBase + static_cast<int>(i));
         }
-        PostQuitMessage(0);
+        together::leave(); // the loop is shared with the other programs that wait in the background
         return 0;
     default:
         return DefWindowProcW(h, msg, wp, lp);
@@ -917,11 +920,11 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
+int wincpp::launcher::start(HINSTANCE instance, const wchar_t* arguments) {
     if (const auto done = search::serve_filter()) {
         return *done; // this process only reads one document for another
     }
-    if (const auto code = start_from_task(arguments != nullptr ? arguments : L"")) {
+    if (const auto code = start_from_task(arguments != nullptr ? arguments : L"", together::kQuiet)) {
         return *code; // the sign-in task: the card starts beside it
     }
     apply_configured_language();
@@ -1001,18 +1004,14 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
         info(nullptr, t(Text::la_hotkey_taken));
         DestroyWindow(g.main);
     }
-    MSG m{};
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
+    const int code = together::loop();
     g.worker.request_stop();
     g.wake.notify_all();
     g_typing.reset();
     g_clicks.reset();
     if (!la::modhost::stop()) {
         g.worker.join();
-        ExitProcess(static_cast<UINT>(m.wParam)); // a mod is still busy: end without waiting for it
+        ExitProcess(static_cast<UINT>(code)); // a mod is still busy: end without waiting for it
     }
-    return static_cast<int>(m.wParam);
+    return code;
 }

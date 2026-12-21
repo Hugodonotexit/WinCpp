@@ -1,6 +1,7 @@
 // Paints every window in the style from the settings file, live. One subclass per top-level window, so the tools
 // themselves know nothing about colours. Message boxes and file dialogs are Windows' own and stay so.
 #include <wincpp/ui/ui.h>
+#include <wincpp/ui/gpu.h>
 
 #include <algorithm>
 
@@ -880,6 +881,7 @@ void rest_memory() {
     if (ours(GetForegroundWindow()) || (GetCursorPos(&pointer) && ours(WindowFromPoint(pointer)))) {
         return;
     }
+    gpu::rest();
     SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 }
 

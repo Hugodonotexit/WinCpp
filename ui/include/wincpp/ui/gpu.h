@@ -40,6 +40,9 @@ Shared open_shared(HANDLE texture);
 /// True when there is a graphics card to draw with (and WINCPP_GPU is not "off"). A window that wants a
 /// see-through canvas must know before it is made: such a window has WS_EX_NOREDIRECTIONBITMAP.
 bool available();
+/// WINCPP_GPU=on: the programs that are there all day (taskbar, Start menu, desktop) draw with the card as well.
+/// They do not by themselves: the card's driver keeps some 70 MB and forty threads for a program that uses it.
+bool asked_for();
 
 /// Whether a see-through canvas can be made here: tried once, on a window nobody sees. A window is made with
 /// WS_EX_NOREDIRECTIONBITMAP exactly when this says yes.
@@ -62,6 +65,9 @@ Picture glass(const std::uint8_t* bgra, int w, int h, int margin, const Glass& l
 /// After end() said the device is lost: every picture and canvas made before is void. The next make() or picture
 /// starts a new device.
 void forget();
+/// Asks the driver and Direct2D to give back what they keep for the next drawing; that drawing is then slower once.
+/// For a program that waits; does nothing before the first canvas.
+void rest();
 
 struct Font {
     std::wstring face;

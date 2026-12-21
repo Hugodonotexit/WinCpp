@@ -10,6 +10,7 @@
 #include <wincpp/journal.h>
 #include <wincpp/processes.h>
 #include <wincpp/registry.h>
+#include <wincpp/together.h>
 
 namespace wincpp::installer {
 
@@ -215,9 +216,51 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
 /// On the real system a running copy holds its file: end it first, whichever program it is. The task manager
 /// stays in the tray, the search card waits for its hotkey, the desktop covers the screen, and the index server
 /// runs as a task.
-void stop_running(const Component& c, const Layout& layout, bool leaving) {
+/// One of the programs that wait in the background as one process (wincpp/together.h).
+bool waits_together(std::wstring_view id) {
+    for (const together::Program& program : together::kPrograms) {
+        if (program.component == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// After one of them was installed or removed, when they ran before: the first that is installed is started, as the
+/// user at the desktop, and runs the others. Without this, ending one would end all of them until the next sign-in.
+void start_together(const Layout& layout) {
+    for (const together::Program& program : together::kPrograms) {
+        const Component* c = find_component(program.component);
+        std::error_code ec;
+        if (c != nullptr && std::filesystem::is_regular_file(layout.target(*c), ec)) {
+            (void)run_as_desktop_user(L"\"" + layout.target(*c).native() + L"\" " + std::wstring(together::kQuiet), {}, false);
+            return;
+        }
+    }
+}
+
+/// True: the programs that wait in the background ran and were ended; start_together() once the files are in place.
+bool stop_running(const Component& c, const Layout& layout, bool leaving) {
     if (!layout.live) {
-        return;
+        return false;
+    }
+    if (waits_together(c.id)) {
+        // whichever of them was started first runs the others inside itself: this one may be part of any
+        bool ran = false;
+        for (const together::Program& program : together::kPrograms) {
+            ran = kill_processes(program.exe) > 0 || ran;
+        }
+        for (int i = 0; i < 30; ++i) {
+            bool left = false;
+            for (const together::Program& program : together::kPrograms) {
+                left = left || process_running(program.exe);
+            }
+            if (!left) {
+                break;
+            }
+            Sleep(100);
+        }
+        return ran;
     }
     if (c.id == L"search") {
         (void)tasks::stop(Layout::kSearchTask);
@@ -260,6 +303,7 @@ void stop_running(const Component& c, const Layout& layout, bool leaving) {
             Sleep(100); // the file is free only when the process is gone
         }
     }
+    return false;
 }
 
 /// The index server keeps its saved indexes in SYSTEM's own data folder, where no user can plant one. They are
@@ -459,8 +503,11 @@ Result<void> install(const Component& c, const Layout& layout) {
     if (!journal) {
         return journal.error();
     }
-    stop_running(c, layout, false);
+    const bool waited = stop_running(c, layout, false);
     const auto done = apply(journal.value(), c, layout);
+    if (waited) {
+        start_together(layout); // also after a failure: the others were ended with this one
+    }
     if (!done && first) {
         (void)uninstall(c, layout); // put back what was changed before the failure; the first error is the one to report
     }
@@ -516,9 +563,13 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
     if (!journal) {
         return journal.error();
     }
-    stop_running(c, layout, true);
-    if (const auto r = journal.value().undo(); !r) {
-        return r;
+    const bool waited = stop_running(c, layout, true);
+    const auto undone = journal.value().undo();
+    if (waited) {
+        start_together(layout);
+    }
+    if (!undone) {
+        return undone;
     }
     if (layout.live && c.id == L"search") {
         remove_saved_indexes();

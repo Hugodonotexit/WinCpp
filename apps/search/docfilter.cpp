@@ -1,5 +1,6 @@
 #include "docfilter.h"
 
+#include <cwchar>
 #include <thread>
 #include <vector>
 
@@ -87,6 +88,11 @@ std::optional<std::wstring> filtered(const std::wstring& path) {
 } // namespace
 
 std::optional<int> serve_filter() {
+    // looked for in the plain text first: taking the command line apart loads shell32.dll and all it stands on,
+    // some milliseconds that every search from the command line would wait for nothing
+    if (std::wcsstr(GetCommandLineW(), kFilterArgument.data()) == nullptr) {
+        return std::nullopt;
+    }
     int argc = 0;
     const wil::unique_hlocal_ptr<wchar_t*[]> argv(CommandLineToArgvW(GetCommandLineW(), &argc));
     if (!argv || argc < 2 || argv[1] != kFilterArgument) {

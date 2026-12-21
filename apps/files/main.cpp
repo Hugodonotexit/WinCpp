@@ -53,7 +53,7 @@ namespace fm = wincpp::files;
 namespace {
 
 constexpr UINT kLoaded = WM_APP + 1;  // from the reader: wParam is the request's number
-constexpr UINT kPacked = WM_APP + 4; // tar ended: lParam is a Packed, ours to delete
+constexpr UINT kPacked = WM_APP + 4; // packing or unpacking ended: lParam is a Packed, ours to delete
 constexpr UINT kSide = WM_APP + 3;    // from the side worker: answers wait in g.side_done
 constexpr UINT kPlaces = WM_APP + 5;  // from the thread that reads the known folders: they wait in g.early
 constexpr UINT kChanged = WM_APP + 2; // from the watcher: wParam is the number of the folder it watches
@@ -165,6 +165,7 @@ struct State {
     std::wstring shown;             // the folder the entries belong to; empty: "This PC"; kBinPlace: the Recycle Bin
     std::vector<fm::bin::Item> bin; // what lies in the Recycle Bin, while it is shown
     std::wstring select;            // started with a file's path: its name, selected once its folder shows
+    std::wstring pick;              // started with --pick: the file the picked program's path is written into
     fm::SortBy sort_by = fm::SortBy::name;
     bool descending = false, show_hidden = false;
     unsigned asked = 0; // the number of the newest request
@@ -549,7 +550,7 @@ std::wstring place_name(const std::wstring& path) {
 void show_place() {
     const std::wstring& path = g.tabs[g.tab].current();
     set_text(g.address, path.empty() || is_bin(path) ? place_name(path) : path);
-    set_text(g.main, std::wstring(path.empty() || is_bin(path) ? place_name(path) : std::wstring(fm::leaf_of(path))) + L" - " + std::wstring(t(Text::fm_title)));
+    set_text(g.main, std::wstring(path.empty() || is_bin(path) ? place_name(path) : std::wstring(fm::leaf_of(path))) + L" - " + std::wstring(t(g.pick.empty() ? Text::fm_title : Text::fm_pick_title))); // a picker says what it waits for
     EnableWindow(g.back, g.tabs[g.tab].can_back());
     EnableWindow(g.forward, g.tabs[g.tab].can_forward());
     EnableWindow(g.up, !is_bin(path) && fm::parent_of(path).has_value());
@@ -906,6 +907,15 @@ void open_row(std::size_t row) {
     const std::wstring path = fm::join(g.shown, entry->name);
     if (entry->folder) {
         go(path);
+    } else if (!g.pick.empty()) {
+        // the window is a picker ("Open with", "Choose another program"): a program is handed back, not started
+        const std::wstring kind = fm::extension_of(entry->name);
+        if (kind == L"exe" || kind == L"com" || kind == L"bat" || kind == L"cmd") {
+            (void)write_file_atomic(g.pick, to_utf8(path));
+            PostMessageW(g.main, WM_CLOSE, 0, 0);
+        } else {
+            MessageBeep(MB_ICONWARNING); // not a program
+        }
     } else {
         ShellExecuteW(g.main, nullptr, path.c_str(), nullptr, g.shown.c_str(), SW_SHOWNORMAL);
     }
@@ -1565,26 +1575,6 @@ void pack(std::function<DWORD()> work, std::wstring made, fm::Done::Kind kind) {
     }).detach();
 }
 
-std::wstring tar_exe() {
-    wchar_t system[MAX_PATH] = {};
-    const UINT n = GetSystemDirectoryW(system, MAX_PATH);
-    return n > 0 && n < MAX_PATH ? fm::join(system, L"tar.exe") : std::wstring();
-}
-
-/// One run of a command line without a window, to its end. Its exit code, or why it did not start.
-DWORD run_hidden(std::wstring line) {
-    STARTUPINFOW start = {sizeof(start)};
-    PROCESS_INFORMATION process = {};
-    if (line.empty() || !CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process)) {
-        return line.empty() ? ERROR_FILE_NOT_FOUND : GetLastError();
-    }
-    const wil::unique_handle thread(process.hThread), ended(process.hProcess);
-    WaitForSingleObject(ended.get(), INFINITE);
-    DWORD code = ERROR_FILE_NOT_FOUND;
-    GetExitCodeProcess(ended.get(), &code);
-    return code;
-}
-
 bool exists(const std::wstring& path) {
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
@@ -1622,7 +1612,7 @@ void unzip_selected() {
         os_error(g.main, into, GetLastError());
         return;
     }
-    pack([line = fm::unzip_command(tar_exe(), fm::join(g.shown, names.front()), into)] { return run_hidden(line); }, into, fm::Done::Kind::made);
+    pack([zip = fm::join(g.shown, names.front()), into] { return fm::zip::unpack(zip, into); }, into, fm::Done::Kind::made);
 }
 
 void rename_selected() {
@@ -2475,8 +2465,23 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     // wincpp-files [folder] | --bin: without one, or with one that is no path, "This PC"
     // Windows hands the shell's own folders over by their numbers: the Recycle Bin is one of ours too, the others
     // show as "This PC". A file's path opens its folder with the file selected ("show in folder").
-    const auto start = fm::typed_path(arguments != nullptr ? arguments : L"");
-    if (arguments != nullptr && (std::wstring_view(arguments) == L"--bin" || StrStrIW(arguments, L"{645FF040-5081-101B-9F08-00AA002F954E}") != nullptr)) {
+    std::wstring_view rest = arguments != nullptr ? arguments : L"";
+    while (!rest.empty() && rest.front() == L' ') {
+        rest.remove_prefix(1);
+    }
+    if (rest.starts_with(fm::ops::kPickOption)) {
+        // wincpp-files --pick "<file>": a window to pick a program in, for another program of ours that waits
+        rest.remove_prefix(fm::ops::kPickOption.size());
+        while (!rest.empty() && (rest.front() == L'"' || rest.front() == L' ')) {
+            rest.remove_prefix(1);
+        }
+        while (!rest.empty() && (rest.back() == L'"' || rest.back() == L' ')) {
+            rest.remove_suffix(1);
+        }
+        g.pick = rest;
+    }
+    const auto start = g.pick.empty() ? fm::typed_path(arguments != nullptr ? arguments : L"") : std::optional<std::wstring>(program_files().native());
+    if (g.pick.empty() && arguments != nullptr && (std::wstring_view(arguments) == L"--bin" || StrStrIW(arguments, L"{645FF040-5081-101B-9F08-00AA002F954E}") != nullptr)) {
         g.tabs[g.tab] = fm::History(std::wstring(kBinPlace));
     } else if (start) {
         const DWORD attributes = GetFileAttributesW(start->c_str());

@@ -1201,3 +1201,8 @@ switch_usage = wincpp-switch   fica em segundo plano: Alt+Tab mostra todas as ja
 
 # the tasks that start the taskbar and the background programs at the moment of sign-in
 inst_step_signin_task = criar a tarefa agendada {0}: inicia o programa no momento de cada entrada, com os direitos do utilizador que entra
+
+# the file manager's own "Open with" list, and its window when it is asked to pick a program
+fm_open_with_more = Mais programas
+fm_open_with_other = Escolher outro programa...
+fm_pick_title = Escolha um programa: abra-o para o escolher

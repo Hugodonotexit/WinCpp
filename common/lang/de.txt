@@ -1201,3 +1201,8 @@ switch_usage = wincpp-switch   bleibt im Hintergrund: Alt+Tab zeigt jedes Fenste
 
 # the tasks that start the taskbar and the background programs at the moment of sign-in
 inst_step_signin_task = die geplante Aufgabe {0} anlegen: startet das Programm im Augenblick jeder Anmeldung, mit den Rechten des Benutzers, der sich anmeldet
+
+# the file manager's own "Open with" list, and its window when it is asked to pick a program
+fm_open_with_more = Weitere Programme
+fm_open_with_other = Anderes Programm wählen...
+fm_pick_title = Programm wählen: zum Auswählen öffnen

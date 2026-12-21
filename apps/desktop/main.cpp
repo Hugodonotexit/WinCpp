@@ -90,6 +90,7 @@ struct {
     bool wall_read = false;       // `wallpaper` is what Windows' setting says now
     livewall::Choice live;        // the video wallpaper that is chosen; no file: the picture above
     std::unique_ptr<dk::Video> video;
+    bool card = false;                      // a video was chosen: from then on the graphics card draws
     bool gpu = false;                       // every window has a canvas
     std::map<int, gpu::Picture> icon_cards; // the system's icons on the card, by their place in its list
     HANDLE frame_handle = nullptr;          // the video's texture that `frame` shows
@@ -538,6 +539,10 @@ void apply_video() {
             largest = c;
         }
     }
+    if (!g.card) {
+        g.card = true; // frames go from the decoder to the screen without leaving the card
+        make_canvases();
+    }
     g.video = std::make_unique<dk::Video>(g.live.video, g.live.speed, largest.cx, largest.cy, g.main, kFrame);
     if (!g.gpu) {
         g.video->memory_only(); // GDI draws from memory
@@ -794,9 +799,15 @@ void forget_frame() {
 }
 
 /// Gives every window a canvas. All or none: one window by GDI among the others would show another picture.
+/// Not for a still picture with icons, which GDI draws the same: the card's driver keeps some 70 MB and forty
+/// threads for any program that draws with it, and the desktop is there all day.
 void make_canvases() {
-    g.gpu = true;
+    g.card = g.card || gpu::asked_for();
+    g.gpu = g.card;
     for (Surface& surface : g_surfaces) {
+        if (!g.gpu) {
+            break;
+        }
         if (!surface.canvas) {
             surface.canvas = gpu::Canvas::make(surface.window);
         }

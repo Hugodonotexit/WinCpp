@@ -6,3 +6,7 @@ target_link_libraries(wincpp-search-files PUBLIC wincpp-common PRIVATE query shl
 
 wincpp_add_exe(wincpp-search main.cpp serve.cpp)
 target_link_libraries(wincpp-search PRIVATE wincpp-search-files shell32 ole32)
+# A question to the servers needs none of these: loaded only by the paths that use them (reading documents, serving),
+# so the program that is started for every search starts sooner.
+target_link_libraries(wincpp-search PRIVATE delayimp)
+target_link_options(wincpp-search PRIVATE /DELAYLOAD:shell32.dll /DELAYLOAD:ole32.dll /DELAYLOAD:query.dll /DELAYLOAD:shlwapi.dll /DELAYLOAD:user32.dll)

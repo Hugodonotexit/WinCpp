@@ -99,7 +99,8 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
   `Shell` value back. Installed into a running session, it ends Explorer's taskbar and desktop once ours are up.
 - **At sign-in** the taskbar and the programs that wait in the background (search card, clipboard history,
   window snapping, window switcher) are started by scheduled tasks, at the moment of the sign-in, as the user
-  who signs in and with that user's ordinary rights. They are not in the `Run` list: Windows comes to it only
+  who signs in and with that user's ordinary rights. Those four are then one process: the first of them that is
+  installed (in that order) runs the others, so Task Manager shows one of their names, not four. They are not in the `Run` list: Windows comes to it only
   when Explorer is through with its own start, which was 50 seconds on the PC this was written on, and Task
   Manager shows it as startup programs. An install or the first update check of a newer version removes the
   `Run` values that versions up to 0.2.1 wrote.

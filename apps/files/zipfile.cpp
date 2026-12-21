@@ -1,6 +1,7 @@
 #include "zipfile.h"
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -480,6 +481,393 @@ DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, cons
         DeleteFileW(zip.c_str());
     }
     return error;
+}
+
+namespace {
+
+template <typename T>
+T get(std::span<const std::uint8_t> bytes, std::size_t place) {
+    T value{};
+    std::memcpy(&value, bytes.data() + place, sizeof(T)); // the callers have checked the room
+    return value;
+}
+
+constexpr std::uint32_t kEndMark = 0x06054B50, kWideEndMark = 0x06064B50, kWideWhereMark = 0x07064B50, kListMark = 0x02014B50, kLocalMark = 0x04034B50;
+constexpr std::size_t kEndBytes = 22, kListBytes = 46, kLocalBytes = 30;
+
+/// A name as UTF-8: it is that already, or it is in the code page of the old ZIP programs.
+std::string name_of(std::string_view raw, bool says_utf8) {
+    if (says_utf8 || raw.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), nullptr, 0) > 0) {
+        return std::string(raw);
+    }
+    std::wstring wide(raw.size(), L'\0');
+    const int n = MultiByteToWideChar(CP_OEMCP, 0, raw.data(), static_cast<int>(raw.size()), wide.data(), static_cast<int>(wide.size()));
+    wide.resize(static_cast<std::size_t>(std::max(n, 0)));
+    return to_utf8(wide);
+}
+
+bool device_name(std::wstring_view part) {
+    std::wstring stem(part.substr(0, part.find(L'.')));
+    while (!stem.empty() && stem.back() == L' ') {
+        stem.pop_back();
+    }
+    for (wchar_t& c : stem) {
+        c = static_cast<wchar_t>(c >= L'a' && c <= L'z' ? c - 32 : c);
+    }
+    if (stem == L"CON" || stem == L"PRN" || stem == L"AUX" || stem == L"NUL") {
+        return true;
+    }
+    return stem.size() == 4 && (stem.starts_with(L"COM") || stem.starts_with(L"LPT")) && stem[3] >= L'0' && stem[3] <= L'9';
+}
+
+/// A path past the 260 places Windows takes as they are.
+std::wstring long_path(const std::wstring& path) {
+    return path.size() >= 240 && path.size() > 2 && path[1] == L':' ? LR"(\\?\)" + path : path;
+}
+
+bool read_at(HANDLE file, std::uint64_t at, std::uint8_t* to, std::size_t bytes) {
+    while (bytes > 0) {
+        OVERLAPPED where{};
+        where.Offset = static_cast<DWORD>(at);
+        where.OffsetHigh = static_cast<DWORD>(at >> 32);
+        DWORD got = 0;
+        if (!ReadFile(file, to, static_cast<DWORD>(std::min<std::size_t>(bytes, 1U << 30)), &got, &where) || got == 0) {
+            return false;
+        }
+        at += got;
+        to += got;
+        bytes -= got;
+    }
+    return true;
+}
+
+bool write_all(HANDLE file, const std::uint8_t* from, std::size_t bytes) {
+    while (bytes > 0) {
+        DWORD wrote = 0;
+        if (!WriteFile(file, from, static_cast<DWORD>(std::min<std::size_t>(bytes, 1U << 30)), &wrote, nullptr) || wrote == 0) {
+            return false;
+        }
+        from += wrote;
+        bytes -= wrote;
+    }
+    return true;
+}
+
+/// What an unpacking worker keeps from one file to the next.
+struct Unbench {
+    z_stream stream{};
+    bool ready = false;
+    std::vector<std::uint8_t> packed, plain;
+
+    Unbench() : packed(1U << 18), plain(1U << 20) { ready = inflateInit2(&stream, -15) == Z_OK; }
+    ~Unbench() {
+        if (ready) {
+            inflateEnd(&stream);
+        }
+    }
+    Unbench(const Unbench&) = delete;
+    Unbench& operator=(const Unbench&) = delete;
+};
+
+/// One file of the archive `from`, `size` bytes long, into the new file `path`.
+DWORD unpack_one(HANDLE from, std::uint64_t size, const Entry& entry, const std::wstring& path, Unbench& bench) {
+    std::uint8_t head[kLocalBytes] = {};
+    if (entry.offset > size || size - entry.offset < kLocalBytes || !read_at(from, entry.offset, head, kLocalBytes) || get<std::uint32_t>(head, 0) != kLocalMark) {
+        return ERROR_FILE_CORRUPT;
+    }
+    std::uint64_t at = entry.offset + kLocalBytes + get<std::uint16_t>(head, 26) + get<std::uint16_t>(head, 28);
+    if (at > size || size - at < entry.packed) {
+        return ERROR_FILE_CORRUPT;
+    }
+    wil::unique_hfile out(CreateFileW(long_path(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!out) {
+        return GetLastError();
+    }
+    DWORD code = 0;
+    std::uint64_t left = entry.packed, made = 0;
+    uLong crc = crc32(0, nullptr, 0);
+    if (entry.method == 8) {
+        inflateReset(&bench.stream);
+    }
+    bool ended = entry.method != 8 || entry.packed == 0; // nothing packed: an empty file, or the sizes will not match
+    while (code == 0 && (left > 0 || !ended)) {
+        const auto take = static_cast<std::size_t>(std::min<std::uint64_t>(left, bench.packed.size()));
+        if (take == 0 && entry.method == 8) {
+            code = ERROR_FILE_CORRUPT; // the packed bytes ran out before their end mark
+            break;
+        }
+        if (!read_at(from, at, bench.packed.data(), take)) {
+            code = ERROR_FILE_CORRUPT;
+            break;
+        }
+        at += take;
+        left -= take;
+        if (entry.method != 8) {
+            crc = crc32(crc, bench.packed.data(), static_cast<uInt>(take));
+            made += take;
+            code = write_all(out.get(), bench.packed.data(), take) ? 0 : GetLastError();
+            continue;
+        }
+        bench.stream.next_in = bench.packed.data();
+        bench.stream.avail_in = static_cast<uInt>(take);
+        while (code == 0 && !ended && (bench.stream.avail_in > 0 || bench.stream.avail_out == 0)) {
+            bench.stream.next_out = bench.plain.data();
+            bench.stream.avail_out = static_cast<uInt>(bench.plain.size());
+            const int state = inflate(&bench.stream, Z_NO_FLUSH);
+            if (state != Z_OK && state != Z_STREAM_END && state != Z_BUF_ERROR) {
+                code = ERROR_FILE_CORRUPT;
+                break;
+            }
+            const std::size_t got = bench.plain.size() - bench.stream.avail_out;
+            crc = crc32(crc, bench.plain.data(), static_cast<uInt>(got));
+            made += got;
+            if (got > 0 && !write_all(out.get(), bench.plain.data(), got)) {
+                code = GetLastError();
+            }
+            ended = state == Z_STREAM_END;
+            if (state == Z_BUF_ERROR && got == 0) {
+                break; // it wants more packed bytes
+            }
+        }
+        if (ended && left > 0) {
+            code = ERROR_FILE_CORRUPT; // bytes after the end mark
+        }
+    }
+    if (code == 0 && (made != entry.size || static_cast<std::uint32_t>(crc) != entry.crc)) {
+        code = made != entry.size ? ERROR_FILE_CORRUPT : ERROR_CRC;
+    }
+    FILETIME local{}, written{};
+    if (code == 0 && DosDateTimeToFileTime(entry.date, entry.time, &local) && LocalFileTimeToFileTime(&local, &written)) {
+        SetFileTime(out.get(), nullptr, nullptr, &written);
+    }
+    out.reset();
+    if (code != 0) {
+        DeleteFileW(long_path(path).c_str()); // not a file that looks whole and is not
+    }
+    return code;
+}
+
+} // namespace
+
+std::optional<End> end_of(std::span<const std::uint8_t> tail, std::uint64_t tail_at) {
+    if (tail.size() < kEndBytes) {
+        return std::nullopt;
+    }
+    for (std::size_t back = kEndBytes; back <= tail.size() && back <= kEndBytes + 0xFFFF; ++back) {
+        const std::size_t place = tail.size() - back;
+        if (get<std::uint32_t>(tail, place) != kEndMark || get<std::uint16_t>(tail, place + 20) != back - kEndBytes) {
+            continue; // not the record, or its comment does not end where the file ends
+        }
+        End end{get<std::uint32_t>(tail, place + 16), get<std::uint32_t>(tail, place + 12), get<std::uint16_t>(tail, place + 10)};
+        if (end.at != kWide && end.size != kWide && end.entries != 0xFFFF) {
+            return end;
+        }
+        // the true figures are in the ZIP64 record, which a short record before this one points to
+        if (place < 20 || get<std::uint32_t>(tail, place - 20) != kWideWhereMark) {
+            return std::nullopt;
+        }
+        const auto wide_at = get<std::uint64_t>(tail, place - 12);
+        if (wide_at < tail_at || wide_at - tail_at > tail.size() || tail.size() - (wide_at - tail_at) < 56) {
+            return std::nullopt;
+        }
+        const auto wide = static_cast<std::size_t>(wide_at - tail_at);
+        if (get<std::uint32_t>(tail, wide) != kWideEndMark) {
+            return std::nullopt;
+        }
+        return End{get<std::uint64_t>(tail, wide + 48), get<std::uint64_t>(tail, wide + 40), get<std::uint64_t>(tail, wide + 32)};
+    }
+    return std::nullopt;
+}
+
+std::optional<std::vector<Entry>> entries_of(std::span<const std::uint8_t> list, std::uint64_t count) {
+    if (count > list.size() / kListBytes) {
+        return std::nullopt; // more entries than could stand in these bytes
+    }
+    std::vector<Entry> out;
+    out.reserve(static_cast<std::size_t>(count));
+    std::size_t at = 0;
+    for (std::uint64_t i = 0; i < count; ++i) {
+        if (list.size() - at < kListBytes || get<std::uint32_t>(list, at) != kListMark) {
+            return std::nullopt;
+        }
+        const std::size_t name = get<std::uint16_t>(list, at + 28), extra = get<std::uint16_t>(list, at + 30), comment = get<std::uint16_t>(list, at + 32);
+        if (list.size() - at - kListBytes < name + extra + comment) {
+            return std::nullopt;
+        }
+        Entry entry;
+        entry.flags = get<std::uint16_t>(list, at + 8);
+        entry.method = get<std::uint16_t>(list, at + 10);
+        entry.time = get<std::uint16_t>(list, at + 12);
+        entry.date = get<std::uint16_t>(list, at + 14);
+        entry.crc = get<std::uint32_t>(list, at + 16);
+        entry.packed = get<std::uint32_t>(list, at + 20);
+        entry.size = get<std::uint32_t>(list, at + 24);
+        entry.attributes = get<std::uint32_t>(list, at + 38);
+        entry.offset = get<std::uint32_t>(list, at + 42);
+        entry.name = name_of(std::string_view(reinterpret_cast<const char*>(list.data()) + at + kListBytes, name), (entry.flags & kUtf8) != 0);
+        // sizes and the place past 4 GB stand in an extra field, only those that did not fit, in this order
+        const std::span<const std::uint8_t> extras = list.subspan(at + kListBytes + name, extra);
+        for (std::size_t e = 0; e + 4 <= extras.size();) {
+            const std::size_t length = get<std::uint16_t>(extras, e + 2);
+            if (extras.size() - e - 4 < length) {
+                return std::nullopt;
+            }
+            if (get<std::uint16_t>(extras, e) == 0x0001) {
+                std::size_t in = e + 4;
+                for (std::uint64_t* field : {&entry.size, &entry.packed, &entry.offset}) {
+                    if (*field == kWide) {
+                        if (in + 8 > e + 4 + length) {
+                            return std::nullopt;
+                        }
+                        *field = get<std::uint64_t>(extras, in);
+                        in += 8;
+                    }
+                }
+            }
+            e += 4 + length;
+        }
+        out.push_back(std::move(entry));
+        at += kListBytes + name + extra + comment;
+    }
+    return out;
+}
+
+std::optional<std::wstring> place_of(std::string_view name) {
+    const std::wstring wide = to_wide(name);
+    if (wide.empty() || wide.front() == L'/' || wide.front() == L'\\') {
+        return std::nullopt; // from the root
+    }
+    std::wstring out;
+    for (std::size_t at = 0; at <= wide.size();) {
+        const std::size_t end = std::min(wide.find_first_of(L"/\\", at), wide.size());
+        const std::wstring_view part = std::wstring_view(wide).substr(at, end - at);
+        at = end + 1;
+        if (part.empty() || part == L".") {
+            continue;
+        }
+        if (part == L".." || device_name(part) || part.back() == L'.' || part.back() == L' ') {
+            return std::nullopt; // Windows drops a dot or a space at the end: two names would be one file
+        }
+        for (const wchar_t c : part) {
+            if (c < 32 || std::wstring_view(L"<>:\"|?*").find(c) != std::wstring_view::npos) {
+                return std::nullopt;
+            }
+        }
+        out += (out.empty() ? L"" : L"\\") + std::wstring(part);
+    }
+    return out.empty() ? std::nullopt : std::optional<std::wstring>(std::move(out));
+}
+
+DWORD unpack(const std::wstring& zip, const std::wstring& into) {
+    const wil::unique_hfile file = open(zip);
+    LARGE_INTEGER length{};
+    if (!file || !GetFileSizeEx(file.get(), &length)) {
+        return GetLastError();
+    }
+    const auto size = static_cast<std::uint64_t>(length.QuadPart);
+    std::vector<std::uint8_t> tail(static_cast<std::size_t>(std::min<std::uint64_t>(size, 128U << 10)));
+    if (!tail.empty() && !read_at(file.get(), size - tail.size(), tail.data(), tail.size())) {
+        return ERROR_FILE_CORRUPT;
+    }
+    const auto end = end_of(tail, size - tail.size());
+    if (!end || end->at > size || size - end->at < end->size || end->size > (1ULL << 31)) {
+        return ERROR_FILE_CORRUPT;
+    }
+    std::vector<std::uint8_t> list(static_cast<std::size_t>(end->size));
+    if (!list.empty() && !read_at(file.get(), end->at, list.data(), list.size())) {
+        return ERROR_FILE_CORRUPT;
+    }
+    const auto entries = entries_of(list, end->entries);
+    if (!entries) {
+        return ERROR_FILE_CORRUPT;
+    }
+    list = {};
+    // every name is looked at before anything is written: an archive with one way out of the folder unpacks nothing
+    const std::wstring base = into.ends_with(L'\\') ? into.substr(0, into.size() - 1) : into;
+    struct File {
+        std::size_t entry;
+        std::wstring path;
+    };
+    std::vector<File> files;
+    std::vector<std::wstring> folders;
+    for (std::size_t i = 0; i < entries->size(); ++i) {
+        const Entry& entry = (*entries)[i];
+        const auto place = place_of(entry.name);
+        if (!place) {
+            return ERROR_INVALID_NAME;
+        }
+        const bool folder = entry.name.ends_with('/') || entry.name.ends_with('\\');
+        if (!folder && ((entry.flags & 1) != 0 || (entry.method != 0 && entry.method != 8))) {
+            return ERROR_NOT_SUPPORTED;
+        }
+        std::wstring path = base + L"\\" + *place;
+        for (std::size_t slash = path.find(L'\\', base.size() + 1); slash != std::wstring::npos; slash = path.find(L'\\', slash + 1)) {
+            folders.push_back(path.substr(0, slash));
+        }
+        if (folder) {
+            folders.push_back(std::move(path));
+        } else {
+            files.push_back({i, std::move(path)});
+        }
+    }
+    std::sort(folders.begin(), folders.end()); // a folder before what is in it
+    folders.erase(std::unique(folders.begin(), folders.end()), folders.end());
+    for (const std::wstring& folder : folders) {
+        if (!CreateDirectoryW(long_path(folder).c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+            return GetLastError();
+        }
+    }
+    // a name that is there twice, as Windows compares names: the later entry is the file, as when unpacked in turn
+    {
+        std::vector<std::pair<std::wstring, std::size_t>> seen;
+        seen.reserve(files.size());
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            std::wstring low = files[i].path;
+            CharLowerBuffW(low.data(), static_cast<DWORD>(low.size()));
+            seen.emplace_back(std::move(low), i);
+        }
+        std::sort(seen.begin(), seen.end());
+        std::vector<bool> drop(files.size(), false);
+        for (std::size_t i = 0; i + 1 < seen.size(); ++i) {
+            drop[seen[i].second] = seen[i].first == seen[i + 1].first;
+        }
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            if (!drop[i]) {
+                if (kept != i) {
+                    files[kept] = std::move(files[i]);
+                }
+                ++kept;
+            }
+        }
+        files.resize(kept);
+    }
+    std::atomic<std::size_t> next{0};
+    std::atomic<DWORD> failed{0};
+    const auto work = [&] {
+        const wil::unique_hfile mine = open(zip); // a handle of its own: readers of one handle wait for each other
+        Unbench bench;
+        if (!mine || !bench.ready) {
+            DWORD none = 0;
+            failed.compare_exchange_strong(none, mine ? ERROR_OUTOFMEMORY : GetLastError());
+            return;
+        }
+        for (std::size_t i = next++; i < files.size() && failed == 0; i = next++) {
+            if (const DWORD code = unpack_one(mine.get(), size, (*entries)[files[i].entry], files[i].path, bench); code != 0) {
+                DWORD none = 0;
+                failed.compare_exchange_strong(none, code);
+            }
+        }
+    };
+    {
+        const std::size_t workers = std::min<std::size_t>(std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 32), std::max<std::size_t>(files.size(), 1));
+        std::vector<std::jthread> others;
+        for (std::size_t i = 1; i < workers; ++i) {
+            others.emplace_back(work);
+        }
+        work();
+    } // joined here
+    return failed;
 }
 
 } // namespace wincpp::files::zip

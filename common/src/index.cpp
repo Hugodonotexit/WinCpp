@@ -1,15 +1,20 @@
 #include <wincpp/index.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include <thread>
 #include <tuple>
 
 #include <windows.h>
 
 #if defined(_M_X64) || defined(__x86_64__)
-#include <emmintrin.h>
+#include <immintrin.h>
 #endif
 
 #include <wincpp/text.h>
@@ -100,6 +105,184 @@ bool holds(std::string_view text, std::string_view word) noexcept {
         }
     }
     return false;
+}
+
+constexpr std::size_t kSlack = 32; // bytes after a name that holds_in_row() may read
+
+#if defined(_M_X64) || defined(__x86_64__)
+/// The same for a name with at least kSlack readable bytes after it, as nearly every name in the index has (the
+/// next names follow it): no name is too short for the wide comparison, and what lies past the name is masked
+/// away. 32 places at once where the processor has AVX2, asked once; 16 otherwise.
+bool holds_wide(const char* p, std::size_t n, std::string_view word) noexcept {
+    const std::size_t m = word.size(), places_in_all = n - m + 1;
+    bool found = false;
+    const __m256i small = _mm256_set1_epi8(0x20);
+    const __m256i first = _mm256_set1_epi8(static_cast<char>(word.front() | 0x20)), last = _mm256_set1_epi8(static_cast<char>(word.back() | 0x20));
+    for (std::size_t i = 0; i < places_in_all && !found; i += 32) {
+        const __m256i a = _mm256_or_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + i)), small);
+        const __m256i b = _mm256_or_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + i + m - 1)), small);
+        auto places = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_and_si256(_mm256_cmpeq_epi8(a, first), _mm256_cmpeq_epi8(b, last))));
+        if (places_in_all - i < 32) {
+            places &= (1U << (places_in_all - i)) - 1; // not past the name's last place
+        }
+        for (; places != 0 && !found; places &= places - 1) {
+            const std::size_t at = i + static_cast<std::size_t>(std::countr_zero(places));
+            found = true;
+            for (std::size_t k = 0; k < m; ++k) {
+                if (ascii_lower(p[at + k]) != word[k]) {
+                    found = false;
+                    break;
+                }
+            }
+        }
+    }
+    _mm256_zeroupper(); // the rest of the program is not compiled for these registers
+    return found;
+}
+
+bool holds_narrow(const char* p, std::size_t n, std::string_view word) noexcept {
+    const std::size_t m = word.size(), places_in_all = n - m + 1;
+    const __m128i small = _mm_set1_epi8(0x20);
+    const __m128i first = _mm_set1_epi8(static_cast<char>(word.front() | 0x20)), last = _mm_set1_epi8(static_cast<char>(word.back() | 0x20));
+    for (std::size_t i = 0; i < places_in_all; i += 16) {
+        const __m128i a = _mm_or_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i)), small);
+        const __m128i b = _mm_or_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i + m - 1)), small);
+        auto places = static_cast<unsigned>(_mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi8(a, first), _mm_cmpeq_epi8(b, last))));
+        if (places_in_all - i < 16) {
+            places &= (1U << (places_in_all - i)) - 1;
+        }
+        for (; places != 0; places &= places - 1) {
+            const std::size_t at = i + static_cast<std::size_t>(std::countr_zero(places));
+            bool same = true;
+            for (std::size_t k = 0; k < m && same; ++k) {
+                same = ascii_lower(p[at + k]) == word[k];
+            }
+            if (same) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+#endif
+
+/// holds() for a name that has kSlack readable bytes after its end.
+bool holds_in_row(std::string_view text, std::string_view word) noexcept {
+    if (word.empty()) {
+        return true;
+    }
+    if (word.size() > text.size()) {
+        return false;
+    }
+#if defined(_M_X64) || defined(__x86_64__)
+    static const bool wide = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != FALSE;
+    return wide ? holds_wide(text.data(), text.size(), word) : holds_narrow(text.data(), text.size(), word);
+#else
+    return holds(text, word);
+#endif
+}
+
+/// Threads that stay for the next question: starting fifteen for every question took longer than the looking.
+/// Shared by the servers of all drives in a process; the asking thread always does its part itself, so a question
+/// is answered also while the others are busy with another drive's.
+class Pool {
+public:
+    explicit Pool(std::size_t workers) {
+        for (std::size_t i = 0; i < workers; ++i) {
+            threads_.emplace_back([this](std::stop_token stop) { work(stop); });
+        }
+    }
+    ~Pool() {
+        for (std::jthread& thread : threads_) {
+            thread.request_stop();
+        }
+        {
+            const std::lock_guard guard(lock_);
+        }
+        wake_.notify_all();
+    } // joined by the threads' own destructors
+
+    std::size_t width() const noexcept { return threads_.size() + 1; }
+
+    /// part(0) ... part(parts - 1), each once, on whoever is free; back when all are done.
+    template <typename Part>
+    void run(std::size_t parts, const Part& part) {
+        struct Call : Job {
+            const Part& part;
+            Call(std::size_t parts, const Part& part) : Job(parts), part(part) {}
+            void one(std::size_t i) override { part(i); }
+        };
+        const auto job = std::make_shared<Call>(parts, part);
+        if (parts > 1 && !threads_.empty()) {
+            {
+                const std::lock_guard guard(lock_);
+                jobs_.push_back(job);
+            }
+            wake_.notify_all();
+        }
+        while (job->step()) {
+        }
+        std::unique_lock done(job->lock);
+        job->all.wait(done, [&job] { return job->done == job->parts; });
+        done.unlock();
+        const std::lock_guard guard(lock_);
+        std::erase(jobs_, std::shared_ptr<Job>(job));
+    }
+
+private:
+    struct Job {
+        explicit Job(std::size_t parts) : parts(parts) {}
+        virtual ~Job() = default;
+        virtual void one(std::size_t i) = 0;
+        /// Takes the next part and does it; false when none is left to take.
+        bool step() {
+            const std::size_t i = next.fetch_add(1);
+            if (i >= parts) {
+                return false;
+            }
+            one(i);
+            const std::lock_guard guard(lock);
+            if (++done == parts) {
+                all.notify_all();
+            }
+            return true;
+        }
+        const std::size_t parts;
+        std::atomic<std::size_t> next{0};
+        std::size_t done = 0;
+        std::mutex lock;
+        std::condition_variable all;
+    };
+
+    void work(std::stop_token stop) {
+        for (;;) {
+            std::shared_ptr<Job> job;
+            {
+                std::unique_lock guard(lock_);
+                wake_.wait(guard, [this, &stop] { return stop.stop_requested() || !jobs_.empty(); });
+                if (stop.stop_requested()) {
+                    return;
+                }
+                job = jobs_.front();
+                if (job->next.load() >= job->parts) {
+                    jobs_.pop_front(); // all taken: whoever asked waits only for the parts in work
+                    continue;
+                }
+            }
+            while (job->step()) {
+            }
+        }
+    }
+
+    std::mutex lock_;
+    std::condition_variable wake_;
+    std::deque<std::shared_ptr<Job>> jobs_;
+    std::vector<std::jthread> threads_;
+};
+
+Pool& pool() {
+    static Pool made(std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 16) - 1);
+    return made;
 }
 
 /// Whether every byte belongs to a well-formed UTF-8 sequence: a snapshot's names come back through this before
@@ -245,8 +428,10 @@ Hits Index::query(std::span<const std::string> words, char drive) const {
     }
     const auto matches = [this, &words, &plain](const Slot& slot) {
         const std::string_view name = name_of(slot);
+        // all but the last names of the row have the next names after them: those may be read into
+        const bool in_row = static_cast<std::size_t>(slot.offset) + slot.length + kSlack <= names_.size();
         for (std::size_t w = 0; w < words.size(); ++w) {
-            if (plain[w] ? holds(name, words[w]) : false) {
+            if (plain[w] ? (in_row ? holds_in_row(name, words[w]) : holds(name, words[w])) : false) {
                 continue;
             }
             // the slow way, for the few names it can still be true of
@@ -259,7 +444,7 @@ Hits Index::query(std::span<const std::string> words, char drive) const {
     const auto ends = [](std::string_view name, std::string_view tail) {
         return name.size() >= tail.size() && holds(name.substr(name.size() - tail.size()), tail);
     };
-    const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 16);
+    const std::size_t threads = pool().width();
     const std::size_t chunk = std::max<std::size_t>((slots_.size() + threads - 1) / threads, 1);
     constexpr std::size_t kCandidates = 1000; // ties beyond the best thousand are cut in no particular order
     std::vector<std::vector<Candidate>> found(threads);
@@ -290,13 +475,7 @@ Hits Index::query(std::span<const std::string> words, char drive) const {
         }
         found[t] = std::move(mine);
     };
-    {
-        std::vector<std::jthread> workers;
-        for (std::size_t t = 1; t < threads; ++t) {
-            workers.emplace_back(look, t);
-        }
-        look(0); // the asking thread does its share
-    } // the workers are joined here
+    pool().run(threads, look); // the asking thread does its share
     std::vector<Candidate> hits;
     for (auto& part : found) {
         hits.insert(hits.end(), part.begin(), part.end());

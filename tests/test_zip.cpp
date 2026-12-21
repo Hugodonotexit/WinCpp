@@ -242,6 +242,237 @@ TEST_CASE("packing says what went wrong and leaves no half archive", "[zip]") {
     CHECK(test::read_text(dir.path / L"taken.zip") == "mine");
 }
 
+TEST_CASE("an archive's closing records and list are read back, the ZIP64 ones too", "[zip]") {
+    std::vector<zip::Entry> entries(3);
+    entries[0] = {"docs/", 0, 0, 0, 0, 0, 0x6000, 0x5A21, FILE_ATTRIBUTE_DIRECTORY};
+    entries[1] = {"docs/a.txt", 0x11223344, 40, 100, 35, 8, 0x6000, 0x5A21, 0};
+    entries[2] = {"big.bin", 0x55667788, 5'000'000'000ULL, 6'000'000'000ULL, 200, 8, 0x6000, 0x5A21, 0};
+    const std::uint64_t at = 5'000'001'000ULL; // past 4 GB: the ZIP64 records are written
+    const std::vector<std::uint8_t> tail = zip::directory(entries, at);
+    const auto end = zip::end_of(tail, at);
+    REQUIRE(end.has_value());
+    CHECK(end->at == at);
+    CHECK(end->entries == 3);
+    REQUIRE(end->size < tail.size());
+    const auto back = zip::entries_of(std::span<const std::uint8_t>(tail).first(static_cast<std::size_t>(end->size)), end->entries);
+    REQUIRE(back.has_value());
+    REQUIRE(back->size() == 3);
+    CHECK((*back)[1].name == "docs/a.txt");
+    CHECK((*back)[1].crc == 0x11223344);
+    CHECK((*back)[1].packed == 40);
+    CHECK((*back)[1].size == 100);
+    CHECK((*back)[1].offset == 35);
+    CHECK((*back)[1].method == 8);
+    CHECK((*back)[2].packed == 5'000'000'000ULL);
+    CHECK((*back)[2].size == 6'000'000'000ULL);
+    CHECK((*back)[2].offset == 200);
+
+    // a small archive has the short record only; a comment after it is stepped over
+    entries.pop_back();
+    std::vector<std::uint8_t> small = zip::directory(entries, 300);
+    const auto plain = zip::end_of(small, 300);
+    REQUIRE(plain.has_value());
+    CHECK(plain->at == 300);
+    CHECK(plain->entries == 2);
+    small[small.size() - 2] = 5; // the comment's length
+    small.insert(small.end(), {'h', 'e', 'l', 'l', 'o'});
+    CHECK(zip::end_of(small, 300).has_value());
+
+    // not an archive, a list cut short, more entries claimed than there are
+    CHECK(!zip::end_of(std::vector<std::uint8_t>(100, 0), 0));
+    CHECK(!zip::end_of({}, 0));
+    CHECK(!zip::entries_of(std::span<const std::uint8_t>(tail).first(60), 3));
+    CHECK(!zip::entries_of(std::span<const std::uint8_t>(tail).first(static_cast<std::size_t>(end->size)), 4));
+    CHECK(!zip::entries_of(std::vector<std::uint8_t>(200, 0), 2));
+}
+
+TEST_CASE("an entry's name becomes a place inside the folder, or is refused", "[zip]") {
+    CHECK(zip::place_of("a.txt") == L"a.txt");
+    CHECK(zip::place_of("docs/deep/a.txt") == L"docs\\deep\\a.txt");
+    CHECK(zip::place_of("docs/") == L"docs");
+    CHECK(zip::place_of("docs\\a.txt") == L"docs\\a.txt"); // archives made on Windows by careless programs
+    CHECK(zip::place_of("./a//b") == L"a\\b");
+    CHECK(zip::place_of(to_utf8(L"\x65E5\x672C/\x00E4.txt")) == L"\x65E5\x672C\\\x00E4.txt");
+    for (const char* bad : {"", "/", "..", "../a", "a/../../b", "a/..", "/etc/passwd", "\\Windows\\x", "C:/x", "C:x", "a/b:stream", "a?b", "a*b", "a<b", "a|b", "a\"b",
+             "NUL", "nul.txt", "docs/COM1", "LPT9.log", "a\tb", "end. ", "dot.", "a /b"}) {
+        INFO(bad);
+        CHECK(!zip::place_of(bad));
+    }
+    CHECK(zip::place_of("null.txt") == L"null.txt");
+    CHECK(zip::place_of("COM10") == L"COM10");
+    CHECK(zip::place_of("...x") == L"...x");
+}
+
+namespace {
+
+/// An archive of our own making, entry by entry: what no packer would write can be written here.
+struct Made {
+    std::vector<std::uint8_t> bytes;
+    std::vector<zip::Entry> entries;
+
+    void add(const std::string& name, const std::string& plain, std::uint16_t method = 0) {
+        zip::Entry entry;
+        entry.name = name;
+        entry.crc = static_cast<std::uint32_t>(crc32(0, reinterpret_cast<const Bytef*>(plain.data()), static_cast<uInt>(plain.size())));
+        entry.size = entry.packed = plain.size();
+        entry.offset = bytes.size();
+        entry.method = method;
+        entry.date = 0x5A21;
+        const std::vector<std::uint8_t> head = zip::local_header(entry, false);
+        bytes.insert(bytes.end(), head.begin(), head.end());
+        bytes.insert(bytes.end(), plain.begin(), plain.end());
+        entries.push_back(entry);
+    }
+    std::filesystem::path write(const std::filesystem::path& to) {
+        std::vector<std::uint8_t> all = bytes;
+        const std::vector<std::uint8_t> list = zip::directory(entries, bytes.size());
+        all.insert(all.end(), list.begin(), list.end());
+        test::write_text(to, std::string(all.begin(), all.end()));
+        return to;
+    }
+};
+
+std::size_t files_under(const std::filesystem::path& folder) {
+    std::size_t n = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
+        (void)entry;
+        ++n;
+    }
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("an archive is unpacked into a folder, every file as it was packed", "[zip]") {
+    const test::TempDir dir;
+    const std::filesystem::path root = dir.path / L"in";
+    std::filesystem::create_directories(root / L"docs" / L"deep");
+    std::filesystem::create_directories(root / L"docs" / L"empty");
+    std::string text;
+    for (int i = 0; i < 4000; ++i) {
+        text += "line " + std::to_string(i) + " of a text that packs well\n";
+    }
+    std::string big;
+    while (big.size() < (33U << 20)) { // past the unpacker's buffers many times over, and packed piece by piece
+        big += text;
+    }
+    std::string noise(300'000, '\0');
+    unsigned seed = 777;
+    for (char& c : noise) {
+        seed = seed * 1664525U + 1013904223U;
+        c = static_cast<char>(seed >> 24);
+    }
+    const std::wstring odd = L"\x65E5\x672C\x8A9E \x00E4.txt";
+    test::write_text(root / L"docs" / L"a.txt", text);
+    test::write_text(root / L"docs" / L"deep" / L"noise.bin", noise);
+    test::write_text(root / L"docs" / L"deep" / L"nothing", "");
+    test::write_text(root / L"docs" / odd, "x");
+    test::write_text(root / L"big.log", big);
+    for (int i = 0; i < 300; ++i) {
+        test::write_text(root / L"docs" / (L"n" + std::to_wstring(i) + L".txt"), "file " + std::to_string(i) + text.substr(0, static_cast<std::size_t>(i) * 7));
+    }
+    const std::filesystem::path made = dir.path / L"out.zip";
+    const std::vector<std::wstring> names = {L"docs", L"big.log"};
+    REQUIRE(zip::pack(root.native(), names, made.native()) == 0);
+
+    const std::filesystem::path out = dir.path / L"out";
+    std::filesystem::create_directories(out);
+    REQUIRE(zip::unpack(made.native(), out.native()) == 0);
+    CHECK(files_under(out) == files_under(root));
+    CHECK(test::read_text(out / L"docs" / L"a.txt") == text);
+    CHECK(test::read_text(out / L"docs" / L"deep" / L"noise.bin") == noise);
+    CHECK(test::read_text(out / L"docs" / L"deep" / L"nothing") == "");
+    CHECK(test::read_text(out / L"docs" / odd) == "x");
+    CHECK(test::read_text(out / L"big.log") == big);
+    CHECK(test::read_text(out / L"docs" / L"n299.txt") == "file 299" + text.substr(0, 299 * 7));
+    CHECK(std::filesystem::is_directory(out / L"docs" / L"empty"));
+    // the time a file was written comes back, to the two seconds a ZIP keeps
+    const auto before = std::filesystem::last_write_time(root / L"docs" / L"a.txt"), after = std::filesystem::last_write_time(out / L"docs" / L"a.txt");
+    CHECK(std::chrono::abs(before - after) <= std::chrono::seconds(2));
+}
+
+TEST_CASE("an archive that leads out of the folder, is damaged or is none unpacks nothing wrong", "[zip]") {
+    const test::TempDir dir;
+    const std::filesystem::path out = dir.path / L"out";
+    std::filesystem::create_directories(out);
+
+    Made fine;
+    fine.add("a.txt", "alpha");
+    fine.add("sub/b.txt", "beta"); // no entry for the folder itself: it is made all the same
+    fine.add("A.TXT", "later");    // the same file to Windows: the later entry stays
+    REQUIRE(zip::unpack(fine.write(dir.path / L"fine.zip").native(), out.native()) == 0);
+    CHECK(test::read_text(out / L"a.txt") == "later");
+    CHECK(test::read_text(out / L"sub" / L"b.txt") == "beta");
+
+    for (const char* bad : {"../escaped.txt", "sub/../../escaped.txt", "/escaped.txt", "C:/escaped.txt", "x/NUL"}) {
+        INFO(bad);
+        const std::filesystem::path into = dir.path / L"guarded";
+        std::filesystem::create_directories(into);
+        Made way_out;
+        way_out.add("first.txt", "written before the bad name is met, were the names not all looked at first");
+        way_out.add(bad, "out");
+        CHECK(zip::unpack(way_out.write(dir.path / L"bad.zip").native(), into.native()) == ERROR_INVALID_NAME);
+        CHECK(files_under(into) == 0);
+        CHECK(!std::filesystem::exists(dir.path / L"escaped.txt"));
+    }
+
+    const std::filesystem::path into = dir.path / L"damaged";
+    std::filesystem::create_directories(into);
+    Made wrong_sum;
+    wrong_sum.add("a.txt", "alpha");
+    wrong_sum.bytes.back() ^= 1; // one bit of the file's bytes
+    CHECK(zip::unpack(wrong_sum.write(dir.path / L"sum.zip").native(), into.native()) == ERROR_CRC);
+    CHECK(!std::filesystem::exists(into / L"a.txt")); // not left as if it were whole
+
+    Made not_packed;
+    not_packed.add("a.txt", "these bytes are no deflate stream at all", 8);
+    CHECK(zip::unpack(not_packed.write(dir.path / L"stream.zip").native(), into.native()) == ERROR_FILE_CORRUPT);
+    Made unknown;
+    unknown.add("a.txt", "alpha", 12); // bzip2
+    CHECK(zip::unpack(unknown.write(dir.path / L"method.zip").native(), into.native()) == ERROR_NOT_SUPPORTED);
+    Made locked;
+    locked.add("a.txt", "alpha");
+    locked.entries[0].flags = 1;
+    std::vector<std::uint8_t> list = zip::directory(locked.entries, locked.bytes.size());
+    list[8] |= 1; // the list says: with a password
+    std::vector<std::uint8_t> all = locked.bytes;
+    all.insert(all.end(), list.begin(), list.end());
+    test::write_text(dir.path / L"locked.zip", std::string(all.begin(), all.end()));
+    CHECK(zip::unpack((dir.path / L"locked.zip").native(), into.native()) == ERROR_NOT_SUPPORTED);
+    Made beyond;
+    beyond.add("a.txt", "alpha");
+    beyond.entries[0].offset = 5000; // a place past the end of the file
+    CHECK(zip::unpack(beyond.write(dir.path / L"beyond.zip").native(), into.native()) == ERROR_FILE_CORRUPT);
+
+    test::write_text(dir.path / L"text.zip", "this is not an archive, only a file with that ending");
+    CHECK(zip::unpack((dir.path / L"text.zip").native(), into.native()) == ERROR_FILE_CORRUPT);
+    test::write_text(dir.path / L"empty.zip", "");
+    CHECK(zip::unpack((dir.path / L"empty.zip").native(), into.native()) == ERROR_FILE_CORRUPT);
+    CHECK(zip::unpack((dir.path / L"not there.zip").native(), into.native()) == ERROR_FILE_NOT_FOUND);
+    CHECK(files_under(into) == 0);
+}
+
+// Not part of a normal run: wincpp-tests "[.unzipbench]" with WINCPP_BENCH_UNZIP naming an archive unpacks it five
+// times into the temporary folder and prints how long each took.
+TEST_CASE("how long unpacking an archive takes", "[.unzipbench]") {
+    char* archive = nullptr;
+    std::size_t length = 0;
+    if (_dupenv_s(&archive, &length, "WINCPP_BENCH_UNZIP") != 0 || archive == nullptr) {
+        SKIP("WINCPP_BENCH_UNZIP is not set");
+    }
+    const std::filesystem::path from(to_wide(archive));
+    free(archive);
+    const test::TempDir dir;
+    for (int run = 0; run < 5; ++run) {
+        const std::filesystem::path into = dir.path / (L"run" + std::to_wstring(run));
+        std::filesystem::create_directories(into);
+        const auto start = std::chrono::steady_clock::now();
+        const DWORD code = zip::unpack(from.native(), into.native());
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        std::printf("run %d: %.3f s, code %lu, %zu files and folders\n", run, seconds, code, files_under(into));
+    }
+}
+
 // Not part of a normal run: wincpp-tests "[.zipbench]" with WINCPP_BENCH_ZIP naming a folder packs it five times
 // into the temporary folder and prints how long each took.
 TEST_CASE("how long packing a folder takes", "[.zipbench]") {
