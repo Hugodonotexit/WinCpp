@@ -50,7 +50,7 @@ Text group_name(Group group) noexcept {
 }
 
 bool recommended(const Component& c) noexcept {
-    return one_of(c.id, {L"du", L"diskmap", L"photo", L"calc", L"notepad", L"terminal", L"player", L"settings", L"updates"});
+    return one_of(c.id, {L"du", L"diskmap", L"photo", L"calc", L"notepad", L"terminal", L"widgets", L"player", L"settings", L"updates"});
 }
 
 bool full(const Component& c) noexcept {
