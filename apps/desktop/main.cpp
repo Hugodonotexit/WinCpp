@@ -156,7 +156,10 @@ int sx(HWND window, int v) {
 dk::Grid grid_of(HWND window) {
     const SIZE c = client(window);
     const dk::Measures m = dk::measures(g.view.size);
-    return dk::grid(c.cx, c.cy, sx(window, m.cell_w), sx(window, m.cell_h), sx(window, kMargin));
+    // macOS desktop icons have a little more breathing room than the compact Windows grid.
+    const bool mac = is_macos(current_style());
+    return dk::grid(c.cx, c.cy, sx(window, m.cell_w + (mac ? 12 : 0)), sx(window, m.cell_h + (mac ? 10 : 0)),
+        sx(window, mac ? 16 : kMargin));
 }
 
 /// The style's font at the window's scale.
