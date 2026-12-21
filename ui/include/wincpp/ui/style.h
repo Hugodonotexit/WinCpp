@@ -30,6 +30,8 @@ std::string_view style_name(Style style) noexcept;
 Style parse_style(std::string_view name) noexcept;
 /// Square corners everywhere.
 bool is_square(Style style) noexcept;
+/// The Ubuntu Yaru-inspired aubergine and orange style.
+bool is_ubuntu(Style style) noexcept;
 /// The look of Windows 11: flat surfaces, small corners, a mark of the accent colour on what is chosen.
 bool is_fluent(Style style) noexcept;
 /// How round buttons and cards are, in logical pixels.
