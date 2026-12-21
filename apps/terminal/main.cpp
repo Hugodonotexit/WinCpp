@@ -116,6 +116,10 @@ void stop_shell() {
     if (g.reader.joinable()) {
         g.reader.join();
     }
+    MSG queued{};
+    while (g.main != nullptr && PeekMessageW(&queued, g.main, kOutput, kOutput, PM_REMOVE)) {
+        delete reinterpret_cast<std::wstring*>(queued.lParam);
+    }
     g.input.reset();
     g.output.reset();
     g.process_thread.reset();
@@ -355,6 +359,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     wcscpy_s(format.szFaceName, L"Cascadia Mono");
     format.yHeight = 10 * 20;
     format.crTextColor = palette().text;
+    SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&format));
     SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
     SendMessageW(g.input_view, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font()), TRUE);
     SendMessageW(g.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
