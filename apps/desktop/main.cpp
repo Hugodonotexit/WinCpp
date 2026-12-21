@@ -628,9 +628,10 @@ void paint(HWND window, HDC dc, const RECT& r) {
         const UINT format = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
         RECT shadow = text;
         OffsetRect(&shadow, 1, 1);
-        SetTextColor(dc, RGB(0, 0, 0));
+        const bool mac = is_macos(current_style());
+        SetTextColor(dc, mac ? RGB(255, 255, 255) : RGB(0, 0, 0));
         DrawTextW(dc, g.icons[i].label.c_str(), -1, &shadow, format);
-        SetTextColor(dc, RGB(255, 255, 255));
+        SetTextColor(dc, mac ? palette().text : RGB(255, 255, 255));
         DrawTextW(dc, g.icons[i].label.c_str(), -1, &text, format);
     }
 }
@@ -690,8 +691,9 @@ void draw_icons(const Surface& surface, gpu::Canvas& canvas) {
         const RECT text{cell.left + sx(window, 2), y + icon + sx(window, 4), cell.right - sx(window, 2), cell.bottom - sx(window, 2)};
         RECT shadow = text;
         OffsetRect(&shadow, 1, 1);
-        canvas.text(g.icons[i].label, shadow, font, RGB(0, 0, 0), true);
-        canvas.text(g.icons[i].label, text, font, RGB(255, 255, 255), true);
+        const bool mac = is_macos(current_style());
+        canvas.text(g.icons[i].label, shadow, font, mac ? RGB(255, 255, 255) : RGB(0, 0, 0), true);
+        canvas.text(g.icons[i].label, text, font, mac ? palette().text : RGB(255, 255, 255), true);
     }
 }
 
