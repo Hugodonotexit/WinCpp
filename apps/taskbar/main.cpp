@@ -1071,11 +1071,16 @@ void paint(Surface& s, const RECT& r, bool background) {
     if (g.hover.part == tb::Part::start) {
         s.round(start, px(fluent ? 8 : 6), fluent ? soft : p.hover);
     }
-    if (is_macos(style)) { // a simple blue launch mark for the macOS-inspired dock
+    if (is_macos(style)) { // Launchpad: nine light dots inside the system-blue roundel
         const int middle = (top + bottom) / 2, cx = (start.left + start.right) / 2;
-        const int outer = px(16), inner = px(5);
+        const int outer = px(16), dot = px(3), step = px(7);
         s.round(RECT{cx - outer, middle - outer, cx + outer, middle + outer}, outer, p.accent);
-        s.round(RECT{cx - inner, middle - inner, cx + inner, middle + inner}, inner, p.text);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                const int dx = cx + x * step, dy = middle + y * step;
+                s.round(RECT{dx - dot / 2, dy - dot / 2, dx + (dot + 1) / 2, dy + (dot + 1) / 2}, dot, p.text);
+            }
+        }
     } else if (is_ubuntu(style)) { // Ubuntu's three-circle mark, in its orange roundel
         const int middle = (top + bottom) / 2, cx = (start.left + start.right) / 2;
         const int outer = px(17), dot = px(4), orbit = px(7);
@@ -1128,8 +1133,8 @@ void paint(Surface& s, const RECT& r, bool background) {
         // its immediate neighbours grow slightly, and the rest keep their normal size.
         int icon_size = 24;
         if (mac_dock) {
-            const int distance = std::abs(i - g.hover.window);
-            icon_size = hovered ? 40 : distance == 1 ? 36 : distance == 2 ? 33 : 30;
+            const int distance = g.hover.part == tb::Part::window ? std::abs(i - g.hover.window) : 99;
+            icon_size = hovered ? 40 : distance == 1 ? 36 : distance == 2 ? 33 : 32;
         }
         const int icon = px(icon_size);
         if (e.icon != nullptr) {
