@@ -15,8 +15,8 @@ namespace wincpp::ui {
 namespace {
 
 constexpr Style kAll[] = {Style::normal, Style::terminal, Style::dock, Style::tiling, Style::road, Style::ruby,
-                          Style::win98, Style::win7, Style::win11_light, Style::win11_dark, Style::oxid};
-constexpr std::string_view kNames[] = {"normal", "terminal", "dock", "tiling", "road", "ruby", "win98", "win7", "win11-light", "win11-dark", "oxid"};
+                          Style::win98, Style::win7, Style::win11_light, Style::win11_dark, Style::oxid, Style::ubuntu};
+constexpr std::string_view kNames[] = {"normal", "terminal", "dock", "tiling", "road", "ruby", "win98", "win7", "win11-light", "win11-dark", "oxid", "ubuntu-26.10"};
 
 /// In the order of kAll. Neutral, low-contrast surfaces and one restrained accent.
 constexpr Palette kPalettes[] = {
@@ -42,6 +42,8 @@ constexpr Palette kPalettes[] = {
     {rgb(32, 32, 32), rgb(29, 29, 29), rgb(43, 43, 43), rgb(50, 50, 50), rgb(96, 205, 255), rgb(255, 255, 255), rgb(200, 200, 200)},
     // oxid: dark graphite, blue
     {rgb(30, 30, 32), rgb(62, 62, 66), rgb(50, 50, 54), rgb(64, 64, 68), rgb(10, 132, 255), rgb(242, 242, 247), rgb(152, 152, 158)},
+    // Ubuntu 26.10: Yaru-inspired aubergine surfaces, Ubuntu orange and warm white text
+    {rgb(44, 0, 30), rgb(91, 43, 70), rgb(62, 18, 46), rgb(78, 26, 56), rgb(233, 84, 32), rgb(250, 244, 247), rgb(195, 169, 184)},
 };
 static_assert(std::size(kNames) == std::size(kAll) && std::size(kPalettes) == std::size(kAll));
 
@@ -171,6 +173,7 @@ std::wstring_view font_face(Style style) noexcept {
         static const bool variable = font_installed(L"Segoe UI Variable Text"); // Windows 11's own; older ones have Segoe UI
         return variable ? L"Segoe UI Variable Text" : L"Segoe UI";
     }
+    case Style::ubuntu: return font_installed(L"Ubuntu") ? L"Ubuntu" : L"Segoe UI";
     default: return L"Segoe UI";
     }
 }
