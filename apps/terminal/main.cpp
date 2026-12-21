@@ -35,7 +35,7 @@ struct State {
     HWND main = nullptr, output_view = nullptr, input_view = nullptr, status = nullptr;
     HWND powershell = nullptr, cmd = nullptr, clear = nullptr;
     HPCON pseudo = nullptr;
-    wil::unique_handle input, output, process, process_thread;
+    wil::unique_handle input, output, process, process_thread, job;
     std::jthread reader;
     std::vector<std::wstring> history;
     std::size_t history_at = 0;
@@ -106,8 +106,12 @@ void append(std::wstring_view value) {
 }
 
 void stop_shell() {
-    if (g.process) {
+    if (g.job) {
+        TerminateJobObject(g.job.get(), 0);
+    } else if (g.process) {
         TerminateProcess(g.process.get(), 0);
+    }
+    if (g.process) {
         WaitForSingleObject(g.process.get(), 1500);
     }
     if (g.pseudo != nullptr) {
@@ -125,6 +129,7 @@ void stop_shell() {
     g.output.reset();
     g.process_thread.reset();
     g.process.reset();
+    g.job.reset();
 }
 
 bool start_shell(bool use_cmd) {
@@ -181,12 +186,21 @@ bool start_shell(bool use_cmd) {
 
     const std::wstring exe = use_cmd ? system_exe(L"cmd.exe") : system_exe(L"WindowsPowerShell\\v1.0\\powershell.exe");
     std::wstring command = L"\"" + exe + L"\"" + (use_cmd ? L" /Q /K" : L" -NoLogo -NoProfile -NoExit");
+    g.job.reset(CreateJobObjectW(nullptr, nullptr));
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!g.job || !SetInformationJobObject(g.job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+        append(L"Could not create a safe process group for the shell.\r\n");
+        stop_shell();
+        return false;
+    }
+
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attributes;
     PROCESS_INFORMATION process{};
     if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
-                        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr,
+                        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, nullptr, nullptr,
                         &startup.StartupInfo, &process)) {
         append(L"Could not start the shell. Check that PowerShell or CMD is available.\r\n");
         stop_shell();
@@ -194,6 +208,16 @@ bool start_shell(bool use_cmd) {
     }
     g.process.reset(process.hProcess);
     g.process_thread.reset(process.hThread);
+    if (!AssignProcessToJobObject(g.job.get(), g.process.get())) {
+        append(L"Could not place the shell in its managed process group.\r\n");
+        stop_shell();
+        return false;
+    }
+    if (ResumeThread(g.process_thread.get()) == static_cast<DWORD>(-1)) {
+        append(L"Could not start the shell process.\r\n");
+        stop_shell();
+        return false;
+    }
     g.input = std::move(parent_input);
     g.output = std::move(parent_output);
     SetWindowTextW(g.status, use_cmd ? L"CMD  •  ConPTY" : L"PowerShell  •  ConPTY");
