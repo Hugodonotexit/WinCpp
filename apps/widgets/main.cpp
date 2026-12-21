@@ -153,6 +153,7 @@ void update_network() {
                 const int chars = MultiByteToWideChar(CP_ACP, 0, a->AdapterName, -1, nullptr, 0);
                 std::wstring name(static_cast<std::size_t>(std::max(0, chars)), L'\0');
                 if (chars > 0) MultiByteToWideChar(CP_ACP, 0, a->AdapterName, -1, name.data(), chars);
+                if (chars > 0) name.resize(static_cast<std::size_t>(chars - 1));
                 if (!name.empty()) text += name;
             }
             text += L"   •   ";
