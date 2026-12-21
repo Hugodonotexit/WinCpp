@@ -147,7 +147,14 @@ void update_network() {
     if (result == NO_ERROR) {
         for (auto* a = list; a; a = a->Next) {
             if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
-            text += a->FriendlyName ? a->FriendlyName : a->AdapterName;
+            if (a->FriendlyName) {
+                text += a->FriendlyName;
+            } else if (a->AdapterName) {
+                const int chars = MultiByteToWideChar(CP_ACP, 0, a->AdapterName, -1, nullptr, 0);
+                std::wstring name(static_cast<std::size_t>(std::max(0, chars)), L'\0');
+                if (chars > 0) MultiByteToWideChar(CP_ACP, 0, a->AdapterName, -1, name.data(), chars);
+                if (!name.empty()) text += name;
+            }
             text += L"   •   ";
             text += a->IfType == IF_TYPE_IEEE80211 ? L"Wi-Fi" : L"Ethernet";
             text += L"\r\n";
