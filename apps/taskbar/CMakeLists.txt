@@ -10,3 +10,5 @@ target_link_libraries(wincpp-taskbar-inputs PUBLIC wincpp-common PRIVATE user32 
 
 wincpp_add_exe(wincpp-taskbar WIN32 main.cpp startmenu.cpp)
 target_link_libraries(wincpp-taskbar PRIVATE wincpp-taskbar-core wincpp-taskbar-inputs wincpp-ui shell32 dwmapi ole32 oleaut32 comctl32 powrprof)
+
+target_link_libraries(wincpp-taskbar PRIVATE iphlpapi)
