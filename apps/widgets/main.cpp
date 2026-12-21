@@ -87,7 +87,7 @@ void save_text() {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     const std::string content = "[note]\n" + utf8(note) + "\n[todo]\n" + utf8(todo) + "\n";
-    write_file_atomic(path, content);
+    if (const auto saved = write_file_atomic(path, content); !saved) info(g.main, saved.error().message);
 }
 void update_clock() {
     SYSTEMTIME now{};
