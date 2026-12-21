@@ -24,6 +24,7 @@ constexpr Component kComponents[] = {
     {L"calc", L"wincpp-calc.exe", Text::comp_calc},
     {L"notepad", L"wincpp-notepad.exe", Text::comp_notepad},
     {L"terminal", L"wincpp-terminal.exe", Text::comp_terminal},
+    {L"widgets", L"wincpp-widgets.exe", Text::comp_widgets},
     {L"regedit", L"wincpp-regedit.exe", Text::comp_regedit},
     {L"events", L"wincpp-events.exe", Text::comp_events},
     {L"files", L"wincpp-files.exe", Text::comp_files},
@@ -49,7 +50,7 @@ constexpr Component kComponents[] = {
 
 /// The programs somebody opens from Start or the search card, and what their shortcut is called there.
 constexpr std::pair<std::wstring_view, Text> kTitles[] = {
-    {L"diskmap", Text::diskmap_title}, {L"photo", Text::photo_title}, {L"calc", Text::calc_title}, {L"notepad", Text::np_title}, {L"terminal", Text::terminal_title},
+    {L"diskmap", Text::diskmap_title}, {L"photo", Text::photo_title}, {L"calc", Text::calc_title}, {L"notepad", Text::np_title}, {L"terminal", Text::terminal_title}, {L"widgets", Text::widgets_title},
     {L"regedit", Text::re_title}, {L"events", Text::ev_title}, {L"files", Text::fm_title}, {L"devices", Text::dev_title},
     {L"player", Text::pl_title}, {L"disks", Text::dk_title}, {L"taskmgr", Text::tm_title}, {L"settings", Text::set_title},
     {L"dock", Text::dock_title}, {L"snip", Text::snip_title},
