@@ -2168,8 +2168,8 @@ void create(HWND h) {
     const Column columns[] = {{std::wstring(t(Text::fm_col_name)), 320}, {std::wstring(t(Text::fm_col_date)), 150}, {std::wstring(t(Text::fm_col_type)), 170},
         {std::wstring(t(Text::fm_col_size)), 200, true}};
     g.list = virtual_list(h, kListId, columns);
-    // the system's icon list is shared by every program: the list must not destroy it
-    SetWindowLongPtrW(g.list, GWL_STYLE, (GetWindowLongPtrW(g.list, GWL_STYLE) | LVS_SHAREIMAGELISTS) & ~static_cast<LONG_PTR>(LVS_SINGLESEL));
+    // The virtual list is created with multi-selection enabled; keep the system icon list shared.
+    SetWindowLongPtrW(g.list, GWL_STYLE, GetWindowLongPtrW(g.list, GWL_STYLE) | LVS_SHAREIMAGELISTS);
     SHFILEINFOW info = {};
     const auto system_icons = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L"C:\\", FILE_ATTRIBUTE_DIRECTORY, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES));
     ListView_SetImageList(g.list, system_icons, LVSIL_SMALL);
