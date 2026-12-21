@@ -1060,7 +1060,17 @@ void paint(Surface& s, const RECT& r, bool background) {
     if (g.hover.part == tb::Part::start) {
         s.round(start, px(fluent ? 8 : 6), fluent ? soft : p.hover);
     }
-    { // four tiles of the accent colour, in every look
+    if (is_ubuntu(current_style())) { // Ubuntu's three-circle mark, in its orange roundel
+        const int middle = (top + bottom) / 2, cx = (start.left + start.right) / 2;
+        const int outer = px(17), dot = px(4), orbit = px(7);
+        s.round(RECT{cx - outer, middle - outer, cx + outer, middle + outer}, outer, p.accent);
+        for (int i = 0; i < 3; ++i) {
+            const double angle = (-90.0 + i * 120.0) * 3.14159265358979323846 / 180.0;
+            const int x = cx + static_cast<int>(std::lround(std::cos(angle) * orbit));
+            const int y = middle + static_cast<int>(std::lround(std::sin(angle) * orbit));
+            s.round(RECT{x - dot / 2, y - dot / 2, x + (dot + 1) / 2, y + (dot + 1) / 2}, dot, p.text);
+        }
+    } else { // four tiles in the Windows look
         const int tile = px(9), gap = px(2), x0 = (start.left + start.right) / 2 - tile - gap / 2, y0 = (top + bottom) / 2 - tile - gap / 2;
         for (int i = 0; i < 4; ++i) {
             const int x = x0 + (i % 2) * (tile + gap), y = y0 + (i / 2) * (tile + gap);
