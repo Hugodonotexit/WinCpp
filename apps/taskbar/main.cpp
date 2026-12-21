@@ -2,6 +2,8 @@
 // wincpp-taskbar --replace       takes the place of the Windows taskbar: hides it, reserves the screen edge, starts the watchdog
 // wincpp-taskbar --restore       puts the Windows taskbar back, by hand (Ctrl+Shift+Esc, File, Run new task)
 // wincpp-taskbar --watch <pid>   the watchdog: waits for the bar with that process id to end, then puts the Windows taskbar back
+// wincpp-taskbar --task          what the sign-in task runs: starts a copy with --signin and ends, so that the task is through at once
+// wincpp-taskbar --signin        --replace at the moment of a sign-in: waits until Explorer shows its taskbar, which is then hidden
 //
 // The way back is prepared before the way in: how the Windows taskbar was is written to a file first, and whoever
 // finds that file (the bar when it closes, the watchdog when the bar dies, --restore, the installer) undoes the change.
@@ -246,6 +248,20 @@ std::filesystem::path saved_file() {
     return std::filesystem::path(local.get()) / L"WinCpp" / L"taskbar-state.txt";
 }
 
+/// Explorer's taskbar on any screen is to be seen.
+bool windows_taskbar_shown() {
+    const HWND tray = windows_taskbar();
+    if (tray != nullptr && IsWindowVisible(tray)) {
+        return true;
+    }
+    for (HWND more = nullptr; (more = FindWindowExW(nullptr, more, L"Shell_SecondaryTrayWnd", nullptr)) != nullptr;) {
+        if (IsWindowVisible(more)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void show_windows_taskbars(int how) {
     if (const HWND tray = windows_taskbar()) {
         ShowWindow(tray, how);
@@ -306,15 +322,20 @@ int watch(unsigned long process_id) {
     return 0;
 }
 
-void start_watchdog() {
+/// A copy of this program with these options.
+bool start_copy(const std::wstring& options) {
     wchar_t self[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, self, MAX_PATH) == 0) {
-        return;
+        return false;
     }
-    std::wstring line = L"\"" + std::wstring(self) + L"\" --watch " + std::to_wstring(GetCurrentProcessId());
+    std::wstring line = L"\"" + std::wstring(self) + L"\" " + options;
     STARTUPINFOW start = {sizeof(start)};
     wil::unique_process_information made;
-    CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &start, &made);
+    return CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &start, &made) != FALSE;
+}
+
+void start_watchdog() {
+    (void)start_copy(L"--watch " + std::to_wstring(GetCurrentProcessId()));
 }
 
 // ---- the bar ----
@@ -2325,8 +2346,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == kTick) {
             if (g.replace) {
                 // Explorer shows its taskbar again now and then (a new screen, Explorer restarted)
-                const HWND tray = windows_taskbar();
-                if (tray != nullptr && IsWindowVisible(tray)) {
+                if (windows_taskbar_shown()) {
                     show_windows_taskbars(SW_HIDE);
                 }
                 hold_minimized(g_bars.front().window);
@@ -2547,6 +2567,18 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     if (rest == L"--restore") {
         restore_windows_taskbar();
         return 0;
+    }
+    if (rest == L"--task") {
+        return start_copy(L"--signin") ? 0 : 1;
+    }
+    if (rest == L"--signin") {
+        // Explorer is still starting. A taskbar hidden before Explorer shows it would be shown after all, and the
+        // note of how it was would be taken before Explorer has read its settings: so until it is there to see,
+        // and at most a minute, after which the bar starts as from the `Run` list
+        for (int i = 0; i < 3000 && !windows_taskbar_shown() && FindWindowW(kClass, nullptr) == nullptr; ++i) {
+            Sleep(20);
+        }
+        rest = L"--replace";
     }
     if (!rest.empty() && rest != L"--replace") {
         info(nullptr, t(Text::tb_usage));

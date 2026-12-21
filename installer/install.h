@@ -33,6 +33,7 @@ struct Layout {
     std::wstring classes; // the user's file classes: what opens a folder or a drive is said there
     std::filesystem::path start_menu; // "Programs" of the Start menu for all users: Start and the search card list its shortcuts
     bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
+    std::wstring winlogon_key; // "Winlogon": its value "Shell" names the program Windows starts as the shell at sign-in
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
     /// would be a way to write any HKLM value.
@@ -52,9 +53,17 @@ struct Layout {
     static constexpr wchar_t kTaskbarRun[] = L"WinCppTaskbar";
     static constexpr wchar_t kShellRun[] = L"WinCppShell";
     static constexpr wchar_t kUpdateTask[] = L"\\WinCpp\\Update";
-    /// The value under run_key that starts the search card.
+    /// The scheduled tasks that start the taskbar and the programs that wait in the background at the moment of a
+    /// sign-in, as the user who signs in. Not the `Run` list: Windows comes to it only when Explorer is through
+    /// with its own start, which can be most of a minute, and Task Manager shows it as startup programs. Only
+    /// made on the real system.
+    static constexpr wchar_t kTaskbarTask[] = L"\\WinCpp\\Taskbar";
+    static constexpr wchar_t kLauncherTask[] = L"\\WinCpp\\Search card";
+    static constexpr wchar_t kClipTask[] = L"\\WinCpp\\Clipboard history";
+    static constexpr wchar_t kSnapTask[] = L"\\WinCpp\\Window snapping";
+    static constexpr wchar_t kSwitchTask[] = L"\\WinCpp\\Window switcher";
+    /// The values under run_key through which versions up to 0.2.1 started these programs; an install removes them.
     static constexpr wchar_t kLauncherRun[] = L"WinCppLauncher";
-    /// The values under run_key that start the clipboard history, window snapping and the window switcher.
     static constexpr wchar_t kClipRun[] = L"WinCppClip";
     static constexpr wchar_t kSnapRun[] = L"WinCppSnap";
     static constexpr wchar_t kSwitchRun[] = L"WinCppSwitch";
@@ -66,6 +75,12 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout);
 bool is_installed(const Component& c, const Layout& layout);
 /// A first install that fails is rolled back; an update that fails leaves the journal for a retry or an uninstall.
 Result<void> install(const Component& c, const Layout& layout);
+/// What stands in Winlogon's "Shell" value for this exe: its short path, which has no spaces, and where the drive
+/// keeps none the path as it is. Not in quotes: Windows hands the value on as a command line as it stands.
+std::wstring shell_command(const std::filesystem::path& exe);
+/// Brings the sign-in entries of every installed component to what this version writes: an update swaps files
+/// only. The first call writes what is missing, a later one takes away what an older version wrote in its place.
+void refresh_starts(const Layout& layout);
 Result<void> uninstall(const Component& c, const Layout& layout);
 
 /// WinRust's folder under `program_files` when it holds an install. WinCpp refuses to install next to it.

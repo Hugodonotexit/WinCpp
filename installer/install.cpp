@@ -113,6 +113,66 @@ std::wstring search_arguments() {
     return sid.empty() ? std::wstring(L"--serve-all") : L"--serve-all --allow " + sid;
 }
 
+/// Versions up to 0.2.1 started these programs from the `Run` list, which Windows comes to only when Explorer is
+/// through with its own start. A value that still holds exactly what they wrote goes; anything else under the
+/// name is somebody else's. The journal keeps what was there before the first install either way.
+void drop_run_value(const Layout& layout, const wchar_t* name, const std::wstring& line) {
+    const auto now = reg_read(layout.run_key, name);
+    if (now && now.value() && reg_as_string(*now.value()) == std::optional<std::wstring>(line)) {
+        (void)reg_delete_value(layout.run_key, name);
+    }
+}
+
+/// The task that starts a program in the background at sign-in; empty for the others.
+std::wstring_view start_task(std::wstring_view id) {
+    return id == L"launcher" ? Layout::kLauncherTask : id == L"clip" ? Layout::kClipTask : id == L"snap" ? Layout::kSnapTask : id == L"switch" ? Layout::kSwitchTask :
+        id == L"taskbar" ? Layout::kTaskbarTask : std::wstring_view();
+}
+
+bool one_of_starts(std::wstring_view id) {
+    return id == L"shell" || !start_task(id).empty();
+}
+
+/// The `Run` value of this component from a version up to 0.2.1 goes, if it is still that one.
+void drop_old_start(const Component& c, const Layout& layout, const std::filesystem::path& target) {
+    const std::wstring quoted = L"\"" + target.native() + L"\"";
+    static constexpr std::pair<std::wstring_view, const wchar_t*> kOld[] = {{L"launcher", Layout::kLauncherRun}, {L"clip", Layout::kClipRun}, {L"snap", Layout::kSnapRun},
+        {L"switch", Layout::kSwitchRun}, {L"shell", Layout::kShellRun}};
+    for (const auto& [id, name] : kOld) {
+        if (c.id == id) {
+            drop_run_value(layout, name, quoted);
+        }
+    }
+    if (c.id == L"taskbar") {
+        drop_run_value(layout, Layout::kTaskbarRun, quoted + L" --replace");
+    }
+}
+
+/// What starts a program at sign-in. Apart from the file, so that an update, which only swaps files, can bring an
+/// older install's entries up to date (refresh_starts).
+Result<void> register_starts(journal::Journal& journal, const Component& c, const Layout& layout, const std::filesystem::path& target) {
+    if (const std::wstring_view task = start_task(c.id); !task.empty()) {
+        // the taskbar and the programs that wait in the background (Alt+Space, Win+V, snapping, Alt+Tab): from the
+        // next sign-in on, for every user, at the moment of the sign-in and outside the list of startup programs.
+        // Not started here: the command line leaves that to the person at the screen; the installer's window
+        // starts them once its installs are through (setup/gui.cpp).
+        return layout.live ? journal.add_user_task(tasks::AtLogon{std::wstring(task), target.native(), L"--task"}) : Result<void>();
+    }
+    if (c.id == L"shell") {
+        // Windows starts this program as the shell in Explorer's place, for every user: Explorer's taskbar and
+        // desktop never come up. The journal keeps the value that was there. Last, after the file: with the value
+        // set and no exe a sign-in would end at a black screen.
+        return journal.set_reg(layout.winlogon_key, L"Shell", reg_sz(shell_command(target)));
+    }
+    if (c.id == L"updates" && layout.live) {
+        return journal.add_system_task(tasks::AtLogon{Layout::kUpdateTask, target.native(), L"autoupdate"});
+    }
+    if (c.id == L"search" && layout.live) {
+        return journal.add_system_task(tasks::AtLogon{Layout::kSearchTask, target.native(), search_arguments()});
+    }
+    return {};
+}
+
 Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {
     const std::filesystem::path target = layout.target(c);
     if (const auto r = journal.make_dir(target.parent_path()); !r) {
@@ -148,43 +208,14 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         // on uninstall. Last, after the file: with the value set and no exe, Ctrl+Shift+Esc would start nothing.
         return journal.set_reg(layout.task_manager_key(), L"Debugger", reg_sz(L"\"" + target.native() + L"\""));
     }
-    if (c.id == L"launcher") {
-        // Alt+Space is there from the next sign-in on, for every user
-        return journal.set_reg(layout.run_key, Layout::kLauncherRun, reg_sz(L"\"" + target.native() + L"\""));
-    }
-    if (c.id == L"clip") {
-        // the history and Win+V are there from the next sign-in on, for every user
-        return journal.set_reg(layout.run_key, Layout::kClipRun, reg_sz(L"\"" + target.native() + L"\""));
-    }
-    if (c.id == L"snap") {
-        return journal.set_reg(layout.run_key, Layout::kSnapRun, reg_sz(L"\"" + target.native() + L"\""));
-    }
-    if (c.id == L"switch") {
-        return journal.set_reg(layout.run_key, Layout::kSwitchRun, reg_sz(L"\"" + target.native() + L"\""));
-    }
-    if (c.id == L"taskbar") {
-        // from the next sign-in on, for every user. Not started here: the command line leaves that to the person
-        // at the screen; the installer's window starts it once its installs are through (setup/gui.cpp).
-        return journal.set_reg(layout.run_key, Layout::kTaskbarRun, reg_sz(L"\"" + target.native() + L"\" --replace"));
-    }
-    if (c.id == L"shell") {
-        // Explorer is ended by wincpp-shell only once the WinCpp taskbar and desktop are up, so the value is
-        // harmless without them. Nothing of Windows' own is changed: a crashed shell is still started again.
-        return journal.set_reg(layout.run_key, Layout::kShellRun, reg_sz(L"\"" + target.native() + L"\""));
-    }
-    if (c.id == L"updates" && layout.live) {
-        return journal.add_system_task(tasks::AtLogon{Layout::kUpdateTask, target.native(), L"autoupdate"});
-    }
-    if (c.id == L"search" && layout.live) {
-        return journal.add_system_task(tasks::AtLogon{Layout::kSearchTask, target.native(), search_arguments()});
-    }
-    return {};
+    drop_old_start(c, layout, target);
+    return register_starts(journal, c, layout, target);
 }
 
 /// On the real system a running copy holds its file: end it first, whichever program it is. The task manager
 /// stays in the tray, the search card waits for its hotkey, the desktop covers the screen, and the index server
 /// runs as a task.
-void stop_running(const Component& c, const Layout& layout) {
+void stop_running(const Component& c, const Layout& layout, bool leaving) {
     if (!layout.live) {
         return;
     }
@@ -205,15 +236,19 @@ void stop_running(const Component& c, const Layout& layout) {
         }
     }
     if (c.id == L"shell") {
-        // both copies go first, or one would be ended in the middle of bringing Explorer back; then the exe is
-        // asked to start Explorer if no shell runs
+        // both copies go first, or one would be ended in the middle of bringing Explorer back. Before an update
+        // that is all: the taskbar and the desktop stay, and the new copy finds them. On uninstall the exe is
+        // asked to start Explorer if no shell runs, after Explorer is named as the shell again: started while
+        // another program is, it may open a folder window and nothing else. The journal then writes the value
+        // that was there before the install.
         const std::filesystem::path exe = layout.target(c);
         kill_processes(c.exe);
         for (int i = 0; i < 30 && process_running(c.exe); ++i) {
             Sleep(100);
         }
         std::error_code ec;
-        if (std::filesystem::exists(exe, ec)) {
+        if (leaving && std::filesystem::exists(exe, ec)) {
+            (void)reg_write(layout.winlogon_key, L"Shell", reg_sz(L"explorer.exe"));
             // as the user at the desktop: an Explorer started by this elevated process would run as administrator,
             // and so would every program opened from it
             (void)run_as_desktop_user(L"\"" + exe.native() + L"\" --restore", {}, true);
@@ -320,7 +355,42 @@ Layout system_layout() {
     const std::filesystem::path start_menu = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_CommonPrograms, 0, nullptr, &programs)) ? programs.get() : L"";
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
-        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true};
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true,
+        LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon)"};
+}
+
+std::wstring shell_command(const std::filesystem::path& exe) {
+    wchar_t brief[MAX_PATH] = {};
+    const DWORD n = GetShortPathNameW(exe.c_str(), brief, MAX_PATH);
+    return n > 0 && n < MAX_PATH && std::wstring_view(brief).find(L' ') == std::wstring_view::npos ? std::wstring(brief) : exe.native();
+}
+
+void refresh_starts(const Layout& layout) {
+    for (const Component& c : components()) {
+        if (!one_of_starts(c.id) || !is_installed(c, layout)) {
+            continue;
+        }
+        const std::filesystem::path target = layout.target(c);
+        std::error_code ec;
+        if (!std::filesystem::exists(target, ec)) {
+            continue;
+        }
+        bool current = !layout.live;
+        if (c.id == L"shell") {
+            const auto now = reg_read(layout.winlogon_key, L"Shell");
+            current = now && now.value() && reg_as_string(*now.value()) == std::optional<std::wstring>(shell_command(target));
+        } else if (layout.live) {
+            const auto there = tasks::enabled(start_task(c.id));
+            current = there && there.value();
+        }
+        // in two steps, a sign-in apart: in the session in which the new entry is written the old one still
+        // starts the program; it goes once the new one has been there from the start
+        if (current) {
+            drop_old_start(c, layout, target);
+        } else if (auto journal = journal::Journal::open(layout.journal(c))) {
+            (void)register_starts(journal.value(), c, layout, target);
+        }
+    }
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
@@ -344,24 +414,24 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
         steps.emplace_back(t(Text::inst_step_taskmgr));
     }
     if (c.id == L"launcher") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kLauncherRun));
+        steps.push_back(tf<Text::inst_step_signin_task>(Layout::kLauncherTask));
         steps.emplace_back(t(Text::inst_step_launcher));
     }
     if (c.id == L"clip") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kClipRun));
+        steps.push_back(tf<Text::inst_step_signin_task>(Layout::kClipTask));
     }
     if (c.id == L"snap") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kSnapRun));
+        steps.push_back(tf<Text::inst_step_signin_task>(Layout::kSnapTask));
     }
     if (c.id == L"switch") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kSwitchRun));
+        steps.push_back(tf<Text::inst_step_signin_task>(Layout::kSwitchTask));
     }
     if (c.id == L"taskbar") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kTaskbarRun));
+        steps.push_back(tf<Text::inst_step_signin_task>(Layout::kTaskbarTask));
         steps.emplace_back(t(Text::inst_step_taskbar));
     }
     if (c.id == L"shell") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kShellRun));
+        steps.push_back(tf<Text::inst_step_reg>(layout.winlogon_key + L"\\Shell"));
         steps.emplace_back(t(Text::inst_step_shell));
     }
     if (c.id == L"updates") {
@@ -389,7 +459,7 @@ Result<void> install(const Component& c, const Layout& layout) {
     if (!journal) {
         return journal.error();
     }
-    stop_running(c, layout);
+    stop_running(c, layout, false);
     const auto done = apply(journal.value(), c, layout);
     if (!done && first) {
         (void)uninstall(c, layout); // put back what was changed before the failure; the first error is the one to report
@@ -446,7 +516,7 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
     if (!journal) {
         return journal.error();
     }
-    stop_running(c, layout);
+    stop_running(c, layout, true);
     if (const auto r = journal.value().undo(); !r) {
         return r;
     }

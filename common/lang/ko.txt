@@ -938,8 +938,8 @@ desk_title_whole = WinCpp 바탕 화면
 desk_usage = wincpp-desktop             창 안의 바탕 화면\nwincpp-desktop --desktop   닫을 때까지 모든 화면에서 Windows 바탕 화면을 이것으로 덮습니다
 desk_close = 미리 보기 닫기
 desk_close_whole = 이 바탕 화면을 닫고 Windows 바탕 화면 다시 표시
-comp_shell = 탐색기 대신 WinCpp: 로그인할 때 WinCpp 작업 표시줄과 바탕 화면이 뜨는 대로 탐색기의 것을 끝냅니다. taskbar와 desktop 구성 요소가 필요합니다
-inst_step_shell = 다음 로그인부터 WinCpp의 작업 표시줄과 바탕 화면이 화면에 나오면 탐색기의 것을 끝냅니다. 우리 것 중 하나가 사라지면 탐색기를 다시 시작합니다. 직접 되돌리려면 "wincpp-shell --restore" 또는 Ctrl+Alt+Del, 작업 관리자, explorer.exe
+comp_shell = 탐색기 대신 WinCpp: 로그인할 때 Windows가 셸로 시작하므로 탐색기의 작업 표시줄과 바탕 화면은 아예 나타나지 않습니다. WinCpp 작업 표시줄과 바탕 화면, 그리고 시작 프로그램을 시작합니다. taskbar와 desktop 구성 요소 필요
+inst_step_shell = 다음 로그인부터 Windows가 탐색기 대신 WinCpp를 셸로 시작합니다 (제거하면 이전 값으로 돌아갑니다). 시작 프로그램은 WinCpp가 직접 시작하고, WinCpp 작업 표시줄이나 바탕 화면이 유지되지 않으면 탐색기를 시작합니다. 수동: Ctrl+Alt+Del, 작업 관리자, "wincpp-shell --restore"
 desk_line_up = 아이콘 다시 정렬
 comp_dock = 작업 표시줄의 모양: 막대 또는 떠 있는 독, 유리 또는 단색
 dock_title = 작업 표시줄 모양
@@ -1198,3 +1198,6 @@ tb_input_settings = 언어 설정
 comp_switch = Alt+Tab 창 전환기: 창마다 미리 보기 표시, 탐색기가 셸이 아닐 때 작동; 로그인할 때 시작
 switch_title = 창 전환기
 switch_usage = wincpp-switch   백그라운드에서 실행: Alt+Tab으로 모든 창을 보여 주고, Alt를 놓으면 표시된 창이 앞으로 옵니다
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = 예약된 작업 {0} 만들기: 로그인할 때마다 그 즉시, 로그인하는 사용자의 권한으로 프로그램 시작

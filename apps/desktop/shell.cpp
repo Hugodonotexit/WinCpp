@@ -1,27 +1,33 @@
-// wincpp-shell: puts the WinCpp taskbar and desktop in the place of Explorer's, and guards the session after.
+// wincpp-shell: the shell in Explorer's place. It starts the WinCpp taskbar and desktop and guards the session after.
 //
-// wincpp-shell             started at sign-in. Starts wincpp-desktop --desktop, waits until it and the WinCpp taskbar
-//                          (wincpp-taskbar --replace, started at sign-in by its own component) are on screen, and only
-//                          then ends the Explorer that is the shell. If they do not come within half a minute, the
-//                          desktop it started is closed again and Explorer stays.
-//                          From then on it looks every two seconds: when no shell is there and the taskbar or the
-//                          desktop has been gone for three looks, it starts Explorer again. When Explorer is back by
-//                          any way (Ctrl+Alt+Del, Task Manager, "explorer.exe"), our desktop steps aside.
+// wincpp-shell             Installed, Windows starts it at sign-in as the shell (Winlogon's "Shell" value), and
+//                          Explorer's taskbar and desktop never come up. It starts wincpp-desktop --desktop and
+//                          wincpp-taskbar --replace, and then, apart from itself, the programs Explorer would have
+//                          started: the `Run` and `RunOnce` lists and the Startup folders, without what Task Manager
+//                          has switched off (signin.cpp). From then on it looks every two seconds: a taskbar or
+//                          desktop of ours that went away is started again, and when that does not help, Explorer.
+//                          Started while Explorer is the shell (right after an install, or by hand), it starts the
+//                          desktop, waits until it and the WinCpp taskbar are on screen, and only then ends that
+//                          Explorer; if they do not come within half a minute, the desktop is closed again and
+//                          Explorer stays. When Explorer is back by any way, our desktop steps aside.
+// wincpp-shell --dry-run F writes into the file F what it would start at a sign-in, a line each, and changes
+//                          nothing.
 // wincpp-shell --restore   starts Explorer if no shell is running, and does nothing else. The installer runs it on
 //                          uninstall.
 // wincpp-shell --guard N   started by the first copy, never by hand: waits for process N (that copy) to end, and if
-//                          no shell is left then, starts Explorer. The first copy starts a new guard when its guard
-//                          ends, so ending either one in Task Manager leaves the session guarded.
+//                          no shell is left then and no new copy runs, starts Explorer. The first copy starts a new
+//                          guard when its guard ends, so ending either one in Task Manager leaves the session guarded.
 //
-// It writes nothing and depends on one setting only, the installer's start at sign-in. Windows' own rule stays as
-// it is: a shell that crashes is started again by Windows (AutoRestartShell). Explorer is ended with exit code 1,
-// which Windows takes as "ended on purpose"; should a Windows version start it again all the same, this program
-// sees Explorer as the shell and closes our desktop. Folder windows of Explorer are other processes and are left
+// It depends on one setting, the installer's "Shell" value, and writes one value, for seconds and only to bring
+// Explorer back (start_explorer). Windows' own rule stays as it is: a shell that crashes is started again by
+// Windows (AutoRestartShell), which finds the programs of the sign-in started already. Explorer is ended with exit
+// code 1, which Windows takes as "ended on purpose". Folder windows of Explorer are other processes and are left
 // alone.
 
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -31,10 +37,12 @@
 
 #include <wincpp/files.h>
 #include <wincpp/processes.h>
+#include <wincpp/registry.h>
 #include <wincpp/shellmarks.h>
 #include <wincpp/utf16.h>
 
 #include "deskcore.h"
+#include "signin.h"
 
 using namespace wincpp;
 namespace dk = wincpp::desktop;
@@ -142,13 +150,59 @@ void end_app_runtime() {
     }
 }
 
+constexpr wchar_t kWinlogon[] = LR"(\Software\Microsoft\Windows NT\CurrentVersion\Winlogon)";
+
+/// The "Shell" value Windows goes by for this user: the user's own before the machine's.
+std::optional<std::wstring> shell_value() {
+    for (const std::wstring_view hive : {std::wstring_view(L"HKCU"), std::wstring_view(L"HKLM")}) {
+        const auto value = reg_read(std::wstring(hive) + kWinlogon, L"Shell");
+        if (value && value.value()) {
+            if (auto text = reg_as_string(*value.value()); text && !text->empty()) {
+                return text;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+/// Windows starts this program as the shell at sign-in.
+bool registered_shell() {
+    const auto value = shell_value();
+    if (!value) {
+        return false;
+    }
+    std::error_code ec;
+    return std::filesystem::equivalent(dk::shell_program(*value), exe_path(), ec);
+}
+
 bool start_explorer() {
     const std::filesystem::path exe = explorer_exe();
     if (exe.empty()) {
         return false;
     }
     end_app_runtime();
-    return start(exe, {}); // with no shell running, Explorer makes itself the shell
+    if (!registered_shell()) {
+        return start(exe, {}); // with no shell running, Explorer makes itself the shell
+    }
+    // Explorer started while another program is named as the shell may open a folder window and nothing more. For
+    // the seconds of its start the user's own "Shell" value, which goes before the machine's and needs no
+    // administrator, names Explorer; it is taken away again whatever comes of it, so the next sign-in is ours. A
+    // user who has such a value already keeps it.
+    const std::wstring key = std::wstring(L"HKCU") + kWinlogon;
+    const auto own = reg_read(key, L"Shell");
+    const bool lent = own && !own.value() && reg_write(key, L"Shell", reg_sz(L"explorer.exe"));
+    const auto back = wil::scope_exit([&] {
+        if (lent) {
+            (void)reg_delete_value(key, L"Shell");
+        }
+    });
+    if (!start(exe, {})) {
+        return false;
+    }
+    for (int i = 0; i < 100 && !explorer_is_shell(); ++i) {
+        Sleep(100);
+    }
+    return true;
 }
 
 /// Store apps (Snipping Tool, Calculator, Windows' own Settings) are started through services Explorer hosts while
@@ -177,15 +231,44 @@ void rest_app_runtime() {
 }
 
 /// Installed, each program has its own folder; in a build folder they lie side by side.
-std::filesystem::path desktop_exe() {
+std::filesystem::path sibling(const wchar_t* folder, const wchar_t* exe) {
     const std::filesystem::path here = exe_path().parent_path();
     std::error_code ec;
-    for (const std::filesystem::path& candidate : {here.parent_path() / L"desktop" / L"wincpp-desktop.exe", here / L"wincpp-desktop.exe"}) {
+    for (const std::filesystem::path& candidate : {here.parent_path() / folder / exe, here / exe}) {
         if (std::filesystem::exists(candidate, ec)) {
             return candidate;
         }
     }
     return {};
+}
+
+std::filesystem::path desktop_exe() {
+    return sibling(L"desktop", L"wincpp-desktop.exe");
+}
+
+/// Starts whichever of our two is not on screen. A second start of one that is only slow ends by itself.
+void start_missing() {
+    if (our_desktop() == nullptr) {
+        if (const std::filesystem::path desktop = desktop_exe(); !desktop.empty()) {
+            (void)start(desktop, L"--desktop");
+        }
+    }
+    if (!taskbar_up()) {
+        if (const std::filesystem::path taskbar = sibling(L"taskbar", L"wincpp-taskbar.exe"); !taskbar.empty()) {
+            (void)start(taskbar, L"--replace");
+        }
+    }
+}
+
+/// As the shell Windows started: there is no Explorer to wait for. True when both of ours came up.
+bool bring_up() {
+    start_missing();
+    for (int tenths = 0;; ++tenths) {
+        if (dk::shell_step(taskbar_up(), our_desktop() != nullptr, tenths / 10) != dk::ShellStep::wait) {
+            return taskbar_up() && our_desktop() != nullptr;
+        }
+        Sleep(100);
+    }
 }
 
 void close_our_desktop() {
@@ -200,8 +283,8 @@ bool take_over() {
     if (desktop.empty() || !start(desktop, L"--desktop")) {
         return false;
     }
-    for (int seconds = 0;; ++seconds) {
-        switch (dk::shell_step(taskbar_up(), our_desktop() != nullptr, seconds)) {
+    for (int tenths = 0;; ++tenths) {
+        switch (dk::shell_step(taskbar_up(), our_desktop() != nullptr, tenths / 10)) {
         case dk::ShellStep::give_up:
             close_our_desktop(); // only the one this program asked for; a taskbar that came half way has its own watchdog
             return false;
@@ -213,9 +296,15 @@ bool take_over() {
         case dk::ShellStep::wait:
             break;
         }
-        Sleep(1000);
+        Sleep(100);
     }
 }
+
+/// The name the first copy holds.
+constexpr wchar_t kOnly[] = L"Local\\WinCppShell";
+/// Marks the session: the programs of the sign-in were started, or were Explorer's to start. The table it stands
+/// in ends with the session.
+constexpr wchar_t kSigninMark[] = L"WinCppShellSignin";
 
 /// The second copy, which watches this one.
 wil::unique_process_handle start_guard() {
@@ -238,10 +327,30 @@ int guard(unsigned long id) {
     // the first copy is gone, by a crash or by a hand in Task Manager. With Explorer as the shell nothing is
     // missing; without it nobody is left to notice a taskbar that goes away, so the session goes back to Explorer
     if (!explorer_is_shell()) {
+        // a new copy holds the name already: Windows started its shell again, or the installer the new version
+        if (const wil::unique_mutex_nothrow again(OpenMutexW(SYNCHRONIZE, FALSE, kOnly)); again) {
+            return 0;
+        }
         close_our_desktop();
         return start_explorer() ? 0 : 1;
     }
     return 0;
+}
+
+/// The exe name of the process that started this one; nothing when it runs no more.
+std::optional<std::wstring> parent_exe() {
+    const std::vector<ProcessInfo> all = list_processes();
+    const DWORD self = GetCurrentProcessId();
+    for (const ProcessInfo& one : all) {
+        if (one.pid == self) {
+            for (const ProcessInfo& other : all) {
+                if (other.pid == one.parent && other.pid != self) {
+                    return other.exe;
+                }
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -254,24 +363,46 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     if (const auto watched = dk::guarded_process(rest)) {
         return guard(*watched);
     }
+    if (constexpr std::wstring_view kDry = L"--dry-run "; rest.starts_with(kDry)) {
+        std::wstring text = std::wstring(L"registered as the shell: ") + (registered_shell() ? L"yes" : L"no") + L"\n";
+        for (const dk::SigninProgram& one : dk::signin_programs()) {
+            text += one.kind == dk::SigninProgram::once ? L"once  " : one.kind == dk::SigninProgram::file ? L"file  " : L"run   ";
+            text += one.entry.name + L"  =  " + one.entry.command + L"\n";
+        }
+        return write_file_atomic(std::filesystem::path(rest.substr(kDry.size())), to_utf8(text)) ? 0 : 1;
+    }
     if (!rest.empty()) {
         return 2;
     }
-    const wil::unique_mutex_nothrow only(CreateMutexW(nullptr, FALSE, L"Local\\WinCppShell"));
+    const wil::unique_mutex_nothrow only(CreateMutexW(nullptr, FALSE, kOnly));
     if (!only || GetLastError() == ERROR_ALREADY_EXISTS) {
         return 0;
     }
-    // Neither desktop is there: Explorer was started a moment ago and is not the shell yet. The installer does that
-    // when it replaces this program: it asks Explorer back, then starts the new copy. Guarding at once would find
-    // Explorer "back" a second later and leave it the shell for good, so it is waited for and then replaced as at
-    // sign-in.
-    for (int i = 0; i < 150 && !explorer_is_shell() && our_desktop() == nullptr; ++i) {
-        Sleep(100);
+    const bool registered = registered_shell();
+    const bool at_signin = dk::signin_start(GlobalFindAtomW(kSigninMark) != 0, parent_exe());
+    GlobalAddAtomW(kSigninMark);
+    bool ours = false;
+    if (registered && !explorer_is_shell()) {
+        // Windows started this program as the shell, at a sign-in or again after it ended: no Explorer will come
+        ours = bring_up();
+        if (at_signin) {
+            // after the taskbar: a program that puts an icon into the notification area looks for it at its start
+            std::thread(dk::start_signin_programs).detach();
+        }
+    } else {
+        // Neither desktop is there: Explorer was started a moment ago and is not the shell yet. Guarding at once
+        // would find Explorer "back" a second later and leave it the shell for good, so it is waited for and then
+        // replaced.
+        for (int i = 0; i < 150 && !explorer_is_shell() && our_desktop() == nullptr; ++i) {
+            Sleep(100);
+        }
+        // started while Explorer is not the shell and our desktop is up (this program was restarted): straight to guarding
+        ours = explorer_is_shell() ? take_over() : our_desktop() != nullptr;
     }
-    // started while Explorer is not the shell and our desktop is up (this program was restarted): straight to guarding
-    bool ours = explorer_is_shell() ? take_over() : our_desktop() != nullptr;
     wil::unique_process_handle guarding = start_guard();
     unsigned looks = 0; // at Explorer's place, two seconds apart
+    int restarts = 0, calm = 0; // of ours, by this program; and looks in a row with both of ours on screen
+    bool given_up = false;      // Explorer was asked back while this program is named as the shell
     for (int missing = 0;;) {
         if (!guarding || WaitForSingleObject(guarding.get(), 2000) != WAIT_TIMEOUT) {
             if (guarding) {
@@ -297,7 +428,32 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
             rest_app_runtime(); // once a minute, never right after its start
         }
         ++looks;
-        missing = ours && taskbar_up() && our_desktop() != nullptr ? 0 : missing + 1;
+        const bool up = taskbar_up() && our_desktop() != nullptr;
+        if (registered && up) {
+            ours = true; // also one that came late, or that the user started by hand after Explorer did not help
+            given_up = false;
+            if (++calm >= 150) {
+                restarts = 0; // five minutes without a loss: the next one counts from the start again
+            }
+        } else if (registered) {
+            calm = 0;
+        }
+        missing = ours && up ? 0 : missing + 1;
+        if (registered && missing > 0 && !given_up && dk::may_restart(restarts)) {
+            ++restarts;
+            missing = 0;
+            ours = true;
+            start_missing(); // seen at the next look
+            continue;
+        }
+        if (given_up) {
+            // Explorer did not become the shell either. Asking it again would open folder window after folder
+            // window; ours are tried again, twice a minute
+            if (looks % 15 == 7) {
+                start_missing();
+            }
+            continue;
+        }
         if (dk::must_restore(false, missing)) {
             close_our_desktop();
             ours = false;
@@ -306,6 +462,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
                 return 1;
             }
             Sleep(5000); // time to become the shell before the next look
+            given_up = registered && !explorer_is_shell();
         }
     }
 }

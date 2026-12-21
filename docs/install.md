@@ -68,15 +68,15 @@ Some add more, and `--dry-run` says so:
 | Component | Also |
 |---|---|
 | `taskmgr` | a registry value that hands Ctrl+Shift+Esc and every other start of Windows' Task Manager to `wincpp-taskmgr` |
-| `launcher` | a `Run` value: the Alt+Space card starts at sign-in |
-| `clip` | a `Run` value: the clipboard history starts at sign-in |
-| `snap` | a `Run` value: window snapping starts at sign-in |
-| `switch` | a `Run` value: the window switcher starts at sign-in |
+| `launcher` | the scheduled task `\WinCpp\Search card`: the Alt+Space card starts at sign-in |
+| `clip` | the scheduled task `\WinCpp\Clipboard history`: the clipboard history starts at sign-in |
+| `snap` | the scheduled task `\WinCpp\Window snapping`: window snapping starts at sign-in |
+| `switch` | the scheduled task `\WinCpp\Window switcher`: the window switcher starts at sign-in |
 | `snip` | a Start menu shortcut; with the WinCpp taskbar, Win+Shift+S starts it |
 | `search` | the scheduled task `\WinCpp\Search index`: the index server, as SYSTEM, at sign-in |
 | `updates` | the scheduled task `\WinCpp\Update`: looks for a signed update, as SYSTEM, at sign-in |
-| `taskbar` | a `Run` value: from the next sign-in on the WinCpp taskbar stands in place of the Windows one |
-| `shell` | a `Run` value: at sign-in, once the WinCpp taskbar and desktop are on screen, Explorer's are ended |
+| `taskbar` | the scheduled task `\WinCpp\Taskbar`: from the next sign-in on the WinCpp taskbar stands in place of the Windows one |
+| `shell` | the value `Shell` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`: Windows starts `wincpp-shell` as the shell at sign-in, in place of Explorer |
 
 Each component's journal in `%ProgramFiles%\WinCpp\journal` records what was there before each change.
 `uninstall` plays it back in reverse: files, registry values and tasks return to what they were.
@@ -87,9 +87,22 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
 
 - **`taskbar`** hides the Windows taskbar from the next sign-in on. A watchdog brings the Windows taskbar back
   if ours dies. By hand: `wincpp-taskbar --restore`.
-- **`shell`** needs `taskbar` and `desktop`. It ends Explorer's taskbar and desktop once ours are up, and starts
-  Explorer again if either of ours goes away. By hand: `wincpp-shell --restore`, or Ctrl+Alt+Del, Task Manager,
-  Run new task, `explorer.exe`.
+- **`shell`** needs `taskbar` and `desktop`. From the next sign-in on Windows starts `wincpp-shell` as the shell
+  in place of Explorer, so Explorer's taskbar and desktop never come up. It starts the WinCpp desktop and
+  taskbar and then the programs Explorer would have started: the `Run` and `RunOnce` lists and the Startup
+  folders, without what you switched off on Task Manager's Startup page. `wincpp-shell --dry-run <file>` writes
+  that list into a file and changes nothing. Not started: programs that ask for administrator rights at their
+  start (Windows does not start those at sign-in either), the machine-wide `RunOnce` list, and the startup tasks
+  of Store apps.
+  A taskbar or desktop of ours that goes away is started again; if it will not stay up, Explorer is. By hand:
+  Ctrl+Alt+Del, Task Manager, Run new task, `wincpp-shell --restore`. Uninstalling the component writes the old
+  `Shell` value back. Installed into a running session, it ends Explorer's taskbar and desktop once ours are up.
+- **At sign-in** the taskbar and the programs that wait in the background (search card, clipboard history,
+  window snapping, window switcher) are started by scheduled tasks, at the moment of the sign-in, as the user
+  who signs in and with that user's ordinary rights. They are not in the `Run` list: Windows comes to it only
+  when Explorer is through with its own start, which was 50 seconds on the PC this was written on, and Task
+  Manager shows it as startup programs. An install or the first update check of a newer version removes the
+  `Run` values that versions up to 0.2.1 wrote.
 - **`debloat`** installs a tool; nothing is switched off until you run it. What it switches off it writes down,
   and `wincpp-debloat --undo` puts it back.
 - **`purge`** installs a tool that removes bundled Store apps and telemetry tasks for good. There is no undo.
@@ -107,8 +120,10 @@ wincpp-setup uninstall shell taskbar desktop      # any components, in any order
 ```
 
 Then sign out and in. If the screen has no taskbar at all: Ctrl+Shift+Esc opens a task manager (ours, if `taskmgr`
-is installed), and "Run new task" with `explorer.exe` brings the Windows taskbar and desktop back. The restore point made before the install is
-the last resort.
+is installed), and "Run new task" with `"C:\Program Files\WinCpp\shell\wincpp-shell.exe" --restore` brings the
+Windows taskbar and desktop back for this session. While `wincpp-shell` is named as the shell, `explorer.exe` by
+itself may open a folder window and nothing else; from that window the uninstall above can be started. The
+restore point made before the install is the last resort.
 
 ## Updates
 

@@ -36,6 +36,10 @@ Result<Captured> run_captured(const std::filesystem::path& exe, std::wstring_vie
 /// the Windows system folder). The value is its exit code when `wait`, 0 otherwise; nothing when it did not start, also when this
 /// process is elevated and no such program runs: started from here it would run as administrator.
 std::optional<unsigned long> run_as_desktop_user(std::wstring command, const std::filesystem::path& folder, bool wait);
+/// A sign-in task (tasks::create_user_logon) runs `<exe> --task`. For those arguments this starts the program
+/// again with `options` in their place and gives the exit code for the caller to end with: the task is through
+/// at once, so ending it in Task Scheduler ends nothing. No value for any other arguments.
+std::optional<int> start_from_task(std::wstring_view arguments, std::wstring_view options = {});
 /// Ends every process with this exe name (any case). The value is how many were ended.
 std::size_t kill_processes(std::wstring_view exe_name);
 

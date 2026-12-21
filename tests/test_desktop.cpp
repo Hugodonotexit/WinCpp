@@ -264,3 +264,53 @@ TEST_CASE("icons sort by size, type and date, and keep name order among equals",
     CHECK(labels(Sort::type) == L"c.v2 e b.exe a.txt d.txt "); // folders first, whatever their name ends in
     CHECK(labels(Sort::date) == L"b.exe d.txt c.v2 a.txt e ");
 }
+
+TEST_CASE("the program a Shell value of Winlogon starts", "[desktop][shell]") {
+    CHECK(shell_program(L"explorer.exe") == L"explorer.exe");
+    CHECK(shell_program(L"  \"C:\\Program Files\\WinCpp\\shell\\wincpp-shell.exe\" --x ") == L"C:\\Program Files\\WinCpp\\shell\\wincpp-shell.exe");
+    CHECK(shell_program(L"C:\\PROGRA~1\\WinCpp\\shell\\wincpp-shell.exe") == L"C:\\PROGRA~1\\WinCpp\\shell\\wincpp-shell.exe");
+    CHECK(shell_program(L"C:\\Program Files\\WinCpp\\shell\\wincpp-shell.EXE -k") == L"C:\\Program Files\\WinCpp\\shell\\wincpp-shell.EXE"); // not quoted, with spaces
+    CHECK(shell_program(L"explorer.exe, C:\\more.exe") == L"explorer.exe");
+    CHECK(shell_program(L"cmd /k") == L"cmd");
+    CHECK(shell_program(L"").empty());
+}
+
+TEST_CASE("the programs of a sign-in are started once, by the start Windows made", "[desktop][shell]") {
+    CHECK(signin_start(false, std::wstring_view(L"userinit.exe")));
+    CHECK(signin_start(false, std::wstring_view(L"UserInit.EXE")));
+    CHECK(signin_start(false, std::nullopt)); // userinit is gone a moment after it started the shell
+    CHECK(signin_start(false, std::wstring_view(L"winlogon.exe"))); // started again before it got that far
+    CHECK(!signin_start(true, std::wstring_view(L"winlogon.exe"))); // started again after a crash
+    CHECK(!signin_start(true, std::nullopt));
+    CHECK(!signin_start(false, std::wstring_view(L"WinCpp.exe"))); // the installer, in the middle of a session
+    CHECK(!signin_start(false, std::wstring_view(L"explorer.exe")));
+}
+
+TEST_CASE("startup programs: what Task Manager switched off stays off, and nothing starts twice", "[desktop][shell]") {
+    const std::uint8_t on[] = {2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, off[] = {3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8}, on6[] = {6, 0, 0, 0}, off7[] = {7};
+    CHECK(!startup_off(on));
+    CHECK(startup_off(off));
+    CHECK(!startup_off(on6));
+    CHECK(startup_off(off7));
+    CHECK(!startup_off({})); // never switched: on
+
+    std::vector<std::wstring> seen;
+    const std::vector<std::wstring> switched{L"onedrive", L"Old.lnk"};
+    const auto first = startup_wanted({{L"OneDrive", L"\"C:\\one.exe\" /background"}, {L"Chat", L"C:\\chat.exe"}, {L"Empty", L""}, {L"Chat2", L"c:\\CHAT.exe"}}, switched, seen);
+    REQUIRE(first.size() == 1);
+    CHECK(first[0] == StartEntry{L"Chat", L"C:\\chat.exe"});
+    // the 32-bit list names the same program again
+    const auto second = startup_wanted({{L"Chat", L"C:\\chat.exe"}, {L"Mail", L"C:\\mail.exe"}}, {}, seen);
+    REQUIRE(second.size() == 1);
+    CHECK(second[0].name == L"Mail");
+    const auto folder = startup_wanted({{L"old.LNK", L"C:\\s\\old.LNK"}, {L"New.lnk", L"C:\\s\\New.lnk"}}, switched, seen);
+    REQUIRE(folder.size() == 1);
+    CHECK(folder[0].name == L"New.lnk");
+    CHECK(seen.size() == 3);
+}
+
+TEST_CASE("a taskbar or desktop that went away is started again a few times, then Explorer", "[desktop][shell]") {
+    CHECK(may_restart(0));
+    CHECK(may_restart(kShellRestarts - 1));
+    CHECK(!may_restart(kShellRestarts));
+}

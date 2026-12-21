@@ -265,6 +265,56 @@ Result<void> create_system_logon(const AtLogon& spec) {
     return {};
 }
 
+Result<void> create_user_logon(const AtLogon& spec) {
+    const std::size_t slash = spec.path.rfind(L'\\');
+    if (slash == std::wstring::npos || slash + 1 >= spec.path.size()) {
+        return failed(spec.path, E_INVALIDARG);
+    }
+    const ComScope com;
+    wil::com_ptr_nothrow<ITaskService> service;
+    wil::com_ptr_nothrow<ITaskFolder> root, folder;
+    wil::com_ptr_nothrow<ITaskDefinition> definition;
+    wil::com_ptr_nothrow<IPrincipal> principal;
+    wil::com_ptr_nothrow<ITaskSettings> settings;
+    wil::com_ptr_nothrow<ITriggerCollection> triggers;
+    wil::com_ptr_nothrow<ITrigger> trigger;
+    wil::com_ptr_nothrow<IActionCollection> actions;
+    wil::com_ptr_nothrow<IAction> action;
+    wil::com_ptr_nothrow<IExecAction> exec;
+    wil::com_ptr_nothrow<IRegisteredTask> registered;
+    const wil::unique_bstr no_limit = bstr(L"PT0S"), users_sid = bstr(L"S-1-5-32-545"), exe = bstr(spec.exe), arguments = bstr(spec.arguments);
+    const wil::unique_bstr parent = bstr(slash == 0 ? std::wstring_view(L"\\") : std::wstring_view(spec.path).substr(0, slash));
+    const wil::unique_bstr name = bstr(std::wstring_view(spec.path).substr(slash + 1));
+    const wil::unique_variant none, sddl = variant(L"");
+
+    HRESULT hr = connect(service, root);
+    if (SUCCEEDED(hr) && slash != 0) {
+        hr = root->CreateFolder(parent.get(), sddl, &folder);
+        if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
+            hr = service->GetFolder(parent.get(), &folder);
+        }
+    } else if (SUCCEEDED(hr)) {
+        folder = root;
+    }
+    const bool ok = SUCCEEDED(hr) && SUCCEEDED(hr = service->NewTask(0, &definition)) &&
+        SUCCEEDED(hr = definition->get_Principal(&principal)) && SUCCEEDED(hr = principal->put_GroupId(users_sid.get())) &&
+        SUCCEEDED(hr = principal->put_LogonType(TASK_LOGON_GROUP)) && SUCCEEDED(hr = principal->put_RunLevel(TASK_RUNLEVEL_LUA)) &&
+        SUCCEEDED(hr = definition->get_Settings(&settings)) && SUCCEEDED(hr = settings->put_ExecutionTimeLimit(no_limit.get())) &&
+        SUCCEEDED(hr = settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE)) && SUCCEEDED(hr = settings->put_StopIfGoingOnBatteries(VARIANT_FALSE)) &&
+        // one for each user who signs in; 4 is the normal priority, a task's own default (7) is below it and is passed on
+        // to everything the program starts
+        SUCCEEDED(hr = settings->put_MultipleInstances(TASK_INSTANCES_PARALLEL)) && SUCCEEDED(hr = settings->put_Priority(4)) &&
+        SUCCEEDED(hr = definition->get_Triggers(&triggers)) && SUCCEEDED(hr = triggers->Create(TASK_TRIGGER_LOGON, &trigger)) &&
+        SUCCEEDED(hr = definition->get_Actions(&actions)) && SUCCEEDED(hr = actions->Create(TASK_ACTION_EXEC, &action)) &&
+        SUCCEEDED(hr = action->QueryInterface(IID_PPV_ARGS(&exec))) && SUCCEEDED(hr = exec->put_Path(exe.get())) &&
+        SUCCEEDED(hr = exec->put_Arguments(arguments.get())) &&
+        SUCCEEDED(hr = folder->RegisterTaskDefinition(name.get(), definition.get(), TASK_CREATE_OR_UPDATE, none, none, TASK_LOGON_GROUP, sddl, &registered));
+    if (!ok) {
+        return failed(spec.path, hr);
+    }
+    return {};
+}
+
 Result<void> run(std::wstring_view path) {
     const ComScope com;
     wil::com_ptr_nothrow<IRegisteredTask> task;

@@ -23,6 +23,7 @@
 #include <wil/resource.h>
 
 #include <wincpp/config.h>
+#include <wincpp/processes.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
@@ -412,6 +413,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
+    if (const auto code = start_from_task(arguments != nullptr ? arguments : L"")) {
+        return *code; // the sign-in task: the program starts beside it
+    }
     apply_configured_language();
     const std::wstring_view rest = arguments != nullptr ? arguments : L"";
     if (!rest.empty() && rest != L"--stay") {

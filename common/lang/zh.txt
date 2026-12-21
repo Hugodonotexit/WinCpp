@@ -938,8 +938,8 @@ desk_title_whole = WinCpp 桌面
 desk_usage = wincpp-desktop             窗口中的桌面\nwincpp-desktop --desktop   在所有屏幕上用此桌面盖住 Windows 桌面，直到它关闭
 desk_close = 关闭预览
 desk_close_whole = 关闭此桌面并重新显示 Windows 的桌面
-comp_shell = 用 WinCpp 取代资源管理器: 登录时，WinCpp 的任务栏和桌面一出现，就关闭资源管理器的；需要 taskbar 和 desktop 组件
-inst_step_shell = 从下次登录起，WinCpp 的任务栏和桌面显示后就关闭资源管理器的；如果我们的其中一个消失，会重新启动资源管理器。手动恢复: "wincpp-shell --restore"，或 Ctrl+Alt+Del、任务管理器、explorer.exe
+comp_shell = 用 WinCpp 取代资源管理器: 登录时 Windows 把它作为外壳启动，资源管理器的任务栏和桌面根本不会出现；它启动 WinCpp 的任务栏和桌面以及你的启动程序；需要 taskbar 和 desktop 组件
+inst_step_shell = 从下次登录起，Windows 把 WinCpp 作为外壳启动，取代资源管理器 (卸载会恢复原来的值)。它自己启动你的启动程序；如果 WinCpp 的任务栏或桌面无法保持运行，则启动资源管理器。手动恢复: Ctrl+Alt+Del、任务管理器、"wincpp-shell --restore"
 desk_line_up = 重新排列图标
 comp_dock = 任务栏的外观: 长条或悬浮停靠栏，玻璃或纯色
 dock_title = 任务栏外观
@@ -1198,3 +1198,6 @@ tb_input_settings = 语言设置
 comp_switch = Alt+Tab 窗口切换器：显示每个窗口的画面，在资源管理器不是外壳时生效；登录时启动
 switch_title = 窗口切换器
 switch_usage = wincpp-switch   在后台运行：Alt+Tab 显示所有窗口，松开 Alt 后选中的窗口来到前面
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = 创建计划任务 {0}: 每次登录的那一刻以登录用户的权限启动该程序

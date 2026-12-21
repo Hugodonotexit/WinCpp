@@ -362,6 +362,59 @@ bool must_restore(bool explorer_is_shell, int missing_checks) noexcept {
     return !explorer_is_shell && missing_checks >= kMissingChecks;
 }
 
+std::wstring shell_program(std::wstring_view value) {
+    const auto trim = [](std::wstring_view& text) {
+        while (!text.empty() && (text.front() == L' ' || text.front() == L'\t')) {
+            text.remove_prefix(1);
+        }
+        while (!text.empty() && (text.back() == L' ' || text.back() == L'\t')) {
+            text.remove_suffix(1);
+        }
+    };
+    trim(value);
+    if (!value.empty() && value.front() == L'"') {
+        value.remove_prefix(1);
+        return std::wstring(value.substr(0, value.find(L'"')));
+    }
+    value = value.substr(0, value.find(L','));
+    std::wstring lower(value);
+    for (wchar_t& c : lower) {
+        c = c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c + 32) : c;
+    }
+    if (const std::size_t exe = lower.find(L".exe"); exe != std::wstring::npos) {
+        value = value.substr(0, exe + 4);
+    } else {
+        value = value.substr(0, value.find(L' '));
+    }
+    trim(value);
+    return std::wstring(value);
+}
+
+bool signin_start(bool marked, std::optional<std::wstring_view> parent) noexcept {
+    return !marked && (!parent || iequals(*parent, L"userinit.exe") || iequals(*parent, L"winlogon.exe"));
+}
+
+bool startup_off(std::span<const std::uint8_t> approved) noexcept {
+    return !approved.empty() && (approved.front() & 1) != 0;
+}
+
+std::vector<StartEntry> startup_wanted(std::vector<StartEntry> entries, std::span<const std::wstring> off, std::vector<std::wstring>& seen) {
+    std::vector<StartEntry> wanted;
+    for (StartEntry& entry : entries) {
+        const auto same = [](std::wstring_view a) { return [a](const std::wstring& b) { return iequals(a, b); }; };
+        if (entry.command.empty() || std::any_of(off.begin(), off.end(), same(entry.name)) || std::any_of(seen.begin(), seen.end(), same(entry.command))) {
+            continue;
+        }
+        seen.push_back(entry.command);
+        wanted.push_back(std::move(entry));
+    }
+    return wanted;
+}
+
+bool may_restart(int restarts) noexcept {
+    return restarts < kShellRestarts;
+}
+
 std::optional<unsigned long> guarded_process(std::wstring_view arguments) noexcept {
     constexpr std::wstring_view kGuard = L"--guard ";
     if (!arguments.starts_with(kGuard)) {

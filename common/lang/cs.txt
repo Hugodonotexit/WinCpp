@@ -938,8 +938,8 @@ desk_title_whole = Plocha WinCpp
 desk_usage = wincpp-desktop             plocha v okně\nwincpp-desktop --desktop   zakryje plochu Windows na všech obrazovkách touto, dokud se nezavře
 desk_close = Zavřít náhled
 desk_close_whole = Zavřít tuto plochu a znovu zobrazit plochu Windows
-comp_shell = WinCpp místo Průzkumníka: při přihlášení se hlavní panel a plocha Průzkumníka ukončí, jakmile jsou ty z WinCpp na místě; potřebuje součásti taskbar a desktop
-inst_step_shell = od příštího přihlášení se hlavní panel a plocha Průzkumníka ukončí, jakmile jsou ty z WinCpp na obrazovce; kdyby některá z našich zmizela, Průzkumník se spustí znovu. Ručně ho vrátí "wincpp-shell --restore" nebo Ctrl+Alt+Del, Správce úloh, explorer.exe
+comp_shell = WinCpp místo Průzkumníka: Windows ho při přihlášení spustí jako prostředí, takže hlavní panel a plocha Průzkumníka se vůbec neobjeví; spustí hlavní panel a plochu WinCpp a vaše programy po spuštění; potřebuje komponenty taskbar a desktop
+inst_step_shell = od příštího přihlášení Windows spouští WinCpp jako prostředí místo Průzkumníka (odinstalace vrátí původní hodnotu). Programy po spuštění spouští sám, a Průzkumníka, pokud hlavní panel nebo plocha WinCpp nevydrží běžet. Ručně: Ctrl+Alt+Del, Správce úloh, "wincpp-shell --restore"
 desk_line_up = Znovu zarovnat ikony
 comp_dock = vzhled hlavního panelu: panel nebo plovoucí dok, sklo nebo plná barva
 dock_title = Vzhled hlavního panelu
@@ -1198,3 +1198,6 @@ tb_input_settings = Nastavení jazyka
 comp_switch = přepínač oken na Alt+Tab s náhledem každého okna, kde Průzkumník není shellem; spouští se při přihlášení
 switch_title = Přepínač oken
 switch_usage = wincpp-switch   zůstává na pozadí: Alt+Tab ukáže všechna okna, po puštění klávesy Alt se označené okno dostane dopředu
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = vytvořit naplánovanou úlohu {0}: spustí program v okamžiku každého přihlášení, s právy přihlašovaného uživatele

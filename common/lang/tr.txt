@@ -938,8 +938,8 @@ desk_title_whole = WinCpp masaüstü
 desk_usage = wincpp-desktop             pencere içinde masaüstü\nwincpp-desktop --desktop   kapatılana kadar her ekranda Windows masaüstünü bununla örter
 desk_close = Önizlemeyi kapat
 desk_close_whole = Bu masaüstünü kapat ve Windows'unkini yeniden göster
-comp_shell = Gezgin yerine WinCpp: oturum açılırken WinCpp görev çubuğu ve masaüstü hazır olur olmaz Gezgin'inkiler kapatılır; taskbar ve desktop bileşenleri gerekir
-inst_step_shell = bir sonraki oturum açılışından itibaren WinCpp'ninkiler ekrana geldiğinde Gezgin'in görev çubuğu ve masaüstü kapatılır; bizimkilerden biri kaybolursa Gezgin yeniden başlatılır. "wincpp-shell --restore" ya da Ctrl+Alt+Del, Görev Yöneticisi, explorer.exe onu elle geri getirir
+comp_shell = Gezgin yerine WinCpp: Windows onu oturum açılışında kabuk olarak başlatır, böylece Gezgin'in görev çubuğu ve masaüstü hiç gelmez; WinCpp görev çubuğunu ve masaüstünü ve başlangıç programlarınızı başlatır; taskbar ve desktop bileşenleri gerekir
+inst_step_shell = bir sonraki oturum açılışından itibaren Windows, Gezgin yerine WinCpp'yi kabuk olarak başlatır (kaldırma eski değeri geri koyar). Başlangıç programlarınızı kendisi başlatır; WinCpp görev çubuğu veya masaüstü ayakta kalmazsa Gezgin'i başlatır. Elle: Ctrl+Alt+Del, Görev Yöneticisi, "wincpp-shell --restore"
 desk_line_up = Simgeleri yeniden hizala
 comp_dock = görev çubuğunun görünümü: çubuk ya da yüzen dock, cam ya da düz
 dock_title = Görev çubuğu görünümü
@@ -1198,3 +1198,6 @@ tb_input_settings = Dil ayarları
 comp_switch = Alt+Tab pencere değiştirici: her pencerenin resmiyle, Explorer kabuk olmadığında çalışır; oturum açılırken başlar
 switch_title = Pencere değiştirici
 switch_usage = wincpp-switch   arka planda kalır: Alt+Tab her pencereyi gösterir, Alt bırakılınca işaretli pencere öne gelir
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = {0} zamanlanmış görevini oluştur: programı her oturum açılışı anında, oturum açan kullanıcının haklarıyla başlatır

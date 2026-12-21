@@ -26,6 +26,7 @@
 #include <wincpp/config.h>
 #include <wincpp/content.h>
 #include <wincpp/files.h>
+#include <wincpp/processes.h>
 #include <wincpp/index.h>
 #include <wincpp/pipe.h>
 #include <wincpp/registry.h>
@@ -919,6 +920,9 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
     if (const auto done = search::serve_filter()) {
         return *done; // this process only reads one document for another
+    }
+    if (const auto code = start_from_task(arguments != nullptr ? arguments : L"")) {
+        return *code; // the sign-in task: the card starts beside it
     }
     apply_configured_language();
     std::wstring_view rest = arguments != nullptr ? arguments : L"";

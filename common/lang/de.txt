@@ -938,8 +938,8 @@ desk_title_whole = WinCpp-Desktop
 desk_usage = wincpp-desktop             der Desktop in einem Fenster\nwincpp-desktop --desktop   überdeckt den Windows-Desktop auf jedem Bildschirm, bis er geschlossen wird
 desk_close = Die Vorschau schließen
 desk_close_whole = Diesen Desktop schließen und wieder den Windows-Desktop zeigen
-comp_shell = WinCpp anstelle des Explorers: Bei der Anmeldung werden Taskleiste und Desktop des Explorers beendet, sobald die von WinCpp stehen; braucht die Komponenten taskbar und desktop
-inst_step_shell = ab der nächsten Anmeldung werden Taskleiste und Desktop des Explorers beendet, sobald die von WinCpp auf dem Bildschirm sind; fällt eines von unseren aus, wird der Explorer wieder gestartet. "wincpp-shell --restore" oder Strg+Alt+Entf, Task-Manager, explorer.exe bringen ihn von Hand zurück
+comp_shell = WinCpp anstelle des Explorers: Windows startet es bei der Anmeldung als Shell, Taskleiste und Desktop des Explorers erscheinen gar nicht erst; es startet Taskleiste und Desktop von WinCpp und Ihre Autostart-Programme; braucht die Komponenten taskbar und desktop
+inst_step_shell = ab der nächsten Anmeldung startet Windows WinCpp als Shell anstelle des Explorers (die Deinstallation setzt den alten Wert zurück). Es startet Ihre Autostart-Programme selbst, und den Explorer, wenn Taskleiste oder Desktop von WinCpp nicht oben bleiben. Von Hand: Strg+Alt+Entf, Task-Manager, "wincpp-shell --restore"
 desk_line_up = Die Symbole neu anordnen
 comp_dock = das Aussehen der Taskleiste: Leiste oder schwebendes Dock, Glas oder deckend
 dock_title = Aussehen der Taskleiste
@@ -1198,3 +1198,6 @@ tb_input_settings = Spracheinstellungen
 comp_switch = Fensterumschalter auf Alt+Tab mit einem Bild jedes Fensters, wo der Explorer nicht die Shell ist; startet bei der Anmeldung
 switch_title = Fensterumschalter
 switch_usage = wincpp-switch   bleibt im Hintergrund: Alt+Tab zeigt jedes Fenster, beim Loslassen von Alt kommt das markierte nach vorn
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = die geplante Aufgabe {0} anlegen: startet das Programm im Augenblick jeder Anmeldung, mit den Rechten des Benutzers, der sich anmeldet

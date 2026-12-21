@@ -938,8 +938,8 @@ desk_title_whole = Área de trabalho do WinCpp
 desk_usage = wincpp-desktop             a área de trabalho em uma janela\nwincpp-desktop --desktop   cobre a área de trabalho do Windows em todas as telas com esta até ser fechada
 desk_close = Fechar a prévia
 desk_close_whole = Fechar esta área de trabalho e mostrar de novo a do Windows
-comp_shell = WinCpp no lugar do Explorador: na entrada, assim que a barra de tarefas e a área de trabalho do WinCpp estão prontas, as do Explorador são encerradas; precisa dos componentes taskbar e desktop
-inst_step_shell = a partir da próxima entrada a barra de tarefas e a área de trabalho do Explorador são encerradas quando as do WinCpp estão na tela; se uma das nossas sumir, o Explorador é iniciado de novo. "wincpp-shell --restore" ou Ctrl+Alt+Del, Gerenciador de Tarefas, explorer.exe o trazem de volta à mão
+comp_shell = WinCpp em vez do Explorador: o Windows inicia-o como shell ao entrar, pelo que a barra de tarefas e o ambiente de trabalho do Explorador nunca chegam a aparecer; inicia a barra de tarefas e o ambiente de trabalho do WinCpp e os seus programas de arranque; precisa dos componentes taskbar e desktop
+inst_step_shell = a partir da próxima entrada o Windows inicia o WinCpp como shell em vez do Explorador (a desinstalação repõe o valor antigo). Inicia ele próprio os seus programas de arranque, e o Explorador se a barra de tarefas ou o ambiente de trabalho do WinCpp não se mantiverem. À mão: Ctrl+Alt+Del, Gestor de Tarefas, "wincpp-shell --restore"
 desk_line_up = Alinhar os ícones de novo
 comp_dock = a aparência da barra de tarefas: barra ou dock flutuante, vidro ou sólida
 dock_title = Aparência da barra de tarefas
@@ -1198,3 +1198,6 @@ tb_input_settings = Configurações de idioma
 comp_switch = alternador de janelas em Alt+Tab com uma imagem de cada janela, onde o Explorer não é o shell; inicia ao entrar
 switch_title = Alternador de janelas
 switch_usage = wincpp-switch   fica em segundo plano: Alt+Tab mostra todas as janelas, ao soltar Alt a marcada vem para a frente
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = criar a tarefa agendada {0}: inicia o programa no momento de cada entrada, com os direitos do utilizador que entra

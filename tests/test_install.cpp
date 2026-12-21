@@ -25,7 +25,7 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
@@ -258,67 +258,56 @@ TEST_CASE("uninstalling settings gives back the menu entries it switched off, an
     REQUIRE(reg_delete_tree(layout.blocked_menu));
 }
 
-TEST_CASE("the search card starts at sign-in while it is installed, and only then", "[install][system]") {
-    Sandbox box;
-    const Component& launcher = *find_component(L"launcher");
-    const std::wstring run = box.layout.run_key;
-    REQUIRE(install(launcher, box.layout));
-    const auto value = reg_read(run, Layout::kLauncherRun);
-    REQUIRE(value);
-    REQUIRE(value.value());
-    CHECK(reg_as_string(*value.value()) == L"\"" + box.layout.target(launcher).native() + L"\"");
-    REQUIRE(install(launcher, box.layout)); // an update keeps it
-    REQUIRE(install(*find_component(L"calc"), box.layout));
-    CHECK(reg_value_names(run).value().size() == 1); // no other component starts by itself
-    REQUIRE(uninstall(launcher, box.layout));
-    CHECK(!reg_read(run, Layout::kLauncherRun).value());
-    REQUIRE(uninstall(*find_component(L"calc"), box.layout));
-}
-
-TEST_CASE("the clipboard history, window snapping and the window switcher start at sign-in while they are installed", "[install][system]") {
+TEST_CASE("the programs that wait in the background are started by a task, and an older version's start-up entry goes", "[install][system]") {
     Sandbox box;
     const std::wstring run = box.layout.run_key;
-    const std::pair<std::wstring_view, const wchar_t*> all[] = {{L"clip", Layout::kClipRun}, {L"snap", Layout::kSnapRun}, {L"switch", Layout::kSwitchRun}};
-    for (const auto& [id, name] : all) {
-        const Component& c = *find_component(id);
+    struct One {
+        std::wstring_view id;
+        const wchar_t* old_value;
+        const wchar_t* task;
+        std::wstring_view options;
+    };
+    const One all[] = {{L"launcher", Layout::kLauncherRun, Layout::kLauncherTask, L""}, {L"clip", Layout::kClipRun, Layout::kClipTask, L""}, {L"snap", Layout::kSnapRun, Layout::kSnapTask, L""},
+        {L"switch", Layout::kSwitchRun, Layout::kSwitchTask, L""}, {L"taskbar", Layout::kTaskbarRun, Layout::kTaskbarTask, L" --replace"}};
+    for (const One& one : all) {
+        const Component& c = *find_component(one.id);
+        // what versions up to 0.2.1 wrote
+        REQUIRE(reg_write(run, one.old_value, reg_sz(L"\"" + box.layout.target(c).native() + L"\"" + std::wstring(one.options))));
         REQUIRE(install(c, box.layout));
-        const auto value = reg_read(run, name);
-        REQUIRE(value);
-        REQUIRE(value.value());
-        CHECK(reg_as_string(*value.value()) == L"\"" + box.layout.target(c).native() + L"\"");
-        CHECK(plan(c, box.layout).back().find(name) != std::wstring::npos);
+        CHECK(!reg_read(run, one.old_value).value());
+        const auto steps = plan(c, box.layout);
+        CHECK(std::any_of(steps.begin(), steps.end(), [&](const std::wstring& step) { return step.find(one.task) != std::wstring::npos; }));
+        CHECK(std::none_of(steps.begin(), steps.end(), [&](const std::wstring& step) { return step.find(one.old_value) != std::wstring::npos; }));
     }
-    CHECK(reg_value_names(run).value().size() == 3);
-    // the panel and the screenshot tool are started by the taskbar and by a key: nothing at sign-in
+    // nothing of ours stands in the list of startup programs, and the task is made on the real system only
     REQUIRE(install(*find_component(L"panel"), box.layout));
     REQUIRE(install(*find_component(L"snip"), box.layout));
-    CHECK(reg_value_names(run).value().size() == 3);
-    for (const std::wstring_view id : {L"clip", L"snap", L"switch", L"panel", L"snip"}) {
+    CHECK(reg_value_names(run).value().empty());
+    for (const std::wstring_view id : {L"launcher", L"clip", L"snap", L"switch", L"taskbar", L"panel", L"snip"}) {
         REQUIRE(uninstall(*find_component(id), box.layout));
     }
-    CHECK(!reg_read(run, Layout::kClipRun).value());
-    CHECK(!reg_read(run, Layout::kSnapRun).value());
-    CHECK(!reg_read(run, Layout::kSwitchRun).value());
+    CHECK(reg_value_names(run).value().empty());
 }
 
-TEST_CASE("another program's start-up entry of the same name comes back on uninstall", "[install][system]") {
+TEST_CASE("another program's start-up entry under one of our names is left alone", "[install][system]") {
     Sandbox box;
     const Component& launcher = *find_component(L"launcher");
     REQUIRE(reg_write(box.layout.run_key, Layout::kLauncherRun, reg_sz(L"C:\\other.exe")));
     REQUIRE(install(launcher, box.layout));
+    CHECK(reg_as_string(*reg_read(box.layout.run_key, Layout::kLauncherRun).value()) == L"C:\\other.exe");
     REQUIRE(uninstall(launcher, box.layout));
     CHECK(reg_as_string(*reg_read(box.layout.run_key, Layout::kLauncherRun).value()) == L"C:\\other.exe");
     REQUIRE(reg_delete_value(box.layout.run_key, Layout::kLauncherRun));
 }
 
-TEST_CASE("the plan names the task of the index server and the start-up entry of the card", "[install]") {
+TEST_CASE("the plan names the task of the index server and the task of the card", "[install]") {
     Sandbox box;
     const auto search = plan(*find_component(L"search"), box.layout);
     CHECK(search.size() == 4);
     CHECK(search.back().find(L"\\WinCpp\\Search index") != std::wstring::npos);
     const auto launcher = plan(*find_component(L"launcher"), box.layout);
     CHECK(launcher.size() == 5);
-    CHECK(launcher[3].find(L"WinCppLauncher") != std::wstring::npos);
+    CHECK(launcher[3].find(Layout::kLauncherTask) != std::wstring::npos);
     // in a test layout the task is not made: installing search changes files and its own key only
     REQUIRE(install(*find_component(L"search"), box.layout));
     REQUIRE(uninstall(*find_component(L"search"), box.layout));
@@ -348,36 +337,42 @@ TEST_CASE("a key's values and subkeys are listed; a missing key has none", "[reg
     REQUIRE(reg_delete_tree(key));
 }
 
-TEST_CASE("the shell component is started at sign-in and changes nothing else", "[install]") {
+TEST_CASE("the shell component names itself as the shell Windows starts, and uninstall names the old one again", "[install]") {
     Sandbox box;
     const Component& shell = *find_component(L"shell");
+    const std::wstring winlogon = box.layout.winlogon_key;
+    REQUIRE(reg_write(winlogon, L"Shell", reg_sz(L"explorer.exe")));
+    REQUIRE(reg_write(box.layout.run_key, Layout::kShellRun, reg_sz(L"\"" + box.layout.target(shell).native() + L"\""))); // of a version up to 0.2.1
     REQUIRE(install(shell, box.layout));
-    const auto run = reg_read(box.layout.run_key, Layout::kShellRun);
-    REQUIRE(run);
-    REQUIRE(run.value());
-    CHECK(reg_as_string(*run.value()) == L"\"" + box.layout.target(shell).native() + L"\"");
-    CHECK(reg_value_names(box.layout.run_key).value().size() == 1);
-    REQUIRE(uninstall(shell, box.layout));
-    const auto gone = reg_read(box.layout.run_key, Layout::kShellRun);
-    REQUIRE(gone);
-    CHECK(!gone.value());
-    // Windows' rule for a crashed shell is not among the steps
+    const auto named = reg_read(winlogon, L"Shell");
+    REQUIRE(named);
+    REQUIRE(named.value());
+    const std::wstring value = *reg_as_string(*named.value());
+    CHECK(value == shell_command(box.layout.target(shell)));
+    CHECK(value.front() != L'"'); // Windows takes the value as it stands
+    std::error_code ec;
+    CHECK(std::filesystem::equivalent(value, box.layout.target(shell), ec)); // short or long, it is that file
+    CHECK(reg_value_names(box.layout.run_key).value().empty());
     const auto steps = plan(shell, box.layout);
-    CHECK(std::none_of(steps.begin(), steps.end(), [](const std::wstring& step) { return step.find(L"Winlogon") != std::wstring::npos; }));
-}
+    CHECK(std::any_of(steps.begin(), steps.end(), [](const std::wstring& step) { return step.find(L"Winlogon\\Shell") != std::wstring::npos; }));
 
-TEST_CASE("the taskbar is started at sign-in, and uninstall takes that back", "[install]") {
-    Sandbox box;
-    const Component& bar = *find_component(L"taskbar");
-    REQUIRE(install(bar, box.layout));
-    const auto value = reg_read(box.layout.run_key, Layout::kTaskbarRun);
-    REQUIRE(value);
-    REQUIRE(value.value());
-    CHECK(reg_as_string(*value.value()) == L"\"" + box.layout.target(bar).native() + L"\" --replace");
-    REQUIRE(uninstall(bar, box.layout));
-    const auto gone = reg_read(box.layout.run_key, Layout::kTaskbarRun);
-    REQUIRE(gone);
-    CHECK(!gone.value());
+    // an update swaps files only: the new installer brings an older install's entries up to date, and leaves
+    // current ones alone
+    const std::wstring old_start = L"\"" + box.layout.target(shell).native() + L"\"";
+    REQUIRE(reg_write(winlogon, L"Shell", reg_sz(L"explorer.exe")));
+    REQUIRE(reg_write(box.layout.run_key, Layout::kShellRun, reg_sz(old_start)));
+    refresh_starts(box.layout);
+    CHECK(*reg_as_string(*reg_read(winlogon, L"Shell").value()) == value);
+    CHECK(reg_read(box.layout.run_key, Layout::kShellRun).value()); // still what starts it in this session
+    refresh_starts(box.layout);
+    CHECK(*reg_as_string(*reg_read(winlogon, L"Shell").value()) == value);
+    CHECK(!reg_read(box.layout.run_key, Layout::kShellRun).value()); // a sign-in later it goes
+
+    REQUIRE(uninstall(shell, box.layout));
+    CHECK(*reg_as_string(*reg_read(winlogon, L"Shell").value()) == L"explorer.exe");
+    refresh_starts(box.layout); // not installed: nothing is written
+    CHECK(*reg_as_string(*reg_read(winlogon, L"Shell").value()) == L"explorer.exe");
+    REQUIRE(reg_delete_value(winlogon, L"Shell"));
 }
 
 TEST_CASE("unpacking a carried program that is not there is an error, not a silent miss", "[install]") {

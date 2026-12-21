@@ -942,8 +942,8 @@ desk_title_whole = WinCpp desktop
 desk_usage = wincpp-desktop             the desktop in a window\nwincpp-desktop --desktop   covers the Windows desktop on every screen with this one until it is closed
 desk_close = Close the preview
 desk_close_whole = Close this desktop and show the Windows desktop again
-comp_shell = WinCpp in place of Explorer: at sign-in, once the WinCpp taskbar and desktop are up, Explorer's are ended; needs the taskbar and desktop components
-inst_step_shell = from the next sign-in on Explorer's taskbar and desktop are ended once the WinCpp ones are on screen; if either of ours goes away, Explorer is started again. "wincpp-shell --restore" or Ctrl+Alt+Del, Task Manager, explorer.exe bring it back by hand
+comp_shell = WinCpp in place of Explorer: Windows starts it as the shell at sign-in, so Explorer's taskbar and desktop never come up; it starts the WinCpp taskbar and desktop and your startup programs; needs the taskbar and desktop components
+inst_step_shell = from the next sign-in on Windows starts WinCpp as the shell in place of Explorer (uninstall puts the old value back). It starts your startup programs itself, and Explorer if the WinCpp taskbar or desktop will not stay up. By hand: Ctrl+Alt+Del, Task Manager, "wincpp-shell --restore"
 desk_line_up = Line the icons up again
 comp_dock = the taskbar's look: a bar or a floating dock, glass or solid
 dock_title = Taskbar look
@@ -1202,3 +1202,6 @@ tb_input_settings = Language settings
 comp_switch = window switcher on Alt+Tab with a picture of every window, where Explorer is not the shell; started at sign-in
 switch_title = Window switcher
 switch_usage = wincpp-switch   stays in the background: Alt+Tab shows every window, letting go of Alt brings the marked one forward
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = create the scheduled task {0}: starts the program at the moment of every sign-in, with the rights of the user who signs in

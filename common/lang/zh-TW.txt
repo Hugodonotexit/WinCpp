@@ -938,8 +938,8 @@ desk_title_whole = WinCpp 桌面
 desk_usage = wincpp-desktop             視窗中的桌面\nwincpp-desktop --desktop   在所有螢幕上用此桌面蓋住 Windows 桌面，直到它關閉
 desk_close = 關閉預覽
 desk_close_whole = 關閉此桌面並重新顯示 Windows 的桌面
-comp_shell = 用 WinCpp 取代檔案總管: 登入時，WinCpp 的工作列和桌面一出現，就關閉檔案總管的；需要 taskbar 和 desktop 元件
-inst_step_shell = 從下次登入起，WinCpp 的工作列和桌面顯示後就關閉檔案總管的；如果我們的其中一個消失，會重新啟動檔案總管。手動恢復: "wincpp-shell --restore"，或 Ctrl+Alt+Del、工作管理員、explorer.exe
+comp_shell = 以 WinCpp 取代檔案總管: 登入時 Windows 把它當作殼層啟動，檔案總管的工作列和桌面根本不會出現；它會啟動 WinCpp 的工作列和桌面以及你的啟動程式；需要 taskbar 和 desktop 元件
+inst_step_shell = 從下次登入起，Windows 把 WinCpp 當作殼層啟動，取代檔案總管 (解除安裝會還原原本的值)。它會自行啟動你的啟動程式；如果 WinCpp 的工作列或桌面無法維持執行，則啟動檔案總管。手動還原: Ctrl+Alt+Del、工作管理員、"wincpp-shell --restore"
 desk_line_up = 重新排列圖示
 comp_dock = 工作列的外觀: 長條或浮動 Dock，玻璃或純色
 dock_title = 工作列外觀
@@ -1198,3 +1198,6 @@ tb_input_settings = 語言設定
 comp_switch = Alt+Tab 視窗切換器：顯示每個視窗的畫面，在檔案總管不是殼層時生效；登入時啟動
 switch_title = 視窗切換器
 switch_usage = wincpp-switch   在背景執行：Alt+Tab 顯示所有視窗，放開 Alt 後選取的視窗來到前面
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = 建立排定的工作 {0}: 每次登入的那一刻以登入使用者的權限啟動該程式

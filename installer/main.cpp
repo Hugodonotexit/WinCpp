@@ -70,6 +70,11 @@ int wmain(int argc, wchar_t** argv) {
             error_line(t(Text::inst_need_admin));
             return 3;
         }
+        if (!check_only) {
+            // an update swaps files only: what an earlier version wrote to start its programs at sign-in is
+            // brought to what this one writes, once, by the first run of the new installer
+            installer::refresh_starts(layout);
+        }
         const auto done = update::run(update::built_in(), layout.root, check_only);
         if (!done) {
             error_line(done.error().message);

@@ -137,4 +137,31 @@ inline constexpr int kShellWaitSeconds = 30, kMissingChecks = 3;
 /// The id; nothing for anything else.
 std::optional<unsigned long> guarded_process(std::wstring_view arguments) noexcept;
 
+// ---- as the shell Windows starts at sign-in ----
+
+/// The program a Winlogon "Shell" value starts: without quotes and options, and only the first where commas
+/// separate several. A path with spaces need not be quoted there: it then ends with its ".exe".
+std::wstring shell_program(std::wstring_view value);
+/// Whether this start of the shell is the one of a sign-in, where the programs Explorer would start are still to be
+/// started: Windows starts its shell from userinit.exe, which is gone a moment later, and after a crash from
+/// winlogon.exe. `marked`: an earlier start in this session has been there. `parent`: the exe name of the process
+/// that started this one, nothing when it runs no more.
+bool signin_start(bool marked, std::optional<std::wstring_view> parent) noexcept;
+/// Task Manager's switch for a startup program, as it lies under "StartupApproved": off when the first byte is odd
+/// (03, 07); on for 02, 06 and where there is no value.
+bool startup_off(std::span<const std::uint8_t> approved) noexcept;
+struct StartEntry {
+    std::wstring name;    // the registry value's name, or the file's name in a Startup folder
+    std::wstring command; // the command line, or the file's whole path
+    bool operator==(const StartEntry&) const = default;
+};
+/// The entries of one list that are to be started: not those whose name (any case) is in `off`, none without a
+/// command, and no command (any case) twice, also not across lists: `seen` carries them from call to call. The same
+/// program stands in the 64-bit and the 32-bit list at times.
+std::vector<StartEntry> startup_wanted(std::vector<StartEntry> entries, std::span<const std::wstring> off, std::vector<std::wstring>& seen);
+/// The shell starts a taskbar or desktop of ours that went away again, this often between two calm stretches;
+/// after that the session goes to Explorer.
+inline constexpr int kShellRestarts = 5;
+bool may_restart(int restarts) noexcept;
+
 } // namespace wincpp::desktop

@@ -938,8 +938,8 @@ desk_title_whole = Bureau WinCpp
 desk_usage = wincpp-desktop             le bureau dans une fenêtre\nwincpp-desktop --desktop   recouvre le bureau de Windows sur chaque écran jusqu'à sa fermeture
 desk_close = Fermer l'aperçu
 desk_close_whole = Fermer ce bureau et réafficher celui de Windows
-comp_shell = WinCpp à la place de l'Explorateur : à l'ouverture de session, une fois la barre des tâches et le bureau WinCpp en place, ceux de l'Explorateur sont arrêtés ; nécessite les composants taskbar et desktop
-inst_step_shell = dès la prochaine ouverture de session, la barre des tâches et le bureau de l'Explorateur sont arrêtés une fois ceux de WinCpp à l'écran ; si l'un des nôtres disparaît, l'Explorateur est relancé. "wincpp-shell --restore" ou Ctrl+Alt+Suppr, Gestionnaire des tâches, explorer.exe le ramènent à la main
+comp_shell = WinCpp à la place de l'Explorateur : Windows le démarre comme shell à l'ouverture de session, la barre des tâches et le bureau de l'Explorateur n'apparaissent donc jamais ; il démarre la barre des tâches et le bureau de WinCpp ainsi que vos programmes de démarrage ; nécessite les composants taskbar et desktop
+inst_step_shell = à partir de la prochaine ouverture de session, Windows démarre WinCpp comme shell à la place de l'Explorateur (la désinstallation remet l'ancienne valeur). Il démarre lui-même vos programmes de démarrage, et l'Explorateur si la barre des tâches ou le bureau de WinCpp ne tiennent pas. À la main : Ctrl+Alt+Suppr, Gestionnaire des tâches, "wincpp-shell --restore"
 desk_line_up = Réaligner les icônes
 comp_dock = l'apparence de la barre des tâches : barre ou dock flottant, verre ou opaque
 dock_title = Apparence de la barre des tâches
@@ -1198,3 +1198,6 @@ tb_input_settings = Paramètres de langue
 comp_switch = sélecteur de fenêtres sur Alt+Tab avec une image de chaque fenêtre, là où l'Explorateur n'est pas le shell ; démarre à l'ouverture de session
 switch_title = Sélecteur de fenêtres
 switch_usage = wincpp-switch   reste en arrière-plan : Alt+Tab montre chaque fenêtre, relâcher Alt amène la fenêtre marquée au premier plan
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = créer la tâche planifiée {0} : démarre le programme au moment de chaque ouverture de session, avec les droits de l'utilisateur qui ouvre la session

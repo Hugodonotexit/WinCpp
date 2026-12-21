@@ -938,8 +938,8 @@ desk_title_whole = Escritorio de WinCpp
 desk_usage = wincpp-desktop             el escritorio en una ventana\nwincpp-desktop --desktop   cubre el escritorio de Windows en todas las pantallas con este hasta que se cierra
 desk_close = Cerrar la vista previa
 desk_close_whole = Cerrar este escritorio y volver a mostrar el de Windows
-comp_shell = WinCpp en lugar del Explorador: al iniciar sesión, cuando la barra de tareas y el escritorio de WinCpp están listos, se cierran los del Explorador; necesita los componentes taskbar y desktop
-inst_step_shell = a partir del próximo inicio de sesión se cierran la barra de tareas y el escritorio del Explorador cuando los de WinCpp están en pantalla; si alguno de los nuestros desaparece, el Explorador se inicia de nuevo. "wincpp-shell --restore" o Ctrl+Alt+Supr, Administrador de tareas, explorer.exe lo devuelven a mano
+comp_shell = WinCpp en lugar del Explorador: Windows lo inicia como shell al iniciar sesión, así que la barra de tareas y el escritorio del Explorador no llegan a aparecer; inicia la barra de tareas y el escritorio de WinCpp y sus programas de inicio; necesita los componentes taskbar y desktop
+inst_step_shell = desde el próximo inicio de sesión Windows inicia WinCpp como shell en lugar del Explorador (la desinstalación devuelve el valor anterior). Inicia él mismo sus programas de inicio, y el Explorador si la barra de tareas o el escritorio de WinCpp no se mantienen. A mano: Ctrl+Alt+Supr, Administrador de tareas, "wincpp-shell --restore"
 desk_line_up = Volver a alinear los iconos
 comp_dock = el aspecto de la barra de tareas: barra o dock flotante, cristal o sólida
 dock_title = Aspecto de la barra de tareas
@@ -1198,3 +1198,6 @@ tb_input_settings = Configuración de idioma
 comp_switch = selector de ventanas en Alt+Tab con una imagen de cada ventana, donde el Explorador no es el shell; se inicia al iniciar sesión
 switch_title = Selector de ventanas
 switch_usage = wincpp-switch   permanece en segundo plano: Alt+Tab muestra todas las ventanas, al soltar Alt la marcada pasa al frente
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = crear la tarea programada {0}: inicia el programa en el momento de cada inicio de sesión, con los derechos del usuario que inicia sesión

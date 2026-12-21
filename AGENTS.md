@@ -26,8 +26,9 @@ These change the live system:
   it only shows its window and Apply changes nothing).
 - `wincpp-installer` or `wincpp-setup` with `install`, `uninstall` or `update` (`list`, `install ... --dry-run`
   and `update --check` change nothing and are fine).
-- `wincpp-taskbar --replace` (hides the Windows taskbar), `wincpp-desktop --desktop`, `wincpp-shell` in any mode
-  (ends Explorer's taskbar and desktop).
+- `wincpp-taskbar --replace`, `--signin` or `--task` (hides the Windows taskbar), `wincpp-desktop --desktop`,
+  `wincpp-shell` in any mode but `--dry-run <file>` (ends Explorer's taskbar and desktop, starts the programs
+  of a sign-in), and `--task` with the launcher, clip, snap or switch (starts it without `--stay`).
 - `wincpp-purge --apply` (no undo), `wincpp-debloat --apply` / `--undo`, `wincpp-settings --nightlight`,
   `wincpp-taskmgr --memwatch`, `wincpp-search --serve`.
 - Any path that writes, deletes, kills, formats or changes a service, device, registry value or startup entry in

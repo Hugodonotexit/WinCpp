@@ -17,7 +17,7 @@ uninstall that first.
 | `taskbar` | `wincpp-taskbar` | Taskbar with Start menu, pinned programs, tray, clock; drawn by the graphics card, optional glass |
 | `dock` | `wincpp-dock` | The taskbar's look: bar or floating dock, glass or solid, tint |
 | `desktop` | `wincpp-desktop` | Desktop icons over a picture or video wallpaper |
-| `shell` | `wincpp-shell` | Starts the two above at sign-in in place of Explorer's, and brings Explorer back if they fail |
+| `shell` | `wincpp-shell` | The shell Windows starts at sign-in in place of Explorer: starts the two above and your startup programs, and brings Explorer back if they fail |
 | `files` | `wincpp-files` | File manager with tabs, Quick access with your own pinned folders, and drives with their free space; deletes go to the Recycle Bin |
 | `taskmgr` | `wincpp-taskmgr` | Task manager: processes, performance, startup, services, rules, and a Boost page |
 | `settings` | `wincpp-settings` | Settings: display, sound, network, Wi-Fi, Bluetooth, power, personalization, updates and more |

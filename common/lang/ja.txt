@@ -938,8 +938,8 @@ desk_title_whole = WinCpp デスクトップ
 desk_usage = wincpp-desktop             ウィンドウの中のデスクトップ\nwincpp-desktop --desktop   閉じるまで、すべての画面で Windows のデスクトップをこのデスクトップで覆います
 desk_close = プレビューを閉じる
 desk_close_whole = このデスクトップを閉じて Windows のデスクトップを再び表示
-comp_shell = エクスプローラーの代わりに WinCpp: サインイン時に WinCpp のタスク バーとデスクトップが表示されしだい、エクスプローラーのものを終了します。taskbar と desktop のコンポーネントが必要です
-inst_step_shell = 次のサインインから、WinCpp のタスク バーとデスクトップが画面に出るとエクスプローラーのものを終了します。こちらのどちらかが消えた場合は、エクスプローラーを再び起動します。手動で戻すには "wincpp-shell --restore"、または Ctrl+Alt+Del、タスク マネージャー、explorer.exe
+comp_shell = エクスプローラーの代わりに WinCpp: サインイン時に Windows がシェルとして起動するため、エクスプローラーのタスク バーとデスクトップは表示されません。WinCpp のタスク バーとデスクトップ、およびスタートアップ プログラムを起動します。taskbar と desktop コンポーネントが必要
+inst_step_shell = 次回のサインインから、Windows はエクスプローラーの代わりに WinCpp をシェルとして起動します (アンインストールで元の値に戻ります)。スタートアップ プログラムは WinCpp が起動し、WinCpp のタスク バーやデスクトップが動き続けない場合はエクスプローラーを起動します。手動: Ctrl+Alt+Del、タスク マネージャー、"wincpp-shell --restore"
 desk_line_up = アイコンを並べ直す
 comp_dock = タスク バーの外観: バーか浮かぶドックか、ガラスか単色か
 dock_title = タスク バーの外観
@@ -1198,3 +1198,6 @@ tb_input_settings = 言語の設定
 comp_switch = Alt+Tab のウィンドウ切り替え。各ウィンドウの画像付き。エクスプローラーがシェルでない場合に働きます。サインイン時に起動
 switch_title = ウィンドウ切り替え
 switch_usage = wincpp-switch   バックグラウンドで動作: Alt+Tab ですべてのウィンドウを表示し、Alt を離すと選んだウィンドウが前面に出ます
+
+# the tasks that start the taskbar and the background programs at the moment of sign-in
+inst_step_signin_task = スケジュールされたタスク {0} を作成: サインインのたびにその瞬間に、サインインするユーザーの権限でプログラムを開始

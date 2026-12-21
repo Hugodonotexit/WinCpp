@@ -185,6 +185,27 @@ Result<Captured> run_captured(const std::filesystem::path& exe, std::wstring_vie
     return out;
 }
 
+std::optional<int> start_from_task(std::wstring_view arguments, std::wstring_view options) {
+    while (!arguments.empty() && (arguments.front() == L' ' || arguments.front() == L'\t')) {
+        arguments.remove_prefix(1);
+    }
+    while (!arguments.empty() && (arguments.back() == L' ' || arguments.back() == L'\t')) {
+        arguments.remove_suffix(1);
+    }
+    if (arguments != L"--task") {
+        return std::nullopt;
+    }
+    const std::wstring exe = exe_path().native();
+    std::wstring line = L"\"" + exe + L"\"";
+    if (!options.empty()) {
+        line += L' ';
+        line += options;
+    }
+    STARTUPINFOW startup = {sizeof(startup)};
+    wil::unique_process_information made;
+    return CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &made) ? 0 : 1;
+}
+
 std::size_t kill_processes(std::wstring_view exe_name) {
     std::size_t ended = 0;
     for (const ProcessInfo& process : list_processes()) {
