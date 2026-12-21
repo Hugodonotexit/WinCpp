@@ -600,7 +600,12 @@ void paint(HWND window, HDC dc, const RECT& r) {
         }
         const RECT cell{spot.x + sx(window, 2), spot.y + sx(window, 2), spot.x + grid.cell_w - sx(window, 2), spot.y + grid.cell_h - sx(window, 2)};
         if (static_cast<int>(i) == g.selected) {
-            veil(dc, cell, 70);
+            const Colour tint = is_macos(current_style()) ? palette().accent : RGB(255, 255, 255);
+            const wil::unique_hbrush brush(CreateSolidBrush(tint));
+            const wil::unique_hpen pen(CreatePen(PS_NULL, 0, tint));
+            const auto old_brush = wil::SelectObject(dc, brush.get());
+            const auto old_pen = wil::SelectObject(dc, pen.get());
+            RoundRect(dc, cell.left, cell.top, cell.right, cell.bottom, sx(window, is_macos(current_style()) ? 10 : 0), sx(window, is_macos(current_style()) ? 10 : 0));
         } else if (static_cast<int>(i) == g.hover) {
             veil(dc, cell, 35);
         }
@@ -677,7 +682,7 @@ void draw_icons(const Surface& surface, gpu::Canvas& canvas) {
         }
         const RECT cell = cell_of(spot);
         if (static_cast<int>(i) == g.selected) {
-            canvas.fill(cell, RGB(255, 255, 255), 70 / 255.0F);
+            canvas.fill(cell, is_macos(current_style()) ? palette().accent : RGB(255, 255, 255), is_macos(current_style()) ? 0.24F : 70 / 255.0F);
         } else if (static_cast<int>(i) == g.hover) {
             canvas.fill(cell, RGB(255, 255, 255), 35 / 255.0F);
         }
