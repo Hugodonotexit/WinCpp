@@ -22,6 +22,7 @@ enum class Style {
     oxid,
     ubuntu,
     macos,
+    xp_luna, // Windows XP's blue Luna theme
 };
 
 std::span<const Style> all_styles() noexcept;
@@ -35,6 +36,8 @@ bool is_square(Style style) noexcept;
 bool is_ubuntu(Style style) noexcept;
 /// The macOS-inspired light glass, graphite and blue style.
 bool is_macos(Style style) noexcept;
+/// Windows XP Luna: blue taskbar, green Start button, Tahoma and blue window captions.
+bool is_xp_luna(Style style) noexcept;
 /// The look of Windows 11: flat surfaces, small corners, a mark of the accent colour on what is chosen.
 bool is_fluent(Style style) noexcept;
 /// How round buttons and cards are, in logical pixels.

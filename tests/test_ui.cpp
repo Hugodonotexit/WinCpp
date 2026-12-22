@@ -19,9 +19,10 @@ TEST_CASE("a style is found by its name, anything else is the normal one", "[ui]
     CHECK(parse_style("") == Style::normal);
     CHECK(parse_style("no such style") == Style::normal);
     CHECK(parse_style("win11") == Style::normal);
-    CHECK(all_styles().size() == 13);
+    CHECK(all_styles().size() == 14);
     CHECK(parse_style("Ubuntu-26.10") == Style::ubuntu);
     CHECK(parse_style("MacOS") == Style::macos);
+    CHECK(parse_style("XP-Luna") == Style::xp_luna);
 }
 
 TEST_CASE("every style's text reads on its background", "[ui]") {
@@ -37,6 +38,10 @@ TEST_CASE("every style's text reads on its background", "[ui]") {
     CHECK(is_square(Style::terminal));
     CHECK_FALSE(is_square(Style::normal));
     CHECK(font_face(Style::win98) == L"Tahoma");
+    CHECK(font_face(Style::xp_luna) == L"Tahoma");
+    CHECK(is_xp_luna(Style::xp_luna));
+    CHECK(is_light(Style::xp_luna));
+    CHECK(palette_of(Style::xp_luna).accent == rgb(49, 106, 197));
     // the Windows 11 look: small corners, and the style a PC gets when its settings file names none
     CHECK(is_fluent(Style::win11_dark));
     CHECK(is_fluent(Style::win11_light));

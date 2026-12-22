@@ -375,7 +375,7 @@ void apply(HWND main) {
     constexpr DWORD kAsWindows = 0xFFFF'FFFFu; // DWMWA_COLOR_DEFAULT
     const DWORD backdrop = mica ? 2u : 1u;     // 38: DWMSBT_MAINWINDOW (Mica), DWMSBT_NONE
     const bool has_mica = titled && SUCCEEDED(DwmSetWindowAttribute(main, 38, &backdrop, sizeof(backdrop))) && mica;
-    const DWORD caption = has_mica ? kAsWindows : GetPropW(main, kStripProp) != nullptr ? strip_colour() : p.bg, caption_text = p.text;
+    const DWORD caption = has_mica ? kAsWindows : GetPropW(main, kStripProp) != nullptr ? strip_colour() : is_xp_luna(current_style()) ? rgb(0, 82, 160) : p.bg, caption_text = is_xp_luna(current_style()) ? rgb(255, 255, 255) : p.text;
     (void)DwmSetWindowAttribute(main, 20, &dark, sizeof(dark));
     (void)DwmSetWindowAttribute(main, 35, &caption, sizeof(caption));
     (void)DwmSetWindowAttribute(main, 36, &caption_text, sizeof(caption_text));

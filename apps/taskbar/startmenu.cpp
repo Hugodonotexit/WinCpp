@@ -89,6 +89,10 @@ bool fluent() {
     return is_fluent(current_style());
 }
 
+bool luna() {
+    return is_xp_luna(current_style());
+}
+
 /// The pinned programs shown: what fits the grid.
 std::size_t pins_shown() {
     return std::min(g.pinned.size(), kPinColumns * kPinRows);
@@ -115,7 +119,7 @@ Parts parts() {
     const int pad = g.pad, row = g.row, foot = r.bottom - pad - row;
     at.find = RECT{pad, pad, r.right - pad, pad + row - px(fluent() ? 8 : 6)};
     // the grid over the list while nothing is typed; the list alone while a program is looked for
-    at.has_grid = fluent() && pins_shown() > 0 && g.box.text.empty();
+    at.has_grid = (fluent() || luna()) && pins_shown() > 0 && g.box.text.empty();
     const int top = pad + row, bottom = std::max<int>(r.bottom - 2 * pad - row, top), taken = at.has_grid ? std::min(pins_height(), bottom - top) : 0;
     at.grid = RECT{pad, top, r.right - pad, top + taken};
     at.list = RECT{pad, top + taken, r.right - pad, bottom};
@@ -587,7 +591,7 @@ void paint(Surface& s, const RECT& r, bool background) {
 
     // the list: only the rows in sight, cut at its edges
     if (at.list.bottom > at.list.top) {
-        const int high = list_row(), icon = px(wide ? 28 : 16);
+        const int high = list_row(), icon = px(wide || luna() ? 28 : 16);
         const Knob knob = list_knob(at);
         const int right = at.list.right - (knob.length > 0 ? px(14) : 0);
         s.clip(at.list);
@@ -972,7 +976,8 @@ void toggle(HWND bar) {
     MONITORINFO screen = {sizeof(screen)};
     GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &screen);
     const bool wide = fluent();
-    const int wanted_width = wide ? kWideWidth : kWidth, wanted_height = wide ? kWideHeight : kHeight;
+    const bool xp = luna();
+    const int wanted_width = wide ? kWideWidth : xp ? 440 : kWidth, wanted_height = wide ? kWideHeight : xp ? 500 : kHeight;
     // Windows 11's menu stands over the middle of the bar, where its start button is
     const tb::Box at = tb::menu_place({bar_rect.left, bar_rect.top, bar_rect.right, bar_rect.bottom},
         {screen.rcMonitor.left, screen.rcMonitor.top, screen.rcMonitor.right, screen.rcMonitor.bottom}, px(wanted_width), px(wanted_height),
@@ -986,7 +991,7 @@ void toggle(HWND bar) {
     round_window(made, wide);
     hook_theme(made); // the menus that open from the foot are drawn in the style
     paints_itself(made);
-    g.pad = px(wide ? kWidePad : kPad);
+    g.pad = px(wide ? kWidePad : xp ? 12 : kPad);
     g.row = px(wide ? 40 : kRow);
     g.strong = make_font(font_face(current_style()), 10, FW_SEMIBOLD);
     g.plain = make_font(font_face(current_style()), 9);

@@ -332,7 +332,7 @@ int g_dock_wanted = 0;                // the width the dock was last placed for
 /// The strip the bar reserves: the dock's is higher by the gap it floats above the edge.
 int strip_height() {
     const Style style = current_style();
-    const int height = g_dock && is_macos(style) ? 64 : is_fluent(style) && !g_dock ? 48 : kHeight;
+    const int height = g_dock && is_macos(style) ? 64 : is_fluent(style) && !g_dock ? 48 : is_xp_luna(style) && !g_dock ? 40 : kHeight;
     return px(height) + (g_dock ? px(kDockGap) : 0); // the macOS dock gets room for larger icons
 }
 
@@ -1059,6 +1059,11 @@ void paint(Surface& s, const RECT& r, bool background) {
     if (background) {
         if (mac_dock) {
             s.round(r, px(18), p.bg, p.line);
+        } else if (is_xp_luna(style)) {
+            // Luna's taskbar: a saturated blue top rail and a darker lower edge.
+            s.fill(RECT{r.left, r.top, r.right, r.top + (r.bottom-r.top)/3}, rgb(58, 132, 220));
+            s.fill(RECT{r.left, r.top + (r.bottom-r.top)/3, r.right, r.bottom - (r.bottom-r.top)/4}, rgb(30, 93, 185));
+            s.fill(RECT{r.left, r.bottom - (r.bottom-r.top)/4, r.right, r.bottom}, rgb(12, 68, 150));
         } else {
             s.fill(r, p.bg);
         }
@@ -1075,7 +1080,10 @@ void paint(Surface& s, const RECT& r, bool background) {
     if (g.hover.part == tb::Part::start) {
         s.round(start, px(fluent ? 8 : 6), fluent ? soft : p.hover);
     }
-    if (is_macos(style)) { // Launchpad: nine light dots inside the system-blue roundel
+    if (is_xp_luna(style)) {
+        s.round(start, px(12), g.hover.part == tb::Part::start ? rgb(111, 190, 91) : rgb(65, 150, 58), rgb(31, 101, 38));
+        s.label(L"start", start, rgb(255, 255, 255), DT_CENTER | DT_VCENTER, g.clock_font.get());
+    } else if (is_macos(style)) { // Launchpad: nine light dots inside the system-blue roundel
         const int middle = (top + bottom) / 2, cx = (start.left + start.right) / 2;
         const int outer = px(16), dot = px(3), step = px(7);
         s.round(RECT{cx - outer, middle - outer, cx + outer, middle + outer}, outer, p.accent);
