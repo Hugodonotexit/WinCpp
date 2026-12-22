@@ -368,6 +368,67 @@ void write_input(std::wstring_view text) {
     WriteFile(g.input.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
 }
 
+std::wstring history_file() {
+    wchar_t local_app_data[MAX_PATH]{};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app_data, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return {};
+    std::wstring directory(local_app_data, length);
+    directory += L"\\WinCpp";
+    if (!CreateDirectoryW(directory.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return {};
+    directory += L"\\Terminal";
+    if (!CreateDirectoryW(directory.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return {};
+    return directory + L"\\history.txt";
+}
+
+void load_history() {
+    const std::wstring path = history_file();
+    if (path.empty()) return;
+    wil::unique_handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file) return;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file.get(), &size) || size.QuadPart <= 0 || size.QuadPart > 2 * 1024 * 1024) return;
+    std::string bytes(static_cast<std::size_t>(size.QuadPart), '\0');
+    DWORD read = 0;
+    if (!ReadFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read == 0) return;
+    bytes.resize(read);
+    const int chars = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
+    if (chars <= 0) return;
+    std::wstring contents(static_cast<std::size_t>(chars), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), contents.data(), chars);
+    std::size_t start = 0;
+    while (start < contents.size()) {
+        const std::size_t end = contents.find_first_of(L"\r\n", start);
+        std::wstring line = contents.substr(start, end == std::wstring::npos ? end : end - start);
+        if (!line.empty() && (g.history.empty() || g.history.back() != line)) {
+            g.history.push_back(std::move(line));
+            if (g.history.size() > 500) g.history.erase(g.history.begin());
+        }
+        if (end == std::wstring::npos) break;
+        start = end + 1;
+        if (contents[end] == L'\r' && start < contents.size() && contents[start] == L'\n') ++start;
+    }
+    g.history_at = g.history.size();
+}
+
+void persist_history_line(std::wstring_view line) {
+    if (line.empty() || line.find_first_of(L"\r\n") != std::wstring_view::npos) return;
+    const std::wstring path = history_file();
+    if (path.empty()) return;
+    const int bytes_needed = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, line.data(),
+        static_cast<int>(line.size()), nullptr, 0, nullptr, nullptr);
+    if (bytes_needed <= 0) return;
+    std::string bytes(static_cast<std::size_t>(bytes_needed), '\0');
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, line.data(), static_cast<int>(line.size()),
+                            bytes.data(), bytes_needed, nullptr, nullptr) <= 0) return;
+    bytes += "\r\n";
+    wil::unique_handle file(CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file) return;
+    DWORD written = 0;
+    WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+}
+
 void submit() {
     const int length = GetWindowTextLengthW(g.input_view);
     std::wstring line(static_cast<std::size_t>(length) + 1, L'\0');
@@ -376,6 +437,7 @@ void submit() {
     write_input(line + L"\r");
     if (!line.empty() && (g.history.empty() || g.history.back() != line)) {
         g.history.push_back(line);
+        persist_history_line(line);
         if (g.history.size() > 500) {
             g.history.erase(g.history.begin());
         }
@@ -512,6 +574,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     }
     SendMessageW(g.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
     SetWindowSubclass(g.input_view, input_proc, kInputSubclass, 0);
+    load_history();
     layout();
     ShowWindow(g.main, SW_SHOW);
     UpdateWindow(g.main);
