@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <windows.h>
+#include <wil/resource.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wil/resource.h>
@@ -102,6 +103,25 @@ void start_folder(REFKNOWNFOLDERID id, std::wstring_view hive, std::vector<std::
 } // namespace
 
 void start_signin_programs() {
+    // Persist the logon-session LUID, not a process mutex: Windows may restart a crashed shell in the same
+    // session, and the Run/Startup entries must not be launched a second time.
+    wil::unique_handle token;
+    TOKEN_STATISTICS statistics{};
+    DWORD size = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) ||
+        !GetTokenInformation(token.get(), TokenStatistics, &statistics, sizeof(statistics), &size)) {
+        return;
+    }
+    const std::wstring session = std::to_wstring(statistics.AuthenticationId.HighPart) + L":" +
+        std::to_wstring(statistics.AuthenticationId.LowPart);
+    constexpr std::wstring_view marker = LR"(HKCU\Software\WinCpp\Shell)";
+    const auto previous = reg_read(marker, L"SignInSession");
+    if (previous && previous.value() && reg_as_string(*previous.value()) == std::optional<std::wstring>(session)) {
+        return;
+    }
+    if (!reg_write(marker, L"SignInSession", reg_sz(session))) {
+        return; // do not risk starting the same list twice if the marker could not be saved
+    }
     std::vector<std::wstring> seen;
     // RunOnce is handled first; HKLM entries are included only for elevated sign-ins, matching Windows' policy.
     start_registry_list(L"HKCU", kRunOnce, kApprovedRun, true, seen);
