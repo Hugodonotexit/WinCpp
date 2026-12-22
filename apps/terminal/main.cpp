@@ -46,7 +46,7 @@ struct State {
     std::jthread reader;
     std::vector<std::wstring> history;
     std::size_t history_at = 0;
-    bool escape = false, csi = false, osc = false;
+    bool escape = false, csi = false, osc = false, osc_escape = false;
     std::wstring csi_data;
     std::wstring osc_data;
     Colour foreground = palette().text;
@@ -176,21 +176,32 @@ void append(std::wstring_view value) {
     };
     for (wchar_t ch : value) {
         if (g.osc) {
-            if (ch == 7 || ch == L'\\') {
+            const bool terminated = ch == 7 || (g.osc_escape && ch == L'\\');
+            if (terminated) {
                 g.osc = false;
+                g.osc_escape = false;
                 g.escape = false;
                 const std::size_t separator = g.osc_data.find(L';');
                 if (separator != std::wstring::npos &&
                     (g.osc_data.substr(0, separator) == L"0" || g.osc_data.substr(0, separator) == L"2")) {
-                    std::wstring title = g.osc_data.substr(separator + 1);
+                    std::wstring title;
+                    for (wchar_t character : std::wstring_view(g.osc_data).substr(separator + 1)) {
+                        if (character >= 0x20 && character != 0x7f && title.size() < 256) {
+                            title += character;
+                        }
+                    }
                     if (!title.empty()) {
-                        if (title.size() > 256) title.resize(256);
                         SetWindowTextW(g.main, (L"WinCpp Terminal — " + title).c_str());
                     }
                 }
                 g.osc_data.clear();
-            } else if (g.osc_data.size() < 512 && ch != 0x1b) {
-                g.osc_data += ch;
+            } else {
+                if (g.osc_escape) g.osc_escape = false;
+                if (ch == 0x1b) {
+                    g.osc_escape = true;
+                } else if (g.osc_data.size() < 512) {
+                    g.osc_data += ch;
+                }
             }
             continue;
         }
@@ -261,7 +272,7 @@ void stop_shell() {
 
 bool start_shell(bool use_cmd) {
     stop_shell();
-    g.escape = g.csi = g.osc = false;
+    g.escape = g.csi = g.osc = g.osc_escape = false;
     g.csi_data.clear();
     g.foreground = palette().text;
     g.background = palette().bg;
