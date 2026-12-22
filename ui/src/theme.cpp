@@ -647,6 +647,26 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
         break;
     }
     default: {
+        if (is_xp_luna(current_style())) {
+            // Classic Luna push buttons use a warm, square face and a two-tone 3D edge.
+            const Colour face = off ? rgb(236, 233, 216) : level > 0.0f ? rgb(255, 255, 244) : rgb(236, 233, 216);
+            const Colour light = pressed ? rgb(128, 128, 128) : rgb(255, 255, 255);
+            const Colour dark = pressed ? rgb(255, 255, 255) : rgb(128, 128, 128);
+            fill(c.hdc, rc, rgb(236, 233, 216));
+            fill(c.hdc, RECT{rc.left, rc.top, rc.right, rc.top + px(1)}, light);
+            fill(c.hdc, RECT{rc.left, rc.top, rc.left + px(1), rc.bottom}, light);
+            fill(c.hdc, RECT{rc.left + px(1), rc.bottom - px(1), rc.right, rc.bottom}, dark);
+            fill(c.hdc, RECT{rc.right - px(1), rc.top + px(1), rc.right, rc.bottom}, dark);
+            RECT inside{rc.left + px(2), rc.top + px(2), rc.right - px(2), rc.bottom - px(2)};
+            fill(c.hdc, inside, pressed ? rgb(220, 216, 200) : face);
+            if ((c.uItemState & CDIS_FOCUS) != 0 && !off) {
+                RECT focus = inside;
+                InflateRect(&focus, -px(4), -px(3));
+                DrawFocusRect(c.hdc, &focus);
+            }
+            label(c.hdc, caption, inside, off ? rgb(128, 128, 128) : rgb(0, 0, 0), DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            break;
+        }
         Colour border = (c.uItemState & CDIS_FOCUS) != 0 ? p.accent : p.line;
         if (level > 0.0f) {
             border = mix(border, p.accent, level * 0.6f);
