@@ -44,6 +44,9 @@ struct TerminalSession {
     std::jthread reader;
 
     TerminalSession() = default;
+    void stop(HWND target);
+    bool start(bool use_cmd, HWND target);
+    void write(std::wstring_view text);
     TerminalSession(const TerminalSession&) = delete;
     TerminalSession& operator=(const TerminalSession&) = delete;
 };
@@ -277,35 +280,35 @@ void append(std::wstring_view value) {
     SendMessageW(g.output_view, EM_SCROLLCARET, 0, 0);
 }
 
-void stop_shell() {
-    if (g.session.job) {
-        TerminateJobObject(g.session.job.get(), 0);
-    } else if (g.session.process) {
-        TerminateProcess(g.session.process.get(), 0);
+void TerminalSession::stop(HWND target) {
+    if (job) {
+        TerminateJobObject(job.get(), 0);
+    } else if (process) {
+        TerminateProcess(process.get(), 0);
     }
-    if (g.session.process) {
-        WaitForSingleObject(g.session.process.get(), 1500);
+    if (process) {
+        WaitForSingleObject(process.get(), 1500);
     }
-    if (g.session.pseudo != nullptr) {
-        ClosePseudoConsole(g.session.pseudo);
-        g.session.pseudo = nullptr;
+    if (pseudo != nullptr) {
+        ClosePseudoConsole(pseudo);
+        pseudo = nullptr;
     }
-    if (g.session.reader.joinable()) {
-        g.session.reader.join();
+    if (reader.joinable()) {
+        reader.join();
     }
     MSG queued{};
-    while (g.main != nullptr && PeekMessageW(&queued, g.main, kOutput, kOutput, PM_REMOVE)) {
+    while (target != nullptr && PeekMessageW(&queued, target, kOutput, kOutput, PM_REMOVE)) {
         delete reinterpret_cast<std::wstring*>(queued.lParam);
     }
-    g.session.input.reset();
-    g.session.output.reset();
-    g.session.process_thread.reset();
-    g.session.process.reset();
-    g.session.job.reset();
+    input.reset();
+    output.reset();
+    process_thread.reset();
+    process.reset();
+    job.reset();
 }
 
-bool start_shell(bool use_cmd) {
-    stop_shell();
+bool TerminalSession::start(bool use_cmd, HWND target) {
+    stop(target);
     g.escape = g.csi = g.osc = g.osc_escape = false;
     g.csi_data.clear();
     g.foreground = palette().text;
@@ -333,12 +336,12 @@ bool start_shell(bool use_cmd) {
     SetHandleInformation(parent_output.get(), HANDLE_FLAG_INHERIT, 0);
 
     RECT area{};
-    GetClientRect(g.main, &area);
+    GetClientRect(target, &area);
     COORD size{static_cast<SHORT>(std::clamp<LONG>((area.right - px(20)) / px(9), 40, 300)),
                static_cast<SHORT>(std::clamp<LONG>((area.bottom - px(110)) / px(19), 8, 120))};
-    if (FAILED(CreatePseudoConsole(size, child_input.get(), child_output.get(), 0, &g.session.pseudo))) {
+    if (FAILED(CreatePseudoConsole(size, child_input.get(), child_output.get(), 0, &pseudo))) {
         append(L"Windows Pseudo Console (ConPTY) is not available on this version of Windows.\r\n");
-        g.session.pseudo = nullptr;
+        pseudo = nullptr;
         return false;
     }
     child_input.reset();
@@ -350,24 +353,24 @@ bool start_shell(bool use_cmd) {
     auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
     if (!InitializeProcThreadAttributeList(attributes, 1, 0, &bytes)) {
         append(L"Could not prepare the terminal process.\r\n");
-        stop_shell();
+        g.session.stop(g.main);
         return false;
     }
     const auto delete_attributes = wil::scope_exit([attributes] { DeleteProcThreadAttributeList(attributes); });
-    if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, g.session.pseudo, sizeof(g.session.pseudo), nullptr, nullptr)) {
+    if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, pseudo, sizeof(pseudo), nullptr, nullptr)) {
         append(L"Could not attach the terminal process.\r\n");
-        stop_shell();
+        g.session.stop(g.main);
         return false;
     }
 
     const std::wstring exe = use_cmd ? system_exe(L"cmd.exe") : system_exe(L"WindowsPowerShell\\v1.0\\powershell.exe");
     std::wstring command = L"\"" + exe + L"\"" + (use_cmd ? L" /Q /K" : L" -NoLogo -NoProfile -NoExit");
-    g.session.job.reset(CreateJobObjectW(nullptr, nullptr));
+    job.reset(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!g.session.job || !SetInformationJobObject(g.session.job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+    if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
         append(L"Could not create a safe process group for the shell.\r\n");
-        stop_shell();
+        g.session.stop(g.main);
         return false;
     }
 
@@ -379,28 +382,28 @@ bool start_shell(bool use_cmd) {
                         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, nullptr, nullptr,
                         &startup.StartupInfo, &process)) {
         append(L"Could not start the shell. Check that PowerShell or CMD is available.\r\n");
-        stop_shell();
+        g.session.stop(g.main);
         return false;
     }
-    g.session.process.reset(process.hProcess);
-    g.session.process_thread.reset(process.hThread);
-    if (!AssignProcessToJobObject(g.session.job.get(), g.session.process.get())) {
+    process.reset(process.hProcess);
+    process_thread.reset(process.hThread);
+    if (!AssignProcessToJobObject(job.get(), process.get())) {
         append(L"Could not place the shell in its managed process group.\r\n");
-        stop_shell();
+        g.session.stop(g.main);
         return false;
     }
-    if (ResumeThread(g.session.process_thread.get()) == static_cast<DWORD>(-1)) {
+    if (ResumeThread(process_thread.get()) == static_cast<DWORD>(-1)) {
         append(L"Could not start the shell process.\r\n");
-        stop_shell();
+        g.session.stop(g.main);
         return false;
     }
-    g.session.input = std::move(parent_input);
-    g.session.output = std::move(parent_output);
+    input = std::move(parent_input);
+    output = std::move(parent_output);
     SetWindowTextW(g.status, use_cmd ? L"CMD  •  ConPTY" : L"PowerShell  •  ConPTY");
 
-    const HWND target = g.main;
-    const HANDLE output = g.session.output.get();
-    g.session.reader = std::jthread([target, output](std::stop_token stop) {
+    const HWND target = target;
+    const HANDLE output_handle = output.get();
+    reader = std::jthread([target, output_handle](std::stop_token stop) {
         char bytes[8192];
         std::string pending;
         const auto publish = [target](std::string_view chunk) {
@@ -418,7 +421,7 @@ bool start_shell(bool use_cmd) {
         };
         while (!stop.stop_requested()) {
             DWORD read = 0;
-            if (!ReadFile(output, bytes, sizeof(bytes), &read, nullptr) || read == 0) break;
+            if (!ReadFile(output_handle, bytes, sizeof(bytes), &read, nullptr) || read == 0) break;
             pending.append(bytes, read);
 
             // Keep an incomplete UTF-8 code point for the next pipe read instead of
@@ -444,8 +447,8 @@ bool start_shell(bool use_cmd) {
     return true;
 }
 
-void write_input(std::wstring_view text) {
-    if (!g.session.input || text.empty()) {
+void TerminalSession::write(std::wstring_view text) {
+    if (!input || text.empty()) {
         return;
     }
     const int count = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
@@ -455,7 +458,7 @@ void write_input(std::wstring_view text) {
     std::string bytes(static_cast<std::size_t>(count), '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), bytes.data(), count, nullptr, nullptr);
     DWORD written = 0;
-    WriteFile(g.session.input.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+    WriteFile(input.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
 }
 
 std::wstring history_file() {
@@ -650,7 +653,7 @@ void submit() {
     std::wstring line(static_cast<std::size_t>(length) + 1, L'\0');
     GetWindowTextW(g.input_view, line.data(), length + 1);
     line.resize(static_cast<std::size_t>(length));
-    write_input(line + L"\r");
+    g.session.write(line + L"\r");
     if (!line.empty() && (g.history.empty() || g.history.back() != line)) {
         g.history.push_back(line);
         if (g.history.size() > 500) {
@@ -712,7 +715,7 @@ LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR
             return 0;
         }
         if (wp == 'C' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
-            write_input(L"\x03");
+            g.session.write(L"\x03");
             return 0;
         }
     }
@@ -827,9 +830,9 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_COMMAND:
         if (LOWORD(wp) == kPowerShell) {
-            start_shell(false);
+            g.session.start(false, g.main);
         } else if (LOWORD(wp) == kCmd) {
-            start_shell(true);
+            g.session.start(true, g.main);
         } else if (LOWORD(wp) == kFindNext) {
             find_next();
         } else if (LOWORD(wp) == kClear || LOWORD(wp) == kClearOutput) {
@@ -853,7 +856,7 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
-        stop_shell();
+        g.session.stop(g.main);
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
