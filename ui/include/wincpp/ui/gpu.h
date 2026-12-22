@@ -63,6 +63,8 @@ Picture glass(const std::uint8_t* bgra, int w, int h, int margin, const Glass& l
 
 /// After end() said the device is lost: every picture and canvas made before is void. The next make() or picture
 /// starts a new device.
+/// Releases idle Direct2D resources and asks DXGI to trim its cached allocations.
+void rest();
 void forget();
 
 struct Font {
