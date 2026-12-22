@@ -180,9 +180,8 @@ std::optional<std::wstring> pick_program(HWND owner) {
     }
     const COMDLG_FILTERSPEC filters[] = {
         {L"Programs", L"*.exe;*.com;*.bat;*.cmd"},
-        {L"All files", L"*.*"},
     };
-    if (FAILED(dialog->SetFileTypes(2, filters)) ||
+    if (FAILED(dialog->SetFileTypes(1, filters)) ||
         FAILED(dialog->SetFileTypeIndex(1))) {
         return std::nullopt;
     }
