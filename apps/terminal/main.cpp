@@ -13,6 +13,7 @@
 #include <windows.h>
 #include <consoleapi3.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <richedit.h>
 
 #include <wil/resource.h>
@@ -442,6 +443,8 @@ void persist_history() {
     file.reset();
     MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
+
+void layout();
 
 void find_next() {
     if (g.search_view == nullptr || g.output_view == nullptr) return;
