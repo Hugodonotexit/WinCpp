@@ -41,6 +41,7 @@ constexpr int kStrip = 42, kInputHeight = 38, kStatus = 24;
 struct TerminalSession {
     HPCON pseudo = nullptr;
     HWND output_view = nullptr;
+    HWND input_view = nullptr;
     wil::unique_handle input, output, process, process_thread, job;
     std::jthread reader;
 
@@ -448,7 +449,7 @@ bool TerminalSession::start(bool use_cmd, HWND target) {
         }
         if (!pending.empty()) publish(pending);
     });
-    SetFocus(g.input_view);
+    SetFocus(input_view);
     return true;
 }
 
@@ -886,6 +887,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     g.output_view = ctl(g.main, L"RICHEDIT50W", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 1);
     g.session.output_view = g.output_view;
     g.input_view = ctl(g.main, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 2);
+    g.session.input_view = g.input_view;
     g.status = ctl(g.main, L"STATIC", L"", SS_CENTERIMAGE, 0, 3);
     g.powershell = ctl(g.main, L"BUTTON", t(Text::terminal_power_shell), WS_TABSTOP, 0, kPowerShell);
     g.cmd = ctl(g.main, L"BUTTON", t(Text::terminal_cmd), WS_TABSTOP, 0, kCmd);
