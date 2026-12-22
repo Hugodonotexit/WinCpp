@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <filesystem>
 #include <optional>
 #include <vector>
 
@@ -15,7 +16,9 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 
+#include <wincpp/files.h>
 #include <wincpp/text.h>
+#include <wincpp/utf16.h>
 #include <wincpp/ui/ui.h>
 
 namespace wincpp::files::ops {
@@ -173,31 +176,48 @@ std::vector<Handler> handlers_of(const std::wstring& path, ASSOC_FILTER filter) 
     return handlers;
 }
 
+/// wincpp-files: this program, the one beside it, or the one in its installed folder.
+std::filesystem::path files_exe() {
+    const std::filesystem::path own = exe_path();
+    std::error_code ec;
+    for (const std::filesystem::path& candidate : {own.parent_path() / L"wincpp-files.exe", own.parent_path().parent_path() / L"files" / L"wincpp-files.exe"}) {
+        if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+    }
+    return {};
+}
+
+/// Lets the user pick a program in a file-manager window of ours; the owner waits behind it meanwhile.
 std::optional<std::wstring> pick_program(HWND owner) {
-    wil::com_ptr<IFileOpenDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
-        return std::nullopt;
+    const std::filesystem::path exe = files_exe();
+    wchar_t temp[MAX_PATH] = {};
+    if (exe.empty() || GetTempPathW(MAX_PATH, temp) == 0) return std::nullopt;
+    const std::filesystem::path result = std::filesystem::path(temp) / (L"wincpp-pick-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L".txt");
+    std::wstring line = L"\"" + exe.native() + L"\" " + std::wstring(kPickOption) + L"\"" + result.native() + L"\"";
+    STARTUPINFOW startup = {sizeof(startup)};
+    wil::unique_process_information made;
+    if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &made)) return std::nullopt;
+    EnableWindow(owner, FALSE);
+    for (;;) {
+        const HANDLE ended = made.hProcess;
+        if (MsgWaitForMultipleObjects(1, &ended, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0 + 1) break;
+        MSG m{};
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) {
+                PostQuitMessage(static_cast<int>(m.wParam));
+                EnableWindow(owner, TRUE);
+                return std::nullopt;
+            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
     }
-    const COMDLG_FILTERSPEC filters[] = {
-        {L"Programs", L"*.exe;*.com;*.bat;*.cmd"},
-    };
-    if (FAILED(dialog->SetFileTypes(1, filters)) ||
-        FAILED(dialog->SetFileTypeIndex(1))) {
-        return std::nullopt;
-    }
-    FILEOPENDIALOGOPTIONS options = 0;
-    if (SUCCEEDED(dialog->GetOptions(&options))) {
-        (void)dialog->SetOptions(options | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
-    }
-    if (FAILED(dialog->Show(owner))) {
-        return std::nullopt;
-    }
-    wil::com_ptr<IShellItem> item;
-    wil::unique_cotaskmem_string path;
-    if (FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path || path.get()[0] == 0) {
-        return std::nullopt;
-    }
-    return std::wstring(path.get());
+    EnableWindow(owner, TRUE);
+    SetForegroundWindow(owner);
+    const auto picked = read_file(result);
+    DeleteFileW(result.c_str());
+    if (!picked || !picked.value() || picked.value()->empty()) return std::nullopt;
+    std::wstring program = to_wide(*picked.value());
+    return GetFileAttributesW(program.c_str()) != INVALID_FILE_ATTRIBUTES ? std::optional<std::wstring>(std::move(program)) : std::nullopt;
 }
 
 } // namespace

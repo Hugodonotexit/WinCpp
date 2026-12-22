@@ -14,7 +14,7 @@
 #include <windows.h>
 
 #if defined(_M_X64) || defined(__x86_64__)
-#include <emmintrin.h>
+#include <immintrin.h>
 #endif
 
 #include <wincpp/text.h>
@@ -105,6 +105,63 @@ bool holds(std::string_view text, std::string_view word) noexcept {
         }
     }
     return false;
+}
+
+
+constexpr std::size_t kSlack = 32;
+
+#if defined(_M_X64) || defined(__x86_64__)
+bool holds_wide(const char* p, std::size_t n, std::string_view word) noexcept {
+    const std::size_t m = word.size(), places_in_all = n - m + 1;
+    bool found = false;
+    const __m256i small = _mm256_set1_epi8(0x20);
+    const __m256i first = _mm256_set1_epi8(static_cast<char>(word.front() | 0x20));
+    const __m256i last = _mm256_set1_epi8(static_cast<char>(word.back() | 0x20));
+    for (std::size_t i = 0; i < places_in_all && !found; i += 32) {
+        const __m256i a = _mm256_or_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + i)), small);
+        const __m256i b = _mm256_or_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + i + m - 1)), small);
+        auto places = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_and_si256(_mm256_cmpeq_epi8(a, first), _mm256_cmpeq_epi8(b, last))));
+        if (places_in_all - i < 32) places &= (1U << (places_in_all - i)) - 1;
+        for (; places != 0 && !found; places &= places - 1) {
+            const std::size_t at = i + static_cast<std::size_t>(std::countr_zero(places));
+            found = true;
+            for (std::size_t k = 0; k < m; ++k) if (ascii_lower(p[at + k]) != word[k]) { found = false; break; }
+        }
+    }
+    _mm256_zeroupper();
+    return found;
+}
+
+bool holds_narrow(const char* p, std::size_t n, std::string_view word) noexcept {
+    const std::size_t m = word.size(), places_in_all = n - m + 1;
+    const __m128i small = _mm_set1_epi8(0x20);
+    const __m128i first = _mm_set1_epi8(static_cast<char>(word.front() | 0x20));
+    const __m128i last = _mm_set1_epi8(static_cast<char>(word.back() | 0x20));
+    for (std::size_t i = 0; i < places_in_all; i += 16) {
+        const __m128i a = _mm_or_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i)), small);
+        const __m128i b = _mm_or_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i + m - 1)), small);
+        auto places = static_cast<unsigned>(_mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi8(a, first), _mm_cmpeq_epi8(b, last))));
+        if (places_in_all - i < 16) places &= (1U << (places_in_all - i)) - 1;
+        for (; places != 0; places &= places - 1) {
+            const std::size_t at = i + static_cast<std::size_t>(std::countr_zero(places));
+            bool same = true;
+            for (std::size_t k = 0; k < m && same; ++k) same = ascii_lower(p[at + k]) == word[k];
+            if (same) return true;
+        }
+    }
+    return false;
+}
+#endif
+
+bool holds_in_row(std::string_view text, std::string_view word) noexcept {
+    if (word.empty()) return true;
+    if (word.size() > text.size()) return false;
+#if defined(_M_X64) || defined(__x86_64__)
+    static const bool wide = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != FALSE;
+    return wide ? holds_wide(text.data(), text.size(), word) : holds_narrow(text.data(), text.size(), word);
+#else
+    return holds(text, word);
+#endif
 }
 
 /// A small process-wide worker pool: reusing threads avoids creating and tearing down a dozen threads
@@ -356,8 +413,9 @@ Hits Index::query(std::span<const std::string> words, char drive) const {
     }
     const auto matches = [this, &words, &plain](const Slot& slot) {
         const std::string_view name = name_of(slot);
+        const bool in_row = static_cast<std::size_t>(slot.offset) + slot.length + kSlack <= names_.size();
         for (std::size_t w = 0; w < words.size(); ++w) {
-            if (plain[w] ? holds(name, words[w]) : false) {
+            if (plain[w] ? (in_row ? holds_in_row(name, words[w]) : holds(name, words[w])) : false) {
                 continue;
             }
             // the slow way, for the few names it can still be true of

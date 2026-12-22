@@ -165,6 +165,7 @@ struct State {
     std::wstring shown;             // the folder the entries belong to; empty: "This PC"; kBinPlace: the Recycle Bin
     std::vector<fm::bin::Item> bin; // what lies in the Recycle Bin, while it is shown
     std::wstring select;            // started with a file's path: its name, selected once its folder shows
+    std::wstring pick;              // started with --pick: where the chosen program's path is written
     fm::SortBy sort_by = fm::SortBy::name;
     bool descending = false, show_hidden = false;
     unsigned asked = 0; // the number of the newest request
@@ -906,6 +907,14 @@ void open_row(std::size_t row) {
     const std::wstring path = fm::join(g.shown, entry->name);
     if (entry->folder) {
         go(path);
+    } else if (!g.pick.empty()) {
+        const std::wstring kind = fm::extension_of(entry->name);
+        if (kind == L"exe" || kind == L"com" || kind == L"bat" || kind == L"cmd") {
+            (void)write_file_atomic(g.pick, to_utf8(path));
+            PostMessageW(g.main, WM_CLOSE, 0, 0);
+        } else {
+            MessageBeep(MB_ICONWARNING);
+        }
     } else {
         ShellExecuteW(g.main, nullptr, path.c_str(), nullptr, g.shown.c_str(), SW_SHOWNORMAL);
     }
@@ -2475,8 +2484,17 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     // wincpp-files [folder] | --bin: without one, or with one that is no path, "This PC"
     // Windows hands the shell's own folders over by their numbers: the Recycle Bin is one of ours too, the others
     // show as "This PC". A file's path opens its folder with the file selected ("show in folder").
-    const auto start = fm::typed_path(arguments != nullptr ? arguments : L"");
-    if (arguments != nullptr && (std::wstring_view(arguments) == L"--bin" || StrStrIW(arguments, L"{645FF040-5081-101B-9F08-00AA002F954E}") != nullptr)) {
+    std::wstring_view rest = arguments != nullptr ? arguments : L"";
+    while (!rest.empty() && rest.front() == L' ') rest.remove_prefix(1);
+    if (rest.starts_with(fm::ops::kPickOption)) {
+        rest.remove_prefix(fm::ops::kPickOption.size());
+        while (!rest.empty() && (rest.front() == L'"' || rest.front() == L' ')) rest.remove_prefix(1);
+        while (!rest.empty() && (rest.back() == L'"' || rest.back() == L' ')) rest.remove_suffix(1);
+        g.pick = rest;
+    }
+    std::optional<std::wstring> start;
+    if (g.pick.empty()) start = fm::typed_path(arguments != nullptr ? arguments : L"");
+    if (g.pick.empty() && arguments != nullptr && (std::wstring_view(arguments) == L"--bin" || StrStrIW(arguments, L"{645FF040-5081-101B-9F08-00AA002F954E}") != nullptr)) {
         g.tabs[g.tab] = fm::History(std::wstring(kBinPlace));
     } else if (start) {
         const DWORD attributes = GetFileAttributesW(start->c_str());

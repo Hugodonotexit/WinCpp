@@ -4,6 +4,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <windows.h>
@@ -38,6 +39,8 @@ bool shell_menu(HWND owner, std::span<const std::wstring> paths, POINT at);
 bool folder_menu(HWND owner, const std::wstring& folder, POINT at);
 /// A menu of registered handlers and a file picker for another program.
 void open_with(HWND owner, const std::wstring& path);
+/// Option that opens this file manager as a program picker and writes the selected path as UTF-8.
+inline constexpr std::wstring_view kPickOption = L"--pick ";
 /// Drags the files out of the window, to any program that takes files. Returns when the button is released.
 void drag(HWND owner, std::span<const std::wstring> paths);
 /// Lets files be dropped on `window`: they go to the folder `folder` names at that moment, through the shell's own

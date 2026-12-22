@@ -5,4 +5,5 @@ target_include_directories(wincpp-search-files PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(wincpp-search-files PUBLIC wincpp-common PRIVATE query shlwapi propsys shell32 ole32)
 
 wincpp_add_exe(wincpp-search main.cpp serve.cpp)
-target_link_libraries(wincpp-search PRIVATE wincpp-search-files shell32 ole32)
+target_link_libraries(wincpp-search PRIVATE wincpp-search-files shell32 ole32 delayimp)
+target_link_options(wincpp-search PRIVATE /DELAYLOAD:shell32.dll /DELAYLOAD:ole32.dll /DELAYLOAD:query.dll /DELAYLOAD:shlwapi.dll /DELAYLOAD:user32.dll)
