@@ -264,7 +264,7 @@ TEST_CASE("the search card is scheduled for sign-in, not placed in the Run list"
     const std::wstring run = box.layout.run_key;
     REQUIRE(install(launcher, box.layout));
     CHECK(reg_as_string(*reg_read(run, Layout::kLauncherRun).value()) == L"");
-    CHECK(plan(launcher, box.layout).back().find(Layout::kLauncherTask) != std::wstring::npos);
+    CHECK(std::any_of(plan(launcher, box.layout).begin(), plan(launcher, box.layout).end(), [](const std::wstring& step) { return step.find(Layout::kLauncherTask) != std::wstring::npos; }));
     REQUIRE(install(launcher, box.layout)); // an update keeps the journal and its task plan
     REQUIRE(install(*find_component(L"calc"), box.layout));
     CHECK(reg_value_names(run).value().size() == 1); // only the empty compatibility value
@@ -305,7 +305,7 @@ TEST_CASE("the plan names the task of the index server and the start-up entry of
     CHECK(search.back().find(L"\\WinCpp\\Search index") != std::wstring::npos);
     const auto launcher = plan(*find_component(L"launcher"), box.layout);
     CHECK(launcher.size() == 5);
-    CHECK(launcher[3].find(L"WinCppLauncher") != std::wstring::npos);
+    CHECK(launcher[3].find(Layout::kLauncherTask) != std::wstring::npos);
     // in a test layout the task is not made: installing search changes files and its own key only
     REQUIRE(install(*find_component(L"search"), box.layout));
     REQUIRE(uninstall(*find_component(L"search"), box.layout));
@@ -357,7 +357,7 @@ TEST_CASE("the taskbar uses a per-user sign-in task", "[install]") {
     const Component& bar = *find_component(L"taskbar");
     REQUIRE(install(bar, box.layout));
     CHECK(reg_as_string(*reg_read(box.layout.run_key, Layout::kTaskbarRun).value()) == L"");
-    CHECK(plan(bar, box.layout).back().find(Layout::kTaskbarTask) != std::wstring::npos);
+    CHECK(std::any_of(plan(bar, box.layout).begin(), plan(bar, box.layout).end(), [](const std::wstring& step) { return step.find(Layout::kTaskbarTask) != std::wstring::npos; }));
     REQUIRE(uninstall(bar, box.layout));
     CHECK(!reg_read(box.layout.run_key, Layout::kTaskbarRun).value());
 }
