@@ -6,7 +6,6 @@
 #include <vector>
 
 #include <windows.h>
-#include <wil/resource.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wil/resource.h>
