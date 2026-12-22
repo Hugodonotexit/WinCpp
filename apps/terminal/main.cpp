@@ -687,6 +687,11 @@ LRESULT CALLBACK output_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PT
         return 0;
     }
     if (message == WM_KEYDOWN) {
+        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+            (wp == VK_OEM_PLUS || wp == VK_ADD || wp == VK_OEM_MINUS || wp == VK_SUBTRACT || wp == '0')) {
+            zoom_output(wp == '0' ? 10 - g.font_points : ((wp == VK_OEM_PLUS || wp == VK_ADD) ? 1 : -1));
+            return 0;
+        }
         if (wp == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
             show_find();
             return 0;
