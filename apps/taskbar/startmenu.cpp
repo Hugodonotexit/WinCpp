@@ -46,7 +46,9 @@ namespace {
 
 constexpr wchar_t kClass[] = L"WinCppStart";
 constexpr UINT_PTR kCaret = 1;
-constexpr std::size_t kPinColumns = 6, kPinRows = 2, kMostTyped = 100;
+constexpr std::size_t kPinColumns = 6, kLunaPinColumns = 3, kPinRows = 2, kMostTyped = 100;
+
+std::size_t pin_columns() { return luna() ? kLunaPinColumns : kPinColumns; }
 constexpr int kPinCell = 84, kPinHead = 32; // a cell's height, and the height of the words over and under the grid
 constexpr int kWidth = 380, kHeight = 540, kPad = 10, kRow = 34;
 constexpr int kWideWidth = 560, kWideHeight = 660, kWidePad = 24; // the Windows 11 look: a wider menu with more air
@@ -95,11 +97,11 @@ bool luna() {
 
 /// The pinned programs shown: what fits the grid.
 std::size_t pins_shown() {
-    return std::min(g.pinned.size(), kPinColumns * kPinRows);
+    return std::min(g.pinned.size(), pin_columns() * kPinRows);
 }
 
 int pins_height() {
-    return px(kPinHead) * 2 + static_cast<int>(tb::grid_rows(pins_shown(), kPinColumns, kPinRows)) * px(kPinCell);
+    return px(kPinHead) * 2 + static_cast<int>(tb::grid_rows(pins_shown(), pin_columns(), kPinRows)) * px(kPinCell);
 }
 
 int list_row() {
@@ -119,10 +121,19 @@ Parts parts() {
     const int pad = g.pad, row = g.row, foot = r.bottom - pad - row;
     at.find = RECT{pad, pad, r.right - pad, pad + row - px(fluent() ? 8 : 6)};
     // the grid over the list while nothing is typed; the list alone while a program is looked for
-    at.has_grid = (fluent() || luna()) && pins_shown() > 0 && g.box.text.empty();
-    const int top = pad + row, bottom = std::max<int>(r.bottom - 2 * pad - row, top), taken = at.has_grid ? std::min(pins_height(), bottom - top) : 0;
-    at.grid = RECT{pad, top, r.right - pad, top + taken};
-    at.list = RECT{pad, top + taken, r.right - pad, bottom};
+    const int top = pad + row, bottom = std::max<int>(r.bottom - 2 * pad - row, top);
+    if (luna()) {
+        // XP's Start menu is a pair of adjoining panes: pinned shortcuts on the left, the program list on the right.
+        const int split = pad + (r.right - 2 * pad) / 2;
+        at.has_grid = pins_shown() > 0 && g.box.text.empty();
+        at.grid = RECT{pad, top, split, bottom};
+        at.list = RECT{split, top + px(kPinHead), r.right - pad, bottom};
+    } else {
+        at.has_grid = fluent() && pins_shown() > 0 && g.box.text.empty();
+        const int taken = at.has_grid ? std::min(pins_height(), bottom - top) : 0;
+        at.grid = RECT{pad, top, r.right - pad, top + taken};
+        at.list = RECT{pad, top + taken, r.right - pad, bottom};
+    }
     if (fluent()) { // Windows 11's foot: who is signed in at the left, Settings and Power as pictures at the right
         at.power = RECT{r.right - pad - row + px(8), foot, r.right - pad + px(8), foot + row};
         at.settings = RECT{at.power.left - row - px(4), foot, at.power.left - px(4), foot + row};
@@ -329,7 +340,7 @@ bool grid_key(WPARAM key) {
             return false;
         }
         g.in_list = false;
-        g.pin_focus = (pins_shown() - 1) / kPinColumns * kPinColumns; // the first of the last row
+        g.pin_focus = (pins_shown() - 1) / pin_columns() * pin_columns(); // the first of the last row
     } else if (!g.pin_focus) {
         if (key != VK_DOWN) {
             return false;
@@ -337,7 +348,7 @@ bool grid_key(WPARAM key) {
         g.pin_focus = 0;
     } else if (key == VK_DOWN || key == VK_UP || key == VK_LEFT || key == VK_RIGHT) {
         const tb::Step step = key == VK_DOWN ? tb::Step::down : key == VK_UP ? tb::Step::up : key == VK_LEFT ? tb::Step::left : tb::Step::right;
-        g.pin_focus = tb::grid_step(*g.pin_focus, step, kPinColumns, pins_shown());
+        g.pin_focus = tb::grid_step(*g.pin_focus, step, pin_columns(), pins_shown());
         g.in_list = !g.pin_focus && key == VK_DOWN;
     } else {
         return false;
@@ -437,7 +448,7 @@ Hot spot_at(int x, int y) {
         return {Spot::power, 0};
     }
     if (at.has_grid && inside(at.grid, x, y)) {
-        const auto pin = tb::grid_at(x - at.grid.left, y - at.grid.top - px(kPinHead), (at.grid.right - at.grid.left) / static_cast<int>(kPinColumns), px(kPinCell), kPinColumns, pins_shown());
+        const auto pin = tb::grid_at(x - at.grid.left, y - at.grid.top - px(kPinHead), (at.grid.right - at.grid.left) / static_cast<int>(pin_columns()), px(kPinCell), pin_columns(), pins_shown());
         return pin ? Hot{Spot::pin, *pin} : Hot{};
     }
     if (inside(at.list, x, y)) {
@@ -547,6 +558,10 @@ void paint(Surface& s, const RECT& r, bool background) {
     }
     const Parts at = parts();
     const int corner = px(wide ? 8 : 4);
+    if (luna()) {
+        const RECT split{at.list.left, at.find.bottom, at.list.left + px(1), at.list.bottom};
+        s.fill(split, mix(p.bg, p.text, 0.18F));
+    }
 
     // the box: a looking glass, what is typed (or what to type), the caret
     s.round(at.find, corner, softer, g.hover.spot == Spot::find ? mix(p.bg, p.text, 0.3F) : edge);
@@ -570,11 +585,16 @@ void paint(Surface& s, const RECT& r, bool background) {
     s.unclip();
 
     if (at.has_grid) {
-        const int head = px(kPinHead), cell_h = px(kPinCell), cell_w = (at.grid.right - at.grid.left) / static_cast<int>(kPinColumns);
+        const std::size_t columns = pin_columns();
+        const int head = px(kPinHead), cell_h = px(kPinCell), cell_w = (at.grid.right - at.grid.left) / static_cast<int>(columns);
         s.label(t(Text::tb_start_pinned), RECT{at.grid.left + px(4), at.grid.top, at.grid.right, at.grid.top + head}, p.text, 0, g.strong.get());
-        s.label(t(Text::tb_start_all), RECT{at.grid.left + px(4), at.grid.bottom - head, at.grid.right, at.grid.bottom}, p.text, 0, g.strong.get());
+        if (!luna()) {
+            s.label(t(Text::tb_start_all), RECT{at.grid.left + px(4), at.grid.bottom - head, at.grid.right, at.grid.bottom}, p.text, 0, g.strong.get());
+        } else {
+            s.label(L"All Programs", RECT{at.list.left + px(8), at.find.bottom, at.list.right, at.list.top}, p.text, DT_VCENTER, g.strong.get());
+        }
         for (std::size_t i = 0; i < pins_shown(); ++i) {
-            const int x = at.grid.left + static_cast<int>(i % kPinColumns) * cell_w, y = at.grid.top + head + static_cast<int>(i / kPinColumns) * cell_h;
+            const int x = at.grid.left + static_cast<int>(i % columns) * cell_w, y = at.grid.top + head + static_cast<int>(i / columns) * cell_h;
             const RECT cell{x + px(2), y + px(2), x + cell_w - px(2), y + cell_h - px(2)};
             if (g.pin_focus == i) { // where the arrow keys stand: Enter starts it
                 s.round(cell, px(8), soft, mix(p.bg, p.text, 0.6F));
