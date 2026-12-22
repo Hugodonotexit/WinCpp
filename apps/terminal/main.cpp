@@ -458,18 +458,18 @@ void show_context_menu(HWND target, LPARAM position) {
         AppendMenuW(menu, MF_STRING, kSelectAll, L"Select all");
     }
     SetForegroundWindow(g.main);
-    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, point.x, point.y, 0, g.main, nullptr);
-    const UINT command = GetMenuDefaultItem(menu, FALSE, 0);
-    (void)command;
+    const UINT command = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, point.x, point.y, 0, g.main, nullptr);
     DestroyMenu(menu);
+    if (command != 0) SendMessageW(g.main, WM_COMMAND, MAKEWPARAM(command, 0), 0);
 }
 
 void reverse_search() {
     if (g.history.empty()) return;
     if (!g.reverse_active) {
         const int length = GetWindowTextLengthW(g.input_view);
-        g.reverse_query.resize(static_cast<std::size_t>(length));
+        g.reverse_query.resize(static_cast<std::size_t>(length) + 1);
         if (length > 0) GetWindowTextW(g.input_view, g.reverse_query.data(), length + 1);
+        g.reverse_query.resize(static_cast<std::size_t>(length));
         g.reverse_at = std::min(g.history_at, g.history.size());
         g.reverse_active = true;
     }
@@ -503,6 +503,7 @@ void submit() {
 }
 
 LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (message == WM_CHAR) g.reverse_active = false;
     if (message == WM_KEYDOWN) {
         if (wp == VK_ESCAPE) {
             g.reverse_active = false;
