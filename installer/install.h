@@ -33,6 +33,7 @@ struct Layout {
     std::wstring classes; // the user's file classes: what opens a folder or a drive is said there
     std::filesystem::path start_menu; // "Programs" of the Start menu for all users: Start and the search card list its shortcuts
     bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
+    std::wstring winlogon_key; // current user's Winlogon key; shell registration is scoped to this user
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
     /// would be a way to write any HKLM value.
