@@ -29,6 +29,7 @@ namespace {
 constexpr wchar_t kClass[] = L"WinCppTerminal";
 constexpr UINT kOutput = WM_APP + 1;
 constexpr UINT kPowerShell = 100, kCmd = 101, kClear = 102;
+constexpr UINT kCopy = 103, kPaste = 104, kSelectAll = 105, kClearOutput = 106;
 constexpr UINT_PTR kInputSubclass = 1;
 constexpr int kStrip = 42, kInputHeight = 38, kStatus = 24;
 
@@ -46,6 +47,9 @@ struct State {
     Colour background = palette().bg;
     bool bold = false;
     bool glass = false;
+    std::wstring reverse_query;
+    std::size_t reverse_at = 0;
+    bool reverse_active = false;
 } g;
 
 std::wstring system_exe(std::wstring_view name) {
@@ -436,6 +440,51 @@ void persist_history() {
     MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
+void show_context_menu(HWND target, LPARAM position) {
+    POINT point{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+    if (point.x == -1 && point.y == -1) {
+        GetCursorPos(&point);
+    }
+    HMENU menu = CreatePopupMenu();
+    if (menu == nullptr) return;
+    const bool output = target == g.output_view;
+    if (output) {
+        AppendMenuW(menu, MF_STRING, kCopy, L"Copy");
+        AppendMenuW(menu, MF_STRING, kSelectAll, L"Select all");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kClearOutput, L"Clear output");
+    } else {
+        AppendMenuW(menu, MF_STRING, kPaste, L"Paste");
+        AppendMenuW(menu, MF_STRING, kSelectAll, L"Select all");
+    }
+    SetForegroundWindow(g.main);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, point.x, point.y, 0, g.main, nullptr);
+    const UINT command = GetMenuDefaultItem(menu, FALSE, 0);
+    (void)command;
+    DestroyMenu(menu);
+}
+
+void reverse_search() {
+    if (g.history.empty()) return;
+    if (!g.reverse_active) {
+        const int length = GetWindowTextLengthW(g.input_view);
+        g.reverse_query.resize(static_cast<std::size_t>(length));
+        if (length > 0) GetWindowTextW(g.input_view, g.reverse_query.data(), length + 1);
+        g.reverse_at = std::min(g.history_at, g.history.size());
+        g.reverse_active = true;
+    }
+    for (std::size_t n = 0; n < g.history.size(); ++n) {
+        if (g.reverse_at == 0) g.reverse_at = g.history.size();
+        --g.reverse_at;
+        const auto& candidate = g.history[g.reverse_at];
+        if (g.reverse_query.empty() || candidate.find(g.reverse_query) != std::wstring::npos) {
+            SetWindowTextW(g.input_view, candidate.c_str());
+            SendMessageW(g.input_view, EM_SETSEL, -1, -1);
+            return;
+        }
+    }
+}
+
 void submit() {
     const int length = GetWindowTextLengthW(g.input_view);
     std::wstring line(static_cast<std::size_t>(length) + 1, L'\0');
@@ -455,7 +504,21 @@ void submit() {
 
 LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (message == WM_KEYDOWN) {
+        if (wp == VK_ESCAPE) {
+            g.reverse_active = false;
+            return 0;
+        }
+        if (wp == 'R' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+            reverse_search();
+            return 0;
+        }
+        if (wp == 'V' && (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+            (GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+            SendMessageW(h, WM_PASTE, 0, 0);
+            return 0;
+        }
         if (wp == VK_RETURN) {
+            g.reverse_active = false;
             submit();
             return 0;
         }
@@ -478,6 +541,10 @@ LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR
             return 0;
         }
     }
+    if (message == WM_CONTEXTMENU) {
+        show_context_menu(h, lp);
+        return 0;
+    }
     return DefSubclassProc(h, message, wp, lp);
 }
 
@@ -495,6 +562,29 @@ void layout() {
                     static_cast<SHORT>(std::clamp<LONG>((size.cy - strip - input - status) / px(19), 8, 120))};
         ResizePseudoConsole(g.pseudo, cells);
     }
+}
+
+LRESULT CALLBACK output_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (message == WM_CONTEXTMENU) {
+        show_context_menu(h, lp);
+        return 0;
+    }
+    if (message == WM_KEYDOWN) {
+        if (wp == 'A' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+            SendMessageW(h, EM_SETSEL, 0, -1);
+            return 0;
+        }
+        if (wp == 'L' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+            SendMessageW(h, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+            return 0;
+        }
+        if (wp == 'C' && (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+            (GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+            SendMessageW(h, WM_COPY, 0, 0);
+            return 0;
+        }
+    }
+    return DefSubclassProc(h, message, wp, lp);
 }
 
 LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
@@ -517,9 +607,19 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             start_shell(false);
         } else if (LOWORD(wp) == kCmd) {
             start_shell(true);
-        } else if (LOWORD(wp) == kClear) {
+        } else if (LOWORD(wp) == kClear || LOWORD(wp) == kClearOutput) {
             SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
             SetFocus(g.input_view);
+        } else if (LOWORD(wp) == kCopy) {
+            SendMessageW(g.output_view, WM_COPY, 0, 0);
+        } else if (LOWORD(wp) == kPaste) {
+            SetFocus(g.input_view);
+            SendMessageW(g.input_view, WM_PASTE, 0, 0);
+        } else if (LOWORD(wp) == kSelectAll) {
+            HWND focus = GetFocus();
+            if (focus != g.input_view) focus = g.output_view;
+            SetFocus(focus);
+            SendMessageW(focus, EM_SETSEL, 0, -1);
         }
         return 0;
     case kOutput: {
@@ -533,6 +633,7 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         RemoveWindowSubclass(g.input_view, input_proc, kInputSubclass);
+        RemoveWindowSubclass(g.output_view, output_proc, kInputSubclass);
         PostQuitMessage(0);
         return 0;
     default:
@@ -581,6 +682,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     }
     SendMessageW(g.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
     SetWindowSubclass(g.input_view, input_proc, kInputSubclass, 0);
+    SetWindowSubclass(g.output_view, output_proc, kInputSubclass, 0);
     load_history();
     layout();
     ShowWindow(g.main, SW_SHOW);
