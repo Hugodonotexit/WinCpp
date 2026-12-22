@@ -249,11 +249,22 @@ void start_missing() {
 }
 
 bool bring_up_without_explorer() {
-    start_missing(); // launch once, then wait for the two marked windows; do not flood slow starts
-    for (int tenths = 0; tenths < 300; ++tenths) {
-        if (taskbar_up() && our_desktop() != nullptr) {
-            return true;
-        }
+    // The taskbar has its own logon task. Give that task a moment to win the startup race before launching a
+    // fallback copy; the taskbar's window-class guard then remains a second line of defence.
+    if (our_desktop() == nullptr) {
+        const auto desktop = desktop_exe();
+        if (!desktop.empty()) (void)start(desktop, L"--desktop");
+    }
+    for (int tenths = 0; tenths < 30; ++tenths) {
+        if (taskbar_up() && our_desktop() != nullptr) return true;
+        Sleep(100);
+    }
+    if (!taskbar_up()) {
+        const auto taskbar = sibling_exe(L"taskbar", L"wincpp-taskbar.exe");
+        if (!taskbar.empty()) (void)start(taskbar, L"--replace");
+    }
+    for (int tenths = 0; tenths < 270; ++tenths) {
+        if (taskbar_up() && our_desktop() != nullptr) return true;
         Sleep(100);
     }
     close_our_desktop();
