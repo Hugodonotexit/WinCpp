@@ -375,10 +375,24 @@ void apply(HWND main) {
     constexpr DWORD kAsWindows = 0xFFFF'FFFFu; // DWMWA_COLOR_DEFAULT
     const DWORD backdrop = mica ? 2u : 1u;     // 38: DWMSBT_MAINWINDOW (Mica), DWMSBT_NONE
     const bool has_mica = titled && SUCCEEDED(DwmSetWindowAttribute(main, 38, &backdrop, sizeof(backdrop))) && mica;
-    const DWORD caption = has_mica ? kAsWindows : GetPropW(main, kStripProp) != nullptr ? strip_colour() : is_xp_luna(current_style()) ? rgb(0, 82, 160) : p.bg, caption_text = is_xp_luna(current_style()) ? rgb(255, 255, 255) : p.text;
+    const bool luna = is_xp_luna(current_style());
+    const DWORD caption = has_mica ? kAsWindows : GetPropW(main, kStripProp) != nullptr ? strip_colour() : luna ? rgb(0, 82, 160) : p.bg;
+    const DWORD caption_text = luna ? rgb(255, 255, 255) : p.text;
     (void)DwmSetWindowAttribute(main, 20, &dark, sizeof(dark));
     (void)DwmSetWindowAttribute(main, 35, &caption, sizeof(caption));
     (void)DwmSetWindowAttribute(main, 36, &caption_text, sizeof(caption_text));
+    if (luna && titled) {
+        // Luna uses crisp, square window corners and a blue frame rather than Windows 11's rounded outline.
+        constexpr DWORD kSquareCorners = 1; // DWMWCP_DONOTROUND
+        const DWORD frame = rgb(0, 82, 160);
+        (void)DwmSetWindowAttribute(main, 33, &kSquareCorners, sizeof(kSquareCorners)); // DWMWA_WINDOW_CORNER_PREFERENCE
+        (void)DwmSetWindowAttribute(main, 34, &frame, sizeof(frame)); // DWMWA_BORDER_COLOR
+    } else if (titled) {
+        constexpr DWORD kDefaultCorners = 0; // DWMWCP_DEFAULT
+        constexpr DWORD kDefaultColour = 0xFFFF'FFFFu; // DWMWA_COLOR_DEFAULT
+        (void)DwmSetWindowAttribute(main, 33, &kDefaultCorners, sizeof(kDefaultCorners));
+        (void)DwmSetWindowAttribute(main, 34, &kDefaultColour, sizeof(kDefaultColour));
+    }
     EnumChildWindows(main, style_child, 0);
     if (const HMENU bar = GetMenu(main)) {
         MENUINFO info = {};
