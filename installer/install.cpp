@@ -124,7 +124,7 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         return r;
     }
     // the key's default value: Win+R and `start` find the exe by its name
-    if (const auto r = journal.set_reg(layout.app_path_key(c), L"", reg_sz(target.native())); !r) {
+    if (const auto r = journal.set_reg(layout.app_path_key(c), L"", reg_sz(L"\"" + target.native() + L"\"")); !r) {
         return r;
     }
     if (const auto r = add_shortcut(journal, c, layout, target); !r) {
