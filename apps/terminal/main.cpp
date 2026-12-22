@@ -166,14 +166,14 @@ void trim_scrollback() {
     const LRESULT length = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
     if (length <= limit) return;
 
-    std::wstring prefix(static_cast<std::size_t>(inspect) + 1, L'\\0');
+    std::wstring prefix(static_cast<std::size_t>(inspect) + 1, L'\0');
     TEXTRANGEW range{};
     range.chrg = {0, inspect};
     range.lpstrText = prefix.data();
     SendMessageW(g.output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
     prefix.resize(wcsnlen_s(prefix.c_str(), prefix.size()));
 
-    const std::size_t boundary = prefix.find(L'\\n', static_cast<std::size_t>(inspect * 3 / 4));
+    const std::size_t boundary = prefix.find(L'\n', static_cast<std::size_t>(inspect * 3 / 4));
     const LRESULT remove = static_cast<LRESULT>(boundary == std::wstring::npos ? prefix.size() : boundary + 1);
     if (remove <= 0) return;
     SendMessageW(g.output_view, EM_SETSEL, 0, remove);
