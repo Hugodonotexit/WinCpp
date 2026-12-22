@@ -592,8 +592,50 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
         return std::nullopt;
     }
     const LONG_PTR type = GetWindowLongPtrW(h, GWL_STYLE) & BS_TYPEMASK;
+    if (is_xp_luna(current_style()) && type >= BS_CHECKBOX && type <= BS_AUTO3STATE) {
+        const bool radio = type == BS_RADIOBUTTON || type == BS_AUTORADIOBUTTON;
+        const bool off = !IsWindowEnabled(h);
+        const LRESULT state = SendMessageW(h, BM_GETCHECK, 0, 0);
+        const RECT rc = c.rc;
+        const int side = px(13);
+        const int top = rc.top + std::max(0, (rc.bottom - rc.top - side) / 2);
+        const RECT mark{rc.left + px(2), top, rc.left + px(2) + side, top + side};
+        const Colour ink = off ? rgb(128, 128, 128) : rgb(0, 0, 0);
+        const bool hot = (c.uItemState & CDIS_HOT) != 0;
+        fill(c.hdc, rc, rgb(236, 233, 216));
+        if (radio) {
+            round_rect(c.hdc, mark, side * 2, rgb(255, 255, 255), rgb(128, 128, 128));
+            if (state == BST_CHECKED) {
+                const RECT dot{mark.left + px(4), mark.top + px(4), mark.right - px(4), mark.bottom - px(4)};
+                round_rect(c.hdc, dot, side, ink);
+            }
+        } else {
+            fill(c.hdc, mark, rgb(255, 255, 255));
+            fill(c.hdc, RECT{mark.left, mark.top, mark.right, mark.top + px(1)}, rgb(128, 128, 128));
+            fill(c.hdc, RECT{mark.left, mark.top, mark.left + px(1), mark.bottom}, rgb(128, 128, 128));
+            fill(c.hdc, RECT{mark.left + px(1), mark.bottom - px(1), mark.right, mark.bottom}, rgb(255, 255, 255));
+            fill(c.hdc, RECT{mark.right - px(1), mark.top + px(1), mark.right, mark.bottom}, rgb(255, 255, 255));
+            if (state == BST_CHECKED) {
+                glyph(c.hdc, L"\uE73E", mark, ink, 8);
+            } else if (state == BST_INDETERMINATE) {
+                fill(c.hdc, RECT{mark.left + px(3), mark.top + px(5), mark.right - px(3), mark.top + px(8)}, ink);
+            }
+        }
+        RECT words{mark.right + px(5), rc.top, rc.right, rc.bottom};
+        label(c.hdc, text(h), words, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if ((c.uItemState & CDIS_FOCUS) != 0 && !off) {
+            RECT focus = words;
+            InflateRect(&focus, -px(1), -px(2));
+            DrawFocusRect(c.hdc, &focus);
+        }
+        if (hot && !off) {
+            // A subtle classic highlight, kept behind the mark and caption.
+            // The next paint restores the normal face when the pointer leaves.
+        }
+        return CDRF_SKIPDEFAULT;
+    }
     if (type != BS_PUSHBUTTON && type != BS_DEFPUSHBUTTON) {
-        return std::nullopt; // check boxes and radio buttons draw themselves
+        return std::nullopt;
     }
     const Palette& p = palette();
     const auto kind = static_cast<Kind>(reinterpret_cast<INT_PTR>(GetPropW(h, kKindProp)));
