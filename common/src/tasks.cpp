@@ -303,7 +303,7 @@ Result<void> create_user_logon(const AtLogon& spec) {
     }
     const bool ok = SUCCEEDED(hr) && SUCCEEDED(hr = service->NewTask(0, &definition)) &&
         SUCCEEDED(hr = definition->get_Principal(&principal)) && SUCCEEDED(hr = principal->put_UserId(user_v.bstrVal)) &&
-        SUCCEEDED(hr = principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN)) && SUCCEEDED(hr = principal->put_RunLevel(TASK_RUNLEVEL_HIGHEST)) &&
+        SUCCEEDED(hr = principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN)) && SUCCEEDED(hr = principal->put_RunLevel(TASK_RUNLEVEL_LUA)) &&
         SUCCEEDED(hr = definition->get_Settings(&settings)) && SUCCEEDED(hr = settings->put_ExecutionTimeLimit(no_limit.get())) &&
         SUCCEEDED(hr = settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE)) && SUCCEEDED(hr = settings->put_StopIfGoingOnBatteries(VARIANT_FALSE)) &&
         SUCCEEDED(hr = settings->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)) && SUCCEEDED(hr = settings->put_RestartCount(3)) &&
