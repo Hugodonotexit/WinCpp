@@ -340,8 +340,10 @@ int side_now();
 
 /// As wide as the dock's buttons want to be.
 int dock_wanted() {
-    const int button = is_macos(current_style()) ? 56 : kMinButton;
-    return px(kGap) * 3 + px(kStart) + static_cast<int>(g.items.size()) * (px(button) + px(kGap)) + side_now();
+    const Style style = current_style();
+    const int button = is_macos(style) ? 56 : kMinButton;
+    const int start = is_xp_luna(style) ? 88 : kStart; // XP's Start button is a wide green lozenge, not a square icon.
+    return px(kGap) * 3 + px(start) + static_cast<int>(g.items.size()) * (px(button) + px(kGap)) + side_now();
 }
 
 RECT bar_rect() {
@@ -516,11 +518,13 @@ int side_now() {
 
 tb::Layout layout_now() {
     const SIZE c = client(g.main);
-    if (is_fluent(current_style()) && !g_dock) { // Windows 11: icons without names, in the middle of the bar
+    const Style style = current_style();
+    if (is_fluent(style) && !g_dock) { // Windows 11: icons without names, in the middle of the bar
         return tb::centred(tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMinButton)), c.cx, px(kGap));
     }
-    const int button = g_dock && is_macos(current_style()) ? 56 : kMinButton;
-    return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(button), px(button));
+    const int button = g_dock && is_macos(style) ? 56 : kMinButton;
+    const int start = is_xp_luna(style) ? 88 : kStart;
+    return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(start), side_now(), px(kGap), px(button), px(button));
 }
 
 /// Which part of the right side is at client x.
@@ -1082,7 +1086,7 @@ void paint(Surface& s, const RECT& r, bool background) {
     }
     if (is_xp_luna(style)) {
         s.round(start, px(12), g.hover.part == tb::Part::start ? rgb(111, 190, 91) : rgb(65, 150, 58), rgb(31, 101, 38));
-        s.label(L"start", start, rgb(255, 255, 255), DT_CENTER | DT_VCENTER, g.clock_font.get());
+        s.label(L"Start", start, rgb(255, 255, 255), DT_CENTER | DT_VCENTER, g.clock_font.get());
     } else if (is_macos(style)) { // Launchpad: nine light dots inside the system-blue roundel
         const int middle = (top + bottom) / 2, cx = (start.left + start.right) / 2;
         const int outer = px(16), dot = px(3), step = px(7);
