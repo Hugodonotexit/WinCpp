@@ -235,6 +235,8 @@ std::filesystem::path desktop_exe() {
     return sibling_exe(L"desktop", L"wincpp-desktop.exe");
 }
 
+void close_our_desktop();
+
 void start_missing() {
     if (our_desktop() == nullptr) {
         const auto desktop = desktop_exe();
