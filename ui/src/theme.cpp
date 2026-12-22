@@ -600,6 +600,7 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
     const bool pressed = (c.uItemState & CDIS_SELECTED) != 0;
     const float level = hover_level(h, (c.uItemState & CDIS_HOT) != 0);
     const bool active = GetPropW(h, kActiveProp) != nullptr;
+    const bool off = (c.uItemState & CDIS_DISABLED) != 0;
     const int radius = px(control_radius(current_style()));
     const std::wstring caption = text(h);
     const RECT rc = c.rc;
