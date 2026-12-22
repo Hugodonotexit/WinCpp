@@ -592,7 +592,7 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
         return std::nullopt;
     }
     const LONG_PTR type = GetWindowLongPtrW(h, GWL_STYLE) & BS_TYPEMASK;
-    if (is_xp_luna(current_style()) && type >= BS_CHECKBOX && type <= BS_AUTO3STATE) {
+    if (is_xp_luna(current_style()) && ((type >= BS_CHECKBOX && type <= BS_AUTO3STATE) || type == BS_AUTORADIOBUTTON)) {
         const bool radio = type == BS_RADIOBUTTON || type == BS_AUTORADIOBUTTON;
         const bool off = !IsWindowEnabled(h);
         const LRESULT state = SendMessageW(h, BM_GETCHECK, 0, 0);
@@ -601,7 +601,6 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
         const int top = rc.top + std::max(0, (rc.bottom - rc.top - side) / 2);
         const RECT mark{rc.left + px(2), top, rc.left + px(2) + side, top + side};
         const Colour ink = off ? rgb(128, 128, 128) : rgb(0, 0, 0);
-        const bool hot = (c.uItemState & CDIS_HOT) != 0;
         fill(c.hdc, rc, rgb(236, 233, 216));
         if (radio) {
             round_rect(c.hdc, mark, side * 2, rgb(255, 255, 255), rgb(128, 128, 128));
@@ -627,10 +626,6 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
             RECT focus = words;
             InflateRect(&focus, -px(1), -px(2));
             DrawFocusRect(c.hdc, &focus);
-        }
-        if (hot && !off) {
-            // A subtle classic highlight, kept behind the mark and caption.
-            // The next paint restores the normal face when the pointer leaves.
         }
         return CDRF_SKIPDEFAULT;
     }
