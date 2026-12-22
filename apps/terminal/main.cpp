@@ -49,6 +49,15 @@ struct TerminalSession {
     void write(std::wstring_view text);
     TerminalSession(const TerminalSession&) = delete;
     TerminalSession& operator=(const TerminalSession&) = delete;
+    bool escape = false, csi = false, osc = false, osc_escape = false;
+    std::wstring csi_data;
+    std::wstring osc_data;
+    Colour foreground = palette().text;
+    Colour background = palette().bg;
+    bool bold = false;
+    void append(std::wstring_view value);
+    void sgr(std::wstring_view sequence);
+    void set_ansi_colour(CHARFORMAT2W& format) const;
 };
 
 struct State {
@@ -59,12 +68,6 @@ struct State {
     TerminalSession session;
     std::vector<std::wstring> history;
     std::size_t history_at = 0;
-    bool escape = false, csi = false, osc = false, osc_escape = false;
-    std::wstring csi_data;
-    std::wstring osc_data;
-    Colour foreground = palette().text;
-    Colour background = palette().bg;
-    bool bold = false;
     bool glass = false;
     int font_points = 10;
     std::wstring reverse_query;
@@ -109,16 +112,16 @@ Colour ansi_colour(int index) {
     return palette().text;
 }
 
-void set_ansi_colour(CHARFORMAT2W& format) {
+void TerminalSession::set_ansi_colour(CHARFORMAT2W& format) const {
     format = {};
     format.cbSize = sizeof(format);
     format.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
-    format.dwEffects = g.bold ? CFE_BOLD : 0;
-    format.crTextColor = g.foreground;
-    format.crBackColor = g.background;
+    format.dwEffects = bold ? CFE_BOLD : 0;
+    format.crTextColor = foreground;
+    format.crBackColor = background;
 }
 
-void sgr(std::wstring_view sequence) {
+void TerminalSession::sgr(std::wstring_view sequence) {
     std::vector<int> values;
     int number = 0;
     bool have_number = false;
@@ -137,27 +140,27 @@ void sgr(std::wstring_view sequence) {
     for (std::size_t i = 0; i < values.size(); ++i) {
         const int code = values[i];
         if (code == 0) {
-            g.foreground = palette().text;
-            g.background = palette().bg;
-            g.bold = false;
+            foreground = palette().text;
+            background = palette().bg;
+            bold = false;
         } else if (code == 1) {
-            g.bold = true;
+            bold = true;
         } else if (code == 22) {
-            g.bold = false;
+            bold = false;
         } else if (code >= 30 && code <= 37) {
-            g.foreground = ansi_colour(code - 30);
+            foreground = ansi_colour(code - 30);
         } else if (code == 39) {
-            g.foreground = palette().text;
+            foreground = palette().text;
         } else if (code >= 40 && code <= 47) {
-            g.background = ansi_colour(code - 40);
+            background = ansi_colour(code - 40);
         } else if (code == 49) {
-            g.background = palette().bg;
+            background = palette().bg;
         } else if (code >= 90 && code <= 97) {
-            g.foreground = ansi_colour(code - 90 + 8);
+            foreground = ansi_colour(code - 90 + 8);
         } else if (code >= 100 && code <= 107) {
-            g.background = ansi_colour(code - 100 + 8);
+            background = ansi_colour(code - 100 + 8);
         } else if ((code == 38 || code == 48) && i + 1 < values.size()) {
-            Colour colour = code == 38 ? g.foreground : g.background;
+            Colour colour = code == 38 ? foreground : background;
             if (values[i + 1] == 5 && i + 2 < values.size()) {
                 colour = ansi_colour(values[i + 2]);
                 i += 2;
@@ -166,8 +169,8 @@ void sgr(std::wstring_view sequence) {
                              std::clamp(values[i + 4], 0, 255));
                 i += 4;
             }
-            if (code == 38) g.foreground = colour;
-            else g.background = colour;
+            if (code == 38) foreground = colour;
+            else background = colour;
         }
     }
 }
@@ -194,7 +197,7 @@ void trim_scrollback() {
 }
 
 /// Output is appended in batches. The worker only reads ConPTY; RichEdit and theme work stay on the UI thread.
-void append(std::wstring_view value) {
+void TerminalSession::append(std::wstring_view value) {
     if (g.output_view == nullptr || value.empty()) return;
     std::wstring run;
     run.reserve(value.size());
@@ -209,17 +212,17 @@ void append(std::wstring_view value) {
         run.clear();
     };
     for (wchar_t ch : value) {
-        if (g.osc) {
-            const bool terminated = ch == 7 || (g.osc_escape && ch == L'\\');
+        if (osc) {
+            const bool terminated = ch == 7 || (osc_escape && ch == L'\\');
             if (terminated) {
-                g.osc = false;
-                g.osc_escape = false;
-                g.escape = false;
-                const std::size_t separator = g.osc_data.find(L';');
+                osc = false;
+                osc_escape = false;
+                escape = false;
+                const std::size_t separator = osc_data.find(L';');
                 if (separator != std::wstring::npos &&
-                    (g.osc_data.substr(0, separator) == L"0" || g.osc_data.substr(0, separator) == L"2")) {
+                    (osc_data.substr(0, separator) == L"0" || osc_data.substr(0, separator) == L"2")) {
                     std::wstring title;
-                    for (wchar_t character : std::wstring_view(g.osc_data).substr(separator + 1)) {
+                    for (wchar_t character : std::wstring_view(osc_data).substr(separator + 1)) {
                         if (character >= 0x20 && character != 0x7f && title.size() < 256) {
                             title += character;
                         }
@@ -228,46 +231,46 @@ void append(std::wstring_view value) {
                         SetWindowTextW(g.main, (L"WinCpp Terminal — " + title).c_str());
                     }
                 }
-                g.osc_data.clear();
+                osc_data.clear();
             } else {
-                if (g.osc_escape) g.osc_escape = false;
+                if (osc_escape) osc_escape = false;
                 if (ch == 0x1b) {
-                    g.osc_escape = true;
-                } else if (g.osc_data.size() < 512) {
-                    g.osc_data += ch;
+                    osc_escape = true;
+                } else if (osc_data.size() < 512) {
+                    osc_data += ch;
                 }
             }
             continue;
         }
-        if (g.escape) {
-            if (!g.csi && ch == L'[') {
-                g.csi = true;
-                g.csi_data.clear();
+        if (escape) {
+            if (!csi && ch == L'[') {
+                csi = true;
+                csi_data.clear();
                 continue;
             }
-            if (!g.csi && ch == L']') {
-                g.osc = true;
-                g.osc_data.clear();
+            if (!csi && ch == L']') {
+                osc = true;
+                osc_data.clear();
                 continue;
             }
-            g.escape = false;
+            escape = false;
             continue;
         }
-        if (g.csi) {
+        if (csi) {
             if (ch >= 0x40 && ch <= 0x7e) {
                 if (ch == L'm') {
                     flush();
-                    sgr(g.csi_data);
+                    sgr(csi_data);
                 }
-                g.csi = false;
-                g.csi_data.clear();
-            } else if (g.csi_data.size() < 64) {
-                g.csi_data += ch;
+                csi = false;
+                csi_data.clear();
+            } else if (csi_data.size() < 64) {
+                csi_data += ch;
             }
             continue;
         }
         if (ch == 0x1b) {
-            g.escape = true;
+            escape = true;
             continue;
         }
         if (ch == L'\n' && (run.empty() || run.back() != L'\r')) run += L'\r';
@@ -309,11 +312,12 @@ void TerminalSession::stop(HWND target) {
 
 bool TerminalSession::start(bool use_cmd, HWND target) {
     stop(target);
-    g.escape = g.csi = g.osc = g.osc_escape = false;
-    g.csi_data.clear();
-    g.foreground = palette().text;
-    g.background = palette().bg;
-    g.bold = false;
+    escape = csi = osc = osc_escape = false;
+    csi_data.clear();
+    osc_data.clear();
+    foreground = palette().text;
+    background = palette().bg;
+    bold = false;
     SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
 
     wil::unique_handle child_input, parent_input, parent_output, child_output;
@@ -851,7 +855,7 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case kOutput: {
         std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lp));
-        append(*text);
+        g.session.append(*text);
         return 0;
     }
     case WM_CLOSE:
