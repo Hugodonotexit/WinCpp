@@ -176,7 +176,7 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         if (layout.winlogon_key.empty()) {
             return Error{L"The current user's Winlogon key is not configured."};
         }
-        if (const auto r = journal.set_reg(layout.winlogon_key, L"Shell", reg_sz(target.native())); !r) {
+        if (const auto r = journal.set_reg(layout.winlogon_key, L"Shell", reg_sz(L"\"" + target.native() + L"\"")); !r) {
             return r;
         }
         return journal.set_reg(layout.run_key, Layout::kShellRun, reg_sz(L""));
