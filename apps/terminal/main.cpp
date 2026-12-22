@@ -159,6 +159,27 @@ void sgr(std::wstring_view sequence) {
     }
 }
 
+/// Keep the visible scrollback bounded so a long-running shell cannot grow RichEdit without limit.
+void trim_scrollback() {
+    constexpr LRESULT limit = 1024 * 1024;
+    constexpr LRESULT inspect = 256 * 1024;
+    const LRESULT length = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
+    if (length <= limit) return;
+
+    std::wstring prefix(static_cast<std::size_t>(inspect) + 1, L'\\0');
+    TEXTRANGEW range{};
+    range.chrg = {0, inspect};
+    range.lpstrText = prefix.data();
+    SendMessageW(g.output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
+    prefix.resize(wcsnlen_s(prefix.c_str(), prefix.size()));
+
+    const std::size_t boundary = prefix.find(L'\\n', static_cast<std::size_t>(inspect * 3 / 4));
+    const LRESULT remove = static_cast<LRESULT>(boundary == std::wstring::npos ? prefix.size() : boundary + 1);
+    if (remove <= 0) return;
+    SendMessageW(g.output_view, EM_SETSEL, 0, remove);
+    SendMessageW(g.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
+}
+
 /// Output is appended in batches. The worker only reads ConPTY; RichEdit and theme work stay on the UI thread.
 void append(std::wstring_view value) {
     if (g.output_view == nullptr || value.empty()) return;
@@ -240,6 +261,9 @@ void append(std::wstring_view value) {
         run += ch;
     }
     flush();
+    trim_scrollback();
+    const LRESULT end = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
+    SendMessageW(g.output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
     SendMessageW(g.output_view, EM_SCROLLCARET, 0, 0);
 }
 
