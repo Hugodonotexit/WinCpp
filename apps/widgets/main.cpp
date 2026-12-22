@@ -38,6 +38,7 @@ struct PrinterHandle {
 struct {
     HWND main = nullptr, clock = nullptr, calendar = nullptr, network = nullptr;
     HWND jobs = nullptr, note = nullptr, todo = nullptr, status = nullptr;
+    std::array<HWND, 6> panels{};
     bool desktop = false;
     std::vector<Job> queue;
     wil::unique_hfont heading;
@@ -58,6 +59,36 @@ std::filesystem::path data_file() {
     std::filesystem::path path(raw);
     CoTaskMemFree(raw);
     return path / L"WinCpp" / L"widgets.txt";
+}
+constexpr std::array<const wchar_t*, 6> kPanelKeys{L"clock",L"calendar",L"network",L"printer",L"note",L"todo"};
+std::filesystem::path layout_file() {
+    auto path=data_file();
+    if(path.empty()) return {};
+    path += L".layout.ini";
+    return path;
+}
+void save_panel_state(std::size_t i) {
+    if(i>=g.panels.size() || !g.panels[i] || !IsWindow(g.panels[i])) return;
+    RECT r{}; if(!GetWindowRect(g.panels[i],&r)) return;
+    const auto path=layout_file(); if(path.empty()) return;
+    const auto file=path.wstring();
+    wchar_t rect[96]{};
+    swprintf_s(rect,L"%ld,%ld,%ld,%ld",r.left,r.top,r.right-r.left,r.bottom-r.top);
+    WritePrivateProfileStringW(kPanelKeys[i],L"rect",rect,file.c_str());
+    WritePrivateProfileStringW(kPanelKeys[i],L"visible",IsWindowVisible(g.panels[i])?L"1":L"0",file.c_str());
+}
+void restore_panel_state(std::size_t i,int x,int y,int w,int h) {
+    if(i>=g.panels.size() || !g.panels[i]) return;
+    const auto path=layout_file(); if(path.empty()) return;
+    const auto file=path.wstring(); wchar_t rect[96]{};
+    GetPrivateProfileStringW(kPanelKeys[i],L"rect",L"",rect,96,file.c_str());
+    int rx=x,ry=y,rw=w,rh=h;
+    if(swscanf_s(rect,L"%d,%d,%d,%d",&rx,&ry,&rw,&rh)!=4) {rx=x;ry=y;rw=w;rh=h;}
+    const int sw=GetSystemMetrics(SM_CXSCREEN), sh=GetSystemMetrics(SM_CYSCREEN);
+    rw=std::clamp(rw,px(240),std::max(px(240),sw)); rh=std::clamp(rh,px(140),std::max(px(140),sh));
+    rx=std::clamp(rx,0,std::max(0,sw-rw)); ry=std::clamp(ry,0,std::max(0,sh-rh));
+    SetWindowPos(g.panels[i],nullptr,rx,ry,rw,rh,SWP_NOZORDER|SWP_NOACTIVATE);
+    ShowWindow(g.panels[i],GetPrivateProfileIntW(kPanelKeys[i],L"visible",1,file.c_str())?SW_SHOWNOACTIVATE:SW_HIDE);
 }
 void load_text(HWND edit, std::size_t index) {
     const auto path = data_file();
@@ -250,120 +281,72 @@ HWND desktop_anchor() {
     }
 }
 
-void show_widget_group(int command, bool visible) {
-    HWND card = nullptr;
-    std::array<HWND, 5> controls{};
-    switch (command) {
-    case kViewClock: card = GetDlgItem(g.main, 205); controls[0] = g.clock; break;
-    case kViewCalendar: card = GetDlgItem(g.main, 200); controls[0] = g.calendar; break;
-    case kViewNetwork: card = GetDlgItem(g.main, 201); controls[0] = g.network; break;
-    case kViewPrinter:
-        card = GetDlgItem(g.main, 202);
-        controls = {g.jobs, GetDlgItem(g.main, kRefresh), GetDlgItem(g.main, kPause),
-                    GetDlgItem(g.main, kResume), GetDlgItem(g.main, kDelete)};
-        if (g.status) ShowWindow(g.status, visible ? SW_SHOW : SW_HIDE);
-        break;
-    case kViewNote: card = GetDlgItem(g.main, 203); controls[0] = g.note; break;
-    case kViewTodo: card = GetDlgItem(g.main, 204); controls[0] = g.todo; break;
-    default: return;
-    }
-    if (card) ShowWindow(card, visible ? SW_SHOW : SW_HIDE);
-    for (HWND control : controls) if (control) ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+void show_widget_group(int command,bool visible) {
+    if(command<kViewClock || command>kViewTodo) return;
+    const std::size_t i=static_cast<std::size_t>(command-kViewClock);
+    ShowWindow(g.panels[i],visible?SW_SHOW:SW_HIDE);
+    save_panel_state(i);
 }
 void show_widget_menu(HWND owner) {
-    HMENU menu = CreatePopupMenu();
-    if (!menu) return;
-    const std::array<std::pair<int, const wchar_t*>, 6> entries{{
-        {kViewClock, L"Clock"}, {kViewCalendar, L"Calendar"},
-        {kViewNetwork, L"Network"}, {kViewPrinter, L"Printer queue"},
-        {kViewNote, L"Sticky note"}, {kViewTodo, L"To-do list"}
+    HMENU menu=CreatePopupMenu(); if(!menu) return;
+    const std::array<std::pair<int,const wchar_t*>,6> entries{{
+        {kViewClock,L"Clock"},{kViewCalendar,L"Calendar"},{kViewNetwork,L"Network"},
+        {kViewPrinter,L"Printer queue"},{kViewNote,L"Sticky note"},{kViewTodo,L"To-do list"}
     }};
-    for (const auto& [id, name] : entries) {
-        HWND target = id == kViewClock ? g.clock : id == kViewCalendar ? g.calendar :
-            id == kViewNetwork ? g.network : id == kViewPrinter ? g.jobs :
-            id == kViewNote ? g.note : g.todo;
-        AppendMenuW(menu, MF_STRING | (IsWindowVisible(target) ? MF_CHECKED : MF_UNCHECKED), id, name);
+    for(const auto& [id,name]:entries) {
+        const auto i=static_cast<std::size_t>(id-kViewClock);
+        AppendMenuW(menu,MF_STRING|(IsWindowVisible(g.panels[i])?MF_CHECKED:MF_UNCHECKED),id,name);
     }
-    POINT point{};
-    GetCursorPos(&point);
-    const int selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                        point.x, point.y, 0, owner, nullptr);
+    POINT p{}; GetCursorPos(&p);
+    const int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,owner,nullptr);
     DestroyMenu(menu);
-    if (selected >= kViewClock && selected <= kViewTodo) {
-        HWND target = selected == kViewClock ? g.clock : selected == kViewCalendar ? g.calendar :
-            selected == kViewNetwork ? g.network : selected == kViewPrinter ? g.jobs :
-            selected == kViewNote ? g.note : g.todo;
-        show_widget_group(selected, !IsWindowVisible(target));
+    if(selected>=kViewClock && selected<=kViewTodo) {
+        const auto i=static_cast<std::size_t>(selected-kViewClock);
+        show_widget_group(selected,!IsWindowVisible(g.panels[i]));
     }
 }
-
 void layout_widgets() {
-    if (!g.main || !g.clock) return;
-    const SIZE area = client(g.main);
-    const int pad = px(16), gap = px(12);
-    const int width = std::max(px(300), static_cast<int>(area.cx) - pad * 2);
-    const int left = std::max(px(300), (width - gap) / 2);
-    const int right = std::max(px(260), width - left - gap);
-    const int x2 = pad + left + gap;
-    const int top = px(74), half = px(190), lower = top + px(252);
-    const int card_height = std::max(px(170), static_cast<int>(area.cy) - lower - pad);
-    place(g.clock, pad, pad, width, px(40));
-    place(g.calendar, pad, top, left, half);
-    place(g.network, pad, top + half + gap, left, px(180));
-    place(g.jobs, x2, top, right, px(170));
-    place(g.status, x2, top + px(214), right, px(26));
-    place(g.note, pad, lower, left, card_height);
-    place(g.todo, x2, lower, right, card_height);
-    for (const auto [id, x, y, w, h] : std::array<std::array<int,5>,6>{{
-        {{205,pad - px(4),pad - px(8),width + px(8),px(56)}},
-        {{200,pad,top - px(8),left,half + px(16)}},
-        {{201,pad,top + half + gap - px(8),left,px(196)}},
-        {{202,x2,top - px(8),right,px(250)}},
-        {{203,pad,lower - px(8),left,card_height + px(16)}},
-        {{204,x2,lower - px(8),right,card_height + px(16)}}
-    }}) {
-        HWND card = GetDlgItem(g.main, id);
-        if (card) place(card, x, y, w, h);
+    for(std::size_t i=0;i<g.panels.size();++i) {
+        HWND p=g.panels[i]; if(!p) continue;
+        RECT r{}; GetClientRect(p,&r);
+        const int w=std::max(0,r.right-r.left),h=std::max(0,r.bottom-r.top),pad=px(12);
+        switch(i) {
+        case 0: place(g.clock,pad,pad,std::max(0,w-2*pad),std::max(px(28),h-2*pad)); break;
+        case 1: place(g.calendar,pad,pad,std::max(0,w-2*pad),std::max(0,h-2*pad)); break;
+        case 2: place(g.network,pad,pad,std::max(0,w-2*pad),std::max(0,h-2*pad)); break;
+        case 3: {
+            const int gap=px(5), row=px(30), bw=std::max(px(48),(w-2*pad-3*gap)/4);
+            place(g.jobs,pad,pad,std::max(0,w-2*pad),std::max(0,h-2*pad- row-px(28)-gap*2));
+            const int y=std::max(pad,h-pad-row-px(28)-gap);
+            place(GetDlgItem(p,kRefresh),pad,y,bw,row);
+            place(GetDlgItem(p,kPause),pad+bw+gap,y,bw,row);
+            place(GetDlgItem(p,kResume),pad+2*(bw+gap),y,bw,row);
+            place(GetDlgItem(p,kDelete),pad+3*(bw+gap),y,bw,row);
+            place(g.status,pad,h-pad-px(24),std::max(0,w-2*pad),px(22));
+            break;
+        }
+        case 4: place(g.note,pad,pad,std::max(0,w-2*pad),std::max(0,h-2*pad)); break;
+        case 5: place(g.todo,pad,pad,std::max(0,w-2*pad),std::max(0,h-2*pad)); break;
+        }
     }
-    const int action_y = top + px(176), action_w = std::max(px(72), (right - px(18)) / 4), action_gap = px(6);
-    place(GetDlgItem(g.main, kRefresh), x2, action_y, action_w, px(32));
-    place(GetDlgItem(g.main, kPause), x2 + action_w + action_gap, action_y, action_w, px(32));
-    place(GetDlgItem(g.main, kResume), x2 + 2 * (action_w + action_gap), action_y, action_w, px(32));
-    place(GetDlgItem(g.main, kDelete), x2 + 3 * (action_w + action_gap), action_y, action_w, px(32));
 }
-LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
+LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
+    switch(msg) {
     case WM_TIMER:
-        if (wp == 2) { KillTimer(h, 2); save_text(); return 0; }
-        if (wp == 1) update_clock();
-        else if (wp == 3) update_network();
+        if(wp==2){KillTimer(h,2);save_text();return 0;}
+        if(wp==1) update_clock();
+        else if(wp==3) update_network();
         return 0;
-    case WM_CONTEXTMENU:
-        show_widget_menu(h);
+    case WM_CONTEXTMENU: show_widget_menu(h); return 0;
+    case WM_SIZE: layout_widgets(); return 0;
+    case WM_MOVE:
+        for(std::size_t i=0;i<g.panels.size();++i) if(g.panels[i]==h){save_panel_state(i);break;}
         return 0;
-    case WM_SIZE:
-        layout_widgets();
-        return 0;
-    case WM_NCHITTEST:
-        if (g.desktop) {
-            const LRESULT hit = DefWindowProcW(h, msg, wp, lp);
-            RECT bounds{};
-            if (hit == HTCLIENT && GetWindowRect(h, &bounds) && GET_Y_LPARAM(lp) < bounds.top + px(42)) return HTCAPTION;
-            return hit;
-        }
-        break;
-    case WM_ACTIVATE:
-        if (g.desktop && LOWORD(wp) != WA_INACTIVE) {
-            SetWindowPos(h, desktop_anchor(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-        break;
     case WM_COMMAND:
-        if ((HIWORD(wp) == EN_CHANGE) && (LOWORD(wp) == kNote || LOWORD(wp) == kTodo)) {
-            KillTimer(h, 2);
-            SetTimer(h, 2, 900, nullptr);
-            return 0;
+        if(HIWORD(wp)==EN_CHANGE && (LOWORD(wp)==kNote || LOWORD(wp)==kTodo)) {
+            KillTimer(h,2); SetTimer(h,2,800,nullptr); return 0;
         }
-        switch (LOWORD(wp)) {
+        switch(LOWORD(wp)) {
         case kRefresh: refresh_jobs(); return 0;
         case kPause: job_action(JOB_CONTROL_PAUSE); return 0;
         case kResume: job_action(JOB_CONTROL_RESUME); return 0;
@@ -371,91 +354,53 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_CLOSE:
-        save_text();
-        DestroyWindow(h);
+        if(h==g.main) {
+            save_text();
+            for(std::size_t i=0;i<g.panels.size();++i) if(g.panels[i]) {save_panel_state(i);DestroyWindow(g.panels[i]);}
+            DestroyWindow(g.main);
+        } else {
+            for(std::size_t i=0;i<g.panels.size();++i) if(g.panels[i]==h){save_panel_state(i);ShowWindow(h,SW_HIDE);break;}
+        }
         return 0;
     case WM_DESTROY:
-        KillTimer(h, 1);
-        KillTimer(h, 2);
-        KillTimer(h, 3);
-        PostQuitMessage(0);
+        if(h==g.main) PostQuitMessage(0);
         return 0;
     }
-    return DefWindowProcW(h, msg, wp, lp);
+    return DefWindowProcW(h,msg,wp,lp);
 }
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command, _In_ int) {
+int WINAPI wWinMain(_In_ HINSTANCE,_In_opt_ HINSTANCE,_In_ PWSTR command,_In_ int) {
     apply_configured_language();
-    g.desktop = command && std::wstring_view(command).find(L"--desktop") != std::wstring_view::npos;
-    const DWORD style = g.desktop ? WS_POPUP | WS_CLIPCHILDREN : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
-    const DWORD ex = g.desktop ? WS_EX_TOOLWINDOW : 0;
-    g.main = window(kClass, L"WinCpp Widgets", 900, 700, proc, style, ex);
-    if (!g.main) return 1;
-    const int pad = px(16), gap = px(12), left = px(430), right = px(410);
-    const int top = px(74), half = px(190);
-    const int lower = top + px(252);
-    HWND clock_card = ctl(g.main, L"BUTTON", L"Clock", BS_GROUPBOX, 0, 205);
-    place(clock_card, pad - px(4), pad - px(8), px(868), px(56));
-    HWND calendar_card = ctl(g.main, L"BUTTON", L"Calendar", BS_GROUPBOX, 0, 200);
-    HWND network_card = ctl(g.main, L"BUTTON", L"Network", BS_GROUPBOX, 0, 201);
-    HWND printer_card = ctl(g.main, L"BUTTON", L"Printer queue", BS_GROUPBOX, 0, 202);
-    HWND note_card = ctl(g.main, L"BUTTON", L"Sticky note", BS_GROUPBOX, 0, 203);
-    HWND todo_card = ctl(g.main, L"BUTTON", L"To-do list", BS_GROUPBOX, 0, 204);
-    place(calendar_card, pad, top - px(8), left, half + px(16));
-    place(network_card, pad, top + half + gap - px(8), left, px(196));
-    place(printer_card, pad + left + gap, top - px(8), right, px(250));
-    place(note_card, pad, lower - px(8), left, px(246));
-    place(todo_card, pad + left + gap, lower - px(8), right, px(246));
-    g.clock = label(g.main, L"", kClock);
-    place(g.clock, pad, pad, client(g.main).cx - 2 * pad, px(40));
-    g.calendar = label(g.main, L"", kCalendar);
-    place(g.calendar, pad, top, left, half);
-    g.network = label(g.main, L"", kNetwork);
-    place(g.network, pad, top + half + gap, left, px(180));
-    g.jobs = ctl(g.main, L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE, kJobs);
-    place(g.jobs, pad + left + gap, top, right, px(170));
-    HWND refresh = button(g.main, L"Refresh", kRefresh);
-    HWND pause = button(g.main, L"Pause", kPause);
-    HWND resume = button(g.main, L"Resume", kResume);
-    HWND del = button(g.main, L"Delete", kDelete);
-    const int action_w = std::max(px(72), (right - px(18)) / 4), action_gap = px(6);
-    place(refresh, pad + left + gap, top + px(176), action_w, px(32));
-    place(pause, pad + left + gap + action_w + action_gap, top + px(176), action_w, px(32));
-    place(resume, pad + left + gap + 2 * (action_w + action_gap), top + px(176), action_w, px(32));
-    place(del, pad + left + gap + 3 * (action_w + action_gap), top + px(176), action_w, px(32));
-    g.status = label(g.main, L"", 0);
-    place(g.status, pad + left + gap, top + px(214), right, px(26));
-    label(g.main, L"Sticky note", kNote);
-    g.note = ctl(g.main, L"EDIT", L"", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, kNote);
-    place(g.note, pad, lower, left, px(230));
-    label(g.main, L"To-do list", kTodo);
-    g.todo = ctl(g.main, L"EDIT", L"", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, kTodo);
-    place(g.todo, pad + left + gap, lower, right, px(230));
-    load_text(g.note, 0);
-    load_text(g.todo, 1);
-    update_clock();
-    update_network();
-    refresh_jobs();
-    layout_widgets();
-    SetTimer(g.main, 1, 1000, nullptr);
-    SetTimer(g.main, 3, 15000, nullptr);
-    if (g.desktop) {
-        const int x = std::max(0, GetSystemMetrics(SM_CXSCREEN) - px(924));
-        const int y = std::max(0, GetSystemMetrics(SM_CYSCREEN) - px(724));
-        SetWindowPos(g.main, desktop_anchor(), x, y, px(900), px(700), SWP_NOACTIVATE);
-        ShowWindow(g.main, SW_SHOWNOACTIVATE);
-    } else {
-        ShowWindow(g.main, SW_SHOW);
+    g.desktop=command && std::wstring_view(command).find(L"--desktop")!=std::wstring_view::npos;
+    g.main=window(kClass,L"WinCpp Widgets — Dashboard",px(360),px(190),proc,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,0);
+    if(!g.main) return 1;
+    const std::array<const wchar_t*,6> titles{L"Clock",L"Calendar",L"Network",L"Printer queue",L"Sticky note",L"To-do list"};
+    const std::array<std::array<int,4>,6> defaults{{
+        {{px(900),px(40),px(340),px(110)}},{{px(900),px(170),px(340),px(260)}},
+        {{px(900),px(450),px(420),px(240)}},{{px(500),px(170),px(380),px(300)}},
+        {{px(500),px(490),px(380),px(300)}},{{px(900),px(710),px(380),px(300)}}
+    }};
+    for(std::size_t i=0;i<g.panels.size();++i) {
+        g.panels[i]=window(kClass,titles[i],defaults[i][2],defaults[i][3],proc,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,0);
+        if(!g.panels[i]) return 2;
     }
-    if (g.desktop) {
-        attach_theme(g.main);
-        MSG message{};
-        while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-        return static_cast<int>(message.wParam);
-    }
-    return ui::run(g.main);
+    g.clock=label(g.panels[0],L"",kClock);
+    g.calendar=label(g.panels[1],L"",kCalendar);
+    g.network=label(g.panels[2],L"",kNetwork);
+    g.jobs=ctl(g.panels[3],L"LISTBOX",L"",WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,WS_EX_CLIENTEDGE,kJobs);
+    button(g.panels[3],L"Refresh",kRefresh); button(g.panels[3],L"Pause",kPause);
+    button(g.panels[3],L"Resume",kResume); button(g.panels[3],L"Delete",kDelete);
+    g.status=label(g.panels[3],L"",0);
+    g.note=ctl(g.panels[4],L"EDIT",L"",WS_BORDER|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL,WS_EX_CLIENTEDGE,kNote);
+    g.todo=ctl(g.panels[5],L"EDIT",L"",WS_BORDER|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL,WS_EX_CLIENTEDGE,kTodo);
+    load_text(g.note,0); load_text(g.todo,1);
+    update_clock(); update_network(); refresh_jobs(); layout_widgets();
+    SetTimer(g.main,1,1000,nullptr); SetTimer(g.main,3,15000,nullptr);
+    for(std::size_t i=0;i<g.panels.size();++i) restore_panel_state(i,defaults[i][0],defaults[i][1],defaults[i][2],defaults[i][3]);
+    ShowWindow(g.main,SW_SHOW); UpdateWindow(g.main);
+    for(HWND p:g.panels) if(p && IsWindowVisible(p)) UpdateWindow(p);
+    MSG message{};
+    while(GetMessageW(&message,nullptr,0,0)>0){TranslateMessage(&message);DispatchMessageW(&message);}
+    return static_cast<int>(message.wParam);
 }
