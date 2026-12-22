@@ -128,7 +128,7 @@ Parts parts() {
         const int split = pad + (r.right - 2 * pad) / 2;
         at.has_grid = pins_shown() > 0 && g.box.text.empty();
         at.grid = RECT{pad, top, split, bottom};
-        at.list = RECT{split, top + px(kPinHead), r.right - pad, bottom};
+        at.list = at.has_grid ? RECT{split, top + px(kPinHead), r.right - pad, bottom} : RECT{pad, top, r.right - pad, bottom};
     } else {
         at.has_grid = fluent() && pins_shown() > 0 && g.box.text.empty();
         const int taken = at.has_grid ? std::min(pins_height(), bottom - top) : 0;
@@ -559,7 +559,7 @@ void paint(Surface& s, const RECT& r, bool background) {
     }
     const Parts at = parts();
     const int corner = px(wide ? 8 : 4);
-    if (luna()) {
+    if (luna() && at.has_grid) {
         const RECT split{at.list.left, at.find.bottom, at.list.left + px(1), at.list.bottom};
         s.fill(split, mix(p.bg, p.text, 0.18F));
     }
