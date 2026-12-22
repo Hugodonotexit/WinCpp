@@ -152,23 +152,23 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
     }
     if (c.id == L"launcher") {
         if (const auto r = journal.set_reg(layout.run_key, Layout::kLauncherRun, reg_sz(L"")); !r) return r;
-        return journal.add_user_logon_task(tasks::AtLogon{Layout::kLauncherTask, target.native(), L""});
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kLauncherTask, target.native(), L""}) : Result<void>{};
     }
     if (c.id == L"clip") {
         if (const auto r = journal.set_reg(layout.run_key, Layout::kClipRun, reg_sz(L"")); !r) return r;
-        return journal.add_user_logon_task(tasks::AtLogon{Layout::kClipTask, target.native(), L""});
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kClipTask, target.native(), L""}) : Result<void>{};
     }
     if (c.id == L"snap") {
         if (const auto r = journal.set_reg(layout.run_key, Layout::kSnapRun, reg_sz(L"")); !r) return r;
-        return journal.add_user_logon_task(tasks::AtLogon{Layout::kSnapTask, target.native(), L""});
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kSnapTask, target.native(), L""}) : Result<void>{};
     }
     if (c.id == L"switch") {
         if (const auto r = journal.set_reg(layout.run_key, Layout::kSwitchRun, reg_sz(L"")); !r) return r;
-        return journal.add_user_logon_task(tasks::AtLogon{Layout::kSwitchTask, target.native(), L""});
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kSwitchTask, target.native(), L""}) : Result<void>{};
     }
     if (c.id == L"taskbar") {
         if (const auto r = journal.set_reg(layout.run_key, Layout::kTaskbarRun, reg_sz(L"")); !r) return r;
-        return journal.add_user_logon_task(tasks::AtLogon{Layout::kTaskbarTask, target.native(), L"--replace"});
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kTaskbarTask, target.native(), L"--replace"}) : Result<void>{};
     }
     if (c.id == L"shell") {
         // Windows starts this user-scoped shell directly at sign-in. The journal keeps the previous shell value
