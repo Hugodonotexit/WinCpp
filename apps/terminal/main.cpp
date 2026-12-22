@@ -40,6 +40,7 @@ constexpr int kStrip = 42, kInputHeight = 38, kStatus = 24;
 /// is the first step toward independent tabs and split-pane sessions.
 struct TerminalSession {
     HPCON pseudo = nullptr;
+    HWND output_view = nullptr;
     wil::unique_handle input, output, process, process_thread, job;
     std::jthread reader;
 
@@ -58,6 +59,7 @@ struct TerminalSession {
     void append(std::wstring_view value);
     void sgr(std::wstring_view sequence);
     void set_ansi_colour(CHARFORMAT2W& format) const;
+    void trim_scrollback();
 };
 
 struct State {
@@ -176,39 +178,39 @@ void TerminalSession::sgr(std::wstring_view sequence) {
 }
 
 /// Keep the visible scrollback bounded so a long-running shell cannot grow RichEdit without limit.
-void trim_scrollback() {
+void TerminalSession::trim_scrollback() {
     constexpr LRESULT limit = 1024 * 1024;
     constexpr LRESULT inspect = 256 * 1024;
-    const LRESULT length = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
+    const LRESULT length = SendMessageW(output_view, WM_GETTEXTLENGTH, 0, 0);
     if (length <= limit) return;
 
     std::wstring prefix(static_cast<std::size_t>(inspect) + 1, L'\0');
     TEXTRANGEW range{};
     range.chrg = {0, inspect};
     range.lpstrText = prefix.data();
-    SendMessageW(g.output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
+    SendMessageW(output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
     prefix.resize(wcsnlen_s(prefix.c_str(), prefix.size()));
 
     const std::size_t boundary = prefix.find(L'\n', static_cast<std::size_t>(inspect * 3 / 4));
     const LRESULT remove = static_cast<LRESULT>(boundary == std::wstring::npos ? prefix.size() : boundary + 1);
     if (remove <= 0) return;
-    SendMessageW(g.output_view, EM_SETSEL, 0, remove);
-    SendMessageW(g.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
+    SendMessageW(output_view, EM_SETSEL, 0, remove);
+    SendMessageW(output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
 }
 
 /// Output is appended in batches. The worker only reads ConPTY; RichEdit and theme work stay on the UI thread.
 void TerminalSession::append(std::wstring_view value) {
-    if (g.output_view == nullptr || value.empty()) return;
+    if (output_view == nullptr || value.empty()) return;
     std::wstring run;
     run.reserve(value.size());
     const auto flush = [&] {
         if (run.empty()) return;
-        const LRESULT end = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
-        SendMessageW(g.output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
+        const LRESULT end = SendMessageW(output_view, WM_GETTEXTLENGTH, 0, 0);
+        SendMessageW(output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
         CHARFORMAT2W format{};
         set_ansi_colour(format);
-        SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
-        SendMessageW(g.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(run.c_str()));
+        SendMessageW(output_view, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+        SendMessageW(output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(run.c_str()));
         run.clear();
     };
     for (wchar_t ch : value) {
@@ -278,9 +280,9 @@ void TerminalSession::append(std::wstring_view value) {
     }
     flush();
     trim_scrollback();
-    const LRESULT end = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
-    SendMessageW(g.output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
-    SendMessageW(g.output_view, EM_SCROLLCARET, 0, 0);
+    const LRESULT end = SendMessageW(output_view, WM_GETTEXTLENGTH, 0, 0);
+    SendMessageW(output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
+    SendMessageW(output_view, EM_SCROLLCARET, 0, 0);
 }
 
 void TerminalSession::stop(HWND target) {
@@ -318,7 +320,7 @@ bool TerminalSession::start(bool use_cmd, HWND target) {
     foreground = palette().text;
     background = palette().bg;
     bold = false;
-    SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+    SendMessageW(output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
 
     wil::unique_handle child_input, parent_input, parent_output, child_output;
     SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
@@ -882,6 +884,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
         return 1;
     }
     g.output_view = ctl(g.main, L"RICHEDIT50W", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 1);
+    g.session.output_view = g.output_view;
     g.input_view = ctl(g.main, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 2);
     g.status = ctl(g.main, L"STATIC", L"", SS_CENTERIMAGE, 0, 3);
     g.powershell = ctl(g.main, L"BUTTON", t(Text::terminal_power_shell), WS_TABSTOP, 0, kPowerShell);
@@ -925,6 +928,6 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     ShowWindow(g.main, SW_SHOW);
     UpdateWindow(g.main);
     const bool cmd = command_line != nullptr && std::wstring_view(command_line).find(L"--cmd") != std::wstring_view::npos;
-    start_shell(cmd);
+    g.session.start(cmd, g.main);
     return ui::run(g.main);
 }
