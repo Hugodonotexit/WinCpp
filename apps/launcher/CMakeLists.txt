@@ -15,6 +15,7 @@ set(WINCPP_MODS_URL "" CACHE STRING "https address of the folder with reviewed.t
 # The app is a library so the other background apps can host it in the same process.
 add_library(wincpp-launcher-app STATIC main.cpp modhost.cpp modreview.cpp modswindow.cpp)
 wincpp_target_defaults(wincpp-launcher-app)
+target_compile_options(wincpp-launcher-app PRIVATE /bigobj)
 target_include_directories(wincpp-launcher-app PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(wincpp-launcher-app PRIVATE "WINCPP_MODS_URL=\"${WINCPP_MODS_URL}\"")
 target_link_libraries(wincpp-launcher-app PUBLIC wincpp-common wincpp-update wincpp-launcher-core wincpp-launcher-mods wincpp-search-files wincpp-ui shell32 ole32 dwmapi comctl32)
