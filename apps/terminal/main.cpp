@@ -173,36 +173,36 @@ void sgr(std::wstring_view sequence) {
 void trim_scrollback() {
     constexpr LRESULT limit = 1024 * 1024;
     constexpr LRESULT inspect = 256 * 1024;
-    const LRESULT length = SendMessageW(g.session.output_view, WM_GETTEXTLENGTH, 0, 0);
+    const LRESULT length = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
     if (length <= limit) return;
 
     std::wstring prefix(static_cast<std::size_t>(inspect) + 1, L'\0');
     TEXTRANGEW range{};
     range.chrg = {0, inspect};
     range.lpstrText = prefix.data();
-    SendMessageW(g.session.output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
+    SendMessageW(g.output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
     prefix.resize(wcsnlen_s(prefix.c_str(), prefix.size()));
 
     const std::size_t boundary = prefix.find(L'\n', static_cast<std::size_t>(inspect * 3 / 4));
     const LRESULT remove = static_cast<LRESULT>(boundary == std::wstring::npos ? prefix.size() : boundary + 1);
     if (remove <= 0) return;
-    SendMessageW(g.session.output_view, EM_SETSEL, 0, remove);
-    SendMessageW(g.session.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
+    SendMessageW(g.output_view, EM_SETSEL, 0, remove);
+    SendMessageW(g.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
 }
 
 /// Output is appended in batches. The worker only reads ConPTY; RichEdit and theme work stay on the UI thread.
 void append(std::wstring_view value) {
-    if (g.session.output_view == nullptr || value.empty()) return;
+    if (g.output_view == nullptr || value.empty()) return;
     std::wstring run;
     run.reserve(value.size());
     const auto flush = [&] {
         if (run.empty()) return;
-        const LRESULT end = SendMessageW(g.session.output_view, WM_GETTEXTLENGTH, 0, 0);
-        SendMessageW(g.session.output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
+        const LRESULT end = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
+        SendMessageW(g.output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
         CHARFORMAT2W format{};
         set_ansi_colour(format);
-        SendMessageW(g.session.output_view, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
-        SendMessageW(g.session.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(run.c_str()));
+        SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+        SendMessageW(g.output_view, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(run.c_str()));
         run.clear();
     };
     for (wchar_t ch : value) {
@@ -272,9 +272,9 @@ void append(std::wstring_view value) {
     }
     flush();
     trim_scrollback();
-    const LRESULT end = SendMessageW(g.session.output_view, WM_GETTEXTLENGTH, 0, 0);
-    SendMessageW(g.session.output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
-    SendMessageW(g.session.output_view, EM_SCROLLCARET, 0, 0);
+    const LRESULT end = SendMessageW(g.output_view, WM_GETTEXTLENGTH, 0, 0);
+    SendMessageW(g.output_view, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
+    SendMessageW(g.output_view, EM_SCROLLCARET, 0, 0);
 }
 
 void stop_shell() {
@@ -311,7 +311,7 @@ bool start_shell(bool use_cmd) {
     g.foreground = palette().text;
     g.background = palette().bg;
     g.bold = false;
-    SendMessageW(g.session.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+    SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
 
     wil::unique_handle child_input, parent_input, parent_output, child_output;
     SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
@@ -440,7 +440,7 @@ bool start_shell(bool use_cmd) {
         }
         if (!pending.empty()) publish(pending);
     });
-    SetFocus(g.session.input_view);
+    SetFocus(g.input_view);
     return true;
 }
 
@@ -537,32 +537,32 @@ void zoom_output(int delta) {
     format.yHeight = g.font_points * 20;
     format.crTextColor = palette().text;
     format.crBackColor = palette().bg;
-    SendMessageW(g.session.output_view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
+    SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
     SetWindowTextW(g.status, (L"Terminal zoom: " + std::to_wstring(g.font_points * 10) + L"%").c_str());
 }
 
 void find_next() {
-    if (g.search_view == nullptr || g.session.output_view == nullptr) return;
+    if (g.search_view == nullptr || g.output_view == nullptr) return;
     const int length = GetWindowTextLengthW(g.search_view);
     if (length <= 0) return;
     std::wstring query(static_cast<std::size_t>(length) + 1, L'\0');
     GetWindowTextW(g.search_view, query.data(), length + 1);
     query.resize(static_cast<std::size_t>(length));
     CHARRANGE selection{};
-    SendMessageW(g.session.output_view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    SendMessageW(g.output_view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
     FINDTEXTEXW find{};
     find.chrg.cpMin = selection.cpMax;
     find.chrg.cpMax = -1;
     find.lpstrText = query.data();
-    LRESULT result = SendMessageW(g.session.output_view, EM_FINDTEXTEXW, FR_DOWN, reinterpret_cast<LPARAM>(&find));
+    LRESULT result = SendMessageW(g.output_view, EM_FINDTEXTEXW, FR_DOWN, reinterpret_cast<LPARAM>(&find));
     if (result < 0) {
         find.chrg.cpMin = 0;
         find.chrg.cpMax = selection.cpMin;
-        result = SendMessageW(g.session.output_view, EM_FINDTEXTEXW, FR_DOWN, reinterpret_cast<LPARAM>(&find));
+        result = SendMessageW(g.output_view, EM_FINDTEXTEXW, FR_DOWN, reinterpret_cast<LPARAM>(&find));
     }
     if (result >= 0) {
-        SendMessageW(g.session.output_view, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&find.chrgText));
-        SendMessageW(g.session.output_view, EM_SCROLLCARET, 0, 0);
+        SendMessageW(g.output_view, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&find.chrgText));
+        SendMessageW(g.output_view, EM_SCROLLCARET, 0, 0);
         SetFocus(g.search_view);
     } else SetWindowTextW(g.status, L"No matching text");
 }
@@ -584,7 +584,7 @@ void show_context_menu(HWND target, LPARAM position) {
     }
     HMENU menu = CreatePopupMenu();
     if (menu == nullptr) return;
-    const bool output = target == g.session.output_view;
+    const bool output = target == g.output_view;
     if (output) {
         AppendMenuW(menu, MF_STRING, kCopy, L"Copy");
         AppendMenuW(menu, MF_STRING, kSelectAll, L"Select all");
@@ -603,9 +603,9 @@ void show_context_menu(HWND target, LPARAM position) {
 void reverse_search() {
     if (g.history.empty()) return;
     if (!g.reverse_active) {
-        const int length = GetWindowTextLengthW(g.session.input_view);
+        const int length = GetWindowTextLengthW(g.input_view);
         g.reverse_query.resize(static_cast<std::size_t>(length) + 1);
-        if (length > 0) GetWindowTextW(g.session.input_view, g.reverse_query.data(), length + 1);
+        if (length > 0) GetWindowTextW(g.input_view, g.reverse_query.data(), length + 1);
         g.reverse_query.resize(static_cast<std::size_t>(length));
         g.reverse_at = std::min(g.history_at, g.history.size());
         g.reverse_active = true;
@@ -615,8 +615,8 @@ void reverse_search() {
         --g.reverse_at;
         const auto& candidate = g.history[g.reverse_at];
         if (g.reverse_query.empty() || candidate.find(g.reverse_query) != std::wstring::npos) {
-            SetWindowTextW(g.session.input_view, candidate.c_str());
-            SendMessageW(g.session.input_view, EM_SETSEL, -1, -1);
+            SetWindowTextW(g.input_view, candidate.c_str());
+            SendMessageW(g.input_view, EM_SETSEL, -1, -1);
             return;
         }
     }
@@ -625,9 +625,9 @@ void reverse_search() {
 void complete_history() {
     if (g.history.empty()) return;
     if (!g.completion_active) {
-        const int length = GetWindowTextLengthW(g.session.input_view);
+        const int length = GetWindowTextLengthW(g.input_view);
         g.completion_prefix.resize(static_cast<std::size_t>(length) + 1, L'\0');
-        if (length > 0) GetWindowTextW(g.session.input_view, g.completion_prefix.data(), length + 1);
+        if (length > 0) GetWindowTextW(g.input_view, g.completion_prefix.data(), length + 1);
         g.completion_prefix.resize(static_cast<std::size_t>(length));
         g.completion_at = g.history.size();
         g.completion_active = true;
@@ -637,8 +637,8 @@ void complete_history() {
         --g.completion_at;
         const auto& candidate = g.history[g.completion_at];
         if (!g.completion_prefix.empty() && candidate.starts_with(g.completion_prefix)) {
-            SetWindowTextW(g.session.input_view, candidate.c_str());
-            SendMessageW(g.session.input_view, EM_SETSEL, static_cast<WPARAM>(g.completion_prefix.size()), -1);
+            SetWindowTextW(g.input_view, candidate.c_str());
+            SendMessageW(g.input_view, EM_SETSEL, static_cast<WPARAM>(g.completion_prefix.size()), -1);
             return;
         }
     }
@@ -646,9 +646,9 @@ void complete_history() {
 }
 
 void submit() {
-    const int length = GetWindowTextLengthW(g.session.input_view);
+    const int length = GetWindowTextLengthW(g.input_view);
     std::wstring line(static_cast<std::size_t>(length) + 1, L'\0');
-    GetWindowTextW(g.session.input_view, line.data(), length + 1);
+    GetWindowTextW(g.input_view, line.data(), length + 1);
     line.resize(static_cast<std::size_t>(length));
     write_input(line + L"\r");
     if (!line.empty() && (g.history.empty() || g.history.back() != line)) {
@@ -659,7 +659,7 @@ void submit() {
         persist_history();
     }
     g.history_at = g.history.size();
-    SetWindowTextW(g.session.input_view, L"");
+    SetWindowTextW(g.input_view, L"");
 }
 
 LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
@@ -735,8 +735,8 @@ void layout() {
         ShowWindow(g.search_view, g.search_visible ? SW_SHOW : SW_HIDE);
         ShowWindow(g.find_next_button, g.search_visible ? SW_SHOW : SW_HIDE);
     }
-    place(g.session.output_view, px(10), strip, size.cx - px(20), size.cy - strip - input - status - px(6));
-    place(g.session.input_view, px(10), size.cy - input - status, size.cx - px(20), input - px(4));
+    place(g.output_view, px(10), strip, size.cx - px(20), size.cy - strip - input - status - px(6));
+    place(g.input_view, px(10), size.cy - input - status, size.cx - px(20), input - px(4));
     place(g.status, px(10), size.cy - status, size.cx - px(20), status);
     if (g.session.pseudo != nullptr) {
         COORD cells{static_cast<SHORT>(std::clamp<LONG>((size.cx - px(20)) / px(9), 40, 300)),
@@ -752,7 +752,7 @@ LRESULT CALLBACK search_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PT
         ShowWindow(g.search_view, SW_HIDE);
         ShowWindow(g.find_next_button, SW_HIDE);
         layout();
-        SetFocus(g.session.input_view);
+        SetFocus(g.input_view);
         return 0;
     }
     return DefSubclassProc(h, message, wp, lp);
@@ -814,7 +814,7 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
                 TEXTRANGEW range{};
                 range.chrg = link->chrg;
                 range.lpstrText = target.data();
-                SendMessageW(g.session.output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
+                SendMessageW(g.output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
                 target.resize(wcsnlen_s(target.c_str(), target.size()));
                 while (!target.empty() && (target.back() == L'.' || target.back() == L',' || target.back() == L')' || target.back() == L']')) target.pop_back();
                 if (target.starts_with(L"https://") || target.starts_with(L"http://")) {
@@ -833,16 +833,16 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         } else if (LOWORD(wp) == kFindNext) {
             find_next();
         } else if (LOWORD(wp) == kClear || LOWORD(wp) == kClearOutput) {
-            SendMessageW(g.session.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
-            SetFocus(g.session.input_view);
+            SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+            SetFocus(g.input_view);
         } else if (LOWORD(wp) == kCopy) {
-            SendMessageW(g.session.output_view, WM_COPY, 0, 0);
+            SendMessageW(g.output_view, WM_COPY, 0, 0);
         } else if (LOWORD(wp) == kPaste) {
-            SetFocus(g.session.input_view);
-            SendMessageW(g.session.input_view, WM_PASTE, 0, 0);
+            SetFocus(g.input_view);
+            SendMessageW(g.input_view, WM_PASTE, 0, 0);
         } else if (LOWORD(wp) == kSelectAll) {
             HWND focus = GetFocus();
-            if (focus != g.session.input_view) focus = g.session.output_view;
+            if (focus != g.input_view) focus = g.output_view;
             SetFocus(focus);
             SendMessageW(focus, EM_SETSEL, 0, -1);
         }
@@ -857,8 +857,8 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
-        RemoveWindowSubclass(g.session.input_view, input_proc, kInputSubclass);
-        RemoveWindowSubclass(g.session.output_view, output_proc, kInputSubclass);
+        RemoveWindowSubclass(g.input_view, input_proc, kInputSubclass);
+        RemoveWindowSubclass(g.output_view, output_proc, kInputSubclass);
         RemoveWindowSubclass(g.search_view, search_proc, kInputSubclass);
         PostQuitMessage(0);
         return 0;
@@ -875,21 +875,21 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     if (g.main == nullptr) {
         return 1;
     }
-    g.session.output_view = ctl(g.main, L"RICHEDIT50W", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 1);
-    g.session.input_view = ctl(g.main, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 2);
+    g.output_view = ctl(g.main, L"RICHEDIT50W", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 1);
+    g.input_view = ctl(g.main, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 2);
     g.status = ctl(g.main, L"STATIC", L"", SS_CENTERIMAGE, 0, 3);
     g.powershell = ctl(g.main, L"BUTTON", t(Text::terminal_power_shell), WS_TABSTOP, 0, kPowerShell);
     g.cmd = ctl(g.main, L"BUTTON", t(Text::terminal_cmd), WS_TABSTOP, 0, kCmd);
     g.clear = ctl(g.main, L"BUTTON", t(Text::terminal_clear), WS_TABSTOP, 0, kClear);
     g.search_view = ctl(g.main, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 4);
     g.find_next_button = ctl(g.main, L"BUTTON", L"Find next", WS_TABSTOP, 0, kFindNext);
-    if (g.session.output_view == nullptr || g.session.input_view == nullptr || g.status == nullptr) {
+    if (g.output_view == nullptr || g.input_view == nullptr || g.status == nullptr) {
         return 1;
     }
     set_kind(g.powershell, Kind::page);
     set_kind(g.cmd, Kind::page);
     set_kind(g.clear, Kind::page);
-    SendMessageW(g.session.output_view, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(palette().bg));
+    SendMessageW(g.output_view, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(palette().bg));
     CHARFORMAT2W format{};
     format.cbSize = sizeof(format);
     format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BACKCOLOR;
@@ -897,22 +897,22 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     format.yHeight = g.font_points * 20;
     format.crTextColor = palette().text;
     format.crBackColor = palette().bg;
-    SendMessageW(g.session.output_view, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&format));
-    SendMessageW(g.session.output_view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
-    SendMessageW(g.session.input_view, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font()), TRUE);
+    SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&format));
+    SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
+    SendMessageW(g.input_view, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font()), TRUE);
     // Reuse WinCpp's shared acrylic/glass implementation and keep native controls legible above it.
     const Look look = current_look();
     g.glass = blur_behind(g.main, true, palette().bg, look.tint);
     if (g.glass) {
         paints_itself(g.main);
-        see_through(g.session.output_view, true, look.tint);
-        see_through(g.session.input_view, true, look.tint);
+        see_through(g.output_view, true, look.tint);
+        see_through(g.input_view, true, look.tint);
     }
-    SendMessageW(g.session.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
-    SendMessageW(g.session.output_view, EM_AUTOURLDETECT, AURL_ENABLEURL, 0);
-    SendMessageW(g.session.output_view, EM_SETEVENTMASK, 0, ENM_LINK);
-    SetWindowSubclass(g.session.input_view, input_proc, kInputSubclass, 0);
-    SetWindowSubclass(g.session.output_view, output_proc, kInputSubclass, 0);
+    SendMessageW(g.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
+    SendMessageW(g.output_view, EM_AUTOURLDETECT, AURL_ENABLEURL, 0);
+    SendMessageW(g.output_view, EM_SETEVENTMASK, 0, ENM_LINK);
+    SetWindowSubclass(g.input_view, input_proc, kInputSubclass, 0);
+    SetWindowSubclass(g.output_view, output_proc, kInputSubclass, 0);
     SetWindowSubclass(g.search_view, search_proc, kInputSubclass, 0);
     load_history();
     layout();
