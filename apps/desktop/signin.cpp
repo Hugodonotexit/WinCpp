@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wil/resource.h>
 
 #include <wincpp/registry.h>
 
@@ -69,6 +70,7 @@ void start_registry_list(std::wstring_view hive, std::wstring_view subkey, std::
     for (const std::wstring& name : names.value()) {
         std::wstring approval_name = name;
         if (!approval_name.empty() && (approval_name.front() == L'!' || approval_name.front() == L'*')) approval_name.erase(approval_name.begin());
+        if (same(approval_name, L"WinCppTaskbar") || same(approval_name, L"WinCppShell")) continue;
         if (disabled(std::wstring(hive) + L"\\" + std::wstring(approved), approval_name)) continue;
         const auto value = reg_read(key, name);
         if (!value || !value.value()) continue;
