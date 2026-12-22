@@ -55,6 +55,22 @@ bool read_at(HANDLE file, std::uint64_t offset, std::uint8_t* data, std::size_t 
     return true;
 }
 
+DWORD write_all(HANDLE file, const std::uint8_t* data, std::size_t size) {
+    while (size != 0) {
+        DWORD wrote = 0;
+        const DWORD ask = static_cast<DWORD>(std::min<std::size_t>(size, 1U << 30));
+        if (!WriteFile(file, data, ask, &wrote, nullptr)) {
+            return GetLastError();
+        }
+        if (wrote == 0) {
+            return ERROR_WRITE_FAULT;
+        }
+        data += wrote;
+        size -= wrote;
+    }
+    return 0;
+}
+
 std::wstring long_path(const std::wstring& path) {
     return path.size() >= 240 && path.size() > 2 && path[1] == L':'
         ? LR"(\\?\)" + path : path;
@@ -127,6 +143,7 @@ std::optional<std::wstring> safe_name(std::string_view name, bool utf8) {
 }
 
 struct Record {
+    std::string raw_name;
     std::wstring relative;
     std::uint64_t packed = 0, plain = 0, offset = 0;
     std::uint32_t crc = 0;
@@ -166,6 +183,7 @@ std::optional<std::vector<Record>> central_records(std::span<const std::uint8_t>
         }
         const std::string_view raw(reinterpret_cast<const char*>(bytes.data() + at + 46), *name_size);
         Record one;
+        one.raw_name.assign(raw);
         one.flags = *flags;
         one.method = *method;
         one.time = *time;
@@ -231,7 +249,7 @@ DWORD make_folder(const std::wstring& path) {
         (attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0 ? 0 : ERROR_ACCESS_DENIED;
 }
 
-DWORD extract_record(HANDLE archive, std::uint64_t archive_size, const Record& record, const std::wstring& destination) {
+DWORD extract_record(HANDLE archive, std::uint64_t archive_size, std::uint64_t directory_at, const Record& record, const std::wstring& destination) {
     std::array<std::uint8_t, 30> local{};
     if (record.offset > archive_size || archive_size - record.offset < local.size() ||
         !read_at(archive, record.offset, local.data(), local.size())) {
@@ -243,11 +261,19 @@ DWORD extract_record(HANDLE archive, std::uint64_t archive_size, const Record& r
     const auto name_size = number<std::uint16_t>(local, 26);
     const auto extra_size = number<std::uint16_t>(local, 28);
     if (!signature || *signature != kLocal || !flags || !method || !name_size || !extra_size ||
-        *method != record.method || ((*flags ^ record.flags) & 1) != 0) {
+        *method != record.method || *flags != record.flags) {
+        return ERROR_FILE_CORRUPT;
+    }
+    if (*name_size != record.raw_name.size()) {
+        return ERROR_FILE_CORRUPT;
+    }
+    std::string local_name(*name_size, '\\0');
+    if (!local_name.empty() && !read_at(archive, record.offset + 30, reinterpret_cast<std::uint8_t*>(local_name.data()), local_name.size())) {
         return ERROR_FILE_CORRUPT;
     }
     const std::uint64_t data_at = record.offset + 30ULL + *name_size + *extra_size;
-    if (data_at > archive_size || record.packed > archive_size - data_at) {
+    if (record.offset >= directory_at || data_at > directory_at || record.packed > directory_at - data_at ||
+        data_at > archive_size || record.packed > archive_size - data_at || local_name != record.raw_name) {
         return ERROR_FILE_CORRUPT;
     }
     wil::unique_hfile output(CreateFileW(long_path(destination).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -281,9 +307,8 @@ DWORD extract_record(HANDLE archive, std::uint64_t archive_size, const Record& r
                 break;
             }
             checksum = crc32(checksum, input.data(), static_cast<uInt>(amount));
-            DWORD wrote = 0;
-            if (!WriteFile(output.get(), input.data(), static_cast<DWORD>(amount), &wrote, nullptr) || wrote != amount) {
-                error = GetLastError();
+            error = write_all(output.get(), input.data(), amount);
+            if (error != 0) {
                 break;
             }
             produced += amount;
@@ -306,15 +331,17 @@ DWORD extract_record(HANDLE archive, std::uint64_t archive_size, const Record& r
             }
             if (made != 0) {
                 checksum = crc32(checksum, plain.data(), static_cast<uInt>(made));
-                DWORD wrote = 0;
-                if (!WriteFile(output.get(), plain.data(), static_cast<DWORD>(made), &wrote, nullptr) || wrote != made) {
-                    error = GetLastError();
+                error = write_all(output.get(), plain.data(), made);
+                if (error != 0) {
                     break;
                 }
                 produced += made;
             }
             ended = state == Z_STREAM_END;
             if (state == Z_BUF_ERROR && made == 0) {
+                if (stream.avail_in != 0) {
+                    error = ERROR_FILE_CORRUPT;
+                }
                 break;
             }
         }
@@ -450,10 +477,11 @@ DWORD unpack(const std::wstring& zip, const std::wstring& into) {
         std::wstring folded = record.relative;
         if (!folded.empty() && folded.back() == L'\\') { folded.pop_back(); }
         CharLowerBuffW(folded.data(), static_cast<DWORD>(folded.size()));
-        if (std::find(unique.begin(), unique.end(), folded) != unique.end()) {
-            return ERROR_INVALID_NAME;
-        }
         unique.push_back(std::move(folded));
+    }
+    std::sort(unique.begin(), unique.end());
+    if (std::adjacent_find(unique.begin(), unique.end()) != unique.end()) {
+        return ERROR_INVALID_NAME;
     }
     std::sort(directories.begin(), directories.end());
     directories.erase(std::unique(directories.begin(), directories.end()), directories.end());
@@ -469,7 +497,7 @@ DWORD unpack(const std::wstring& zip, const std::wstring& into) {
         if (has_reparse_attribute(target.substr(0, target.find_last_of(L'\\')))) {
             return ERROR_ACCESS_DENIED;
         }
-        if (const DWORD error = extract_record(archive.get(), size, *record, target); error != 0) {
+        if (const DWORD error = extract_record(archive.get(), size, *directory_at, *record, target); error != 0) {
             return error;
         }
     }
