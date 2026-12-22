@@ -170,9 +170,15 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         return journal.set_reg(layout.run_key, Layout::kTaskbarRun, reg_sz(L"\"" + target.native() + L"\" --replace"));
     }
     if (c.id == L"shell") {
-        // Explorer is ended by wincpp-shell only once the WinCpp taskbar and desktop are up, so the value is
-        // harmless without them. Nothing of Windows' own is changed: a crashed shell is still started again.
-        return journal.set_reg(layout.run_key, Layout::kShellRun, reg_sz(L"\"" + target.native() + L"\""));
+        // Windows starts this user-scoped shell directly at sign-in. The journal keeps the previous shell value
+        // byte-for-byte so uninstall restores the user's original desktop. The old Run entry is not used.
+        if (layout.winlogon_key.empty()) {
+            return Error{L"The current user's Winlogon key is not configured."};
+        }
+        if (const auto r = journal.set_reg(layout.winlogon_key, L"Shell", reg_sz(target.native())); !r) {
+            return r;
+        }
+        return journal.set_reg(layout.run_key, Layout::kShellRun, reg_sz(L""));
     }
     if (c.id == L"updates" && layout.live) {
         return journal.add_system_task(tasks::AtLogon{Layout::kUpdateTask, target.native(), L"autoupdate"});
@@ -322,7 +328,7 @@ Layout system_layout() {
     const std::filesystem::path start_menu = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_CommonPrograms, 0, nullptr, &programs)) ? programs.get() : L"";
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
-        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true};
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true, LR"(HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon)"};
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
@@ -363,7 +369,7 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
         steps.emplace_back(t(Text::inst_step_taskbar));
     }
     if (c.id == L"shell") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kShellRun));
+        steps.push_back(tf<Text::inst_step_reg>(layout.winlogon_key + L"\\Shell"));
         steps.emplace_back(t(Text::inst_step_shell));
     }
     if (c.id == L"updates") {
