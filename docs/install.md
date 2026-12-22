@@ -15,10 +15,10 @@ It has four steps, named at its left: Options, Components, Installing, Finish.
 - The taskbar of a user who has pinned nothing to it yet shows the WinCpp file manager and settings, then the
   programs pinned to the Windows taskbar. Those are only read: the Windows taskbar has its own again on removal.
   A window without an icon gets its app's or its program's picture on the bar.
-- What Windows would start at the next sign-in is started right after its install as well: the taskbar (which
-  hides the Windows one), the shell (which starts the WinCpp desktop and ends Explorer's once both are up) and
-  the search card. They start with your rights, not the installer's administrator rights. The command-line
-  installer does not start them.
+- At sign-in, the shell is started directly by Winlogon for the current user. It brings up the WinCpp taskbar and
+  desktop before it takes over from Explorer, then starts enabled entries from Windows' Run, RunOnce and Startup
+  folders. Entries disabled in Task Manager's Startup page are left off. The taskbar, search card, clipboard
+  history, snapping and switcher use per-user Task Scheduler logon tasks rather than Run entries.
 - **Choose yourself** leads to the list of components in four groups: the shell (in place of Explorer),
   programs that take the place of Windows ones, programs that stand beside Windows, and Windows clean-up. Each
   is ticked when it is installed.
@@ -68,15 +68,15 @@ Some add more, and `--dry-run` says so:
 | Component | Also |
 |---|---|
 | `taskmgr` | a registry value that hands Ctrl+Shift+Esc and every other start of Windows' Task Manager to `wincpp-taskmgr` |
-| `launcher` | a `Run` value: the Alt+Space card starts at sign-in |
-| `clip` | a `Run` value: the clipboard history starts at sign-in |
-| `snap` | a `Run` value: window snapping starts at sign-in |
-| `switch` | a `Run` value: the window switcher starts at sign-in |
+| `launcher` | the per-user task `\\WinCpp\\Search card`: the Alt+Space card starts at sign-in |
+| `clip` | the per-user task `\\WinCpp\\Clipboard history`: the clipboard history starts at sign-in |
+| `snap` | the per-user task `\\WinCpp\\Window snapping`: window snapping starts at sign-in |
+| `switch` | the per-user task `\\WinCpp\\Window switcher`: the window switcher starts at sign-in |
 | `snip` | a Start menu shortcut; with the WinCpp taskbar, Win+Shift+S starts it |
 | `search` | the scheduled task `\WinCpp\Search index`: the index server, as SYSTEM, at sign-in |
 | `updates` | the scheduled task `\WinCpp\Update`: looks for a signed update, as SYSTEM, at sign-in |
-| `taskbar` | a `Run` value: from the next sign-in on the WinCpp taskbar stands in place of the Windows one |
-| `shell` | a `Run` value: at sign-in, once the WinCpp taskbar and desktop are on screen, Explorer's are ended |
+| `taskbar` | the per-user task `\\WinCpp\\Taskbar`: from the next sign-in on the WinCpp taskbar stands in place of the Windows one |
+| `shell` | the current user's Winlogon `Shell` value: WinCpp starts in place of Explorer, and restores Explorer after repeated startup failures |
 
 Each component's journal in `%ProgramFiles%\WinCpp\journal` records what was there before each change.
 `uninstall` plays it back in reverse: files, registry values and tasks return to what they were.

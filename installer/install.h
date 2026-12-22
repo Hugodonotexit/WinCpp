@@ -33,6 +33,7 @@ struct Layout {
     std::wstring classes; // the user's file classes: what opens a folder or a drive is said there
     std::filesystem::path start_menu; // "Programs" of the Start menu for all users: Start and the search card list its shortcuts
     bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
+    std::wstring winlogon_key; // current user's Winlogon key; shell registration is scoped to this user
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
     /// would be a way to write any HKLM value.
@@ -51,6 +52,11 @@ struct Layout {
     static constexpr wchar_t kSearchTask[] = L"\\WinCpp\\Search index";
     static constexpr wchar_t kTaskbarRun[] = L"WinCppTaskbar";
     static constexpr wchar_t kShellRun[] = L"WinCppShell";
+    static constexpr wchar_t kTaskbarTask[] = L"\\WinCpp\\Taskbar";
+    static constexpr wchar_t kLauncherTask[] = L"\\WinCpp\\Search card";
+    static constexpr wchar_t kClipTask[] = L"\\WinCpp\\Clipboard history";
+    static constexpr wchar_t kSnapTask[] = L"\\WinCpp\\Window snapping";
+    static constexpr wchar_t kSwitchTask[] = L"\\WinCpp\\Window switcher";
     static constexpr wchar_t kUpdateTask[] = L"\\WinCpp\\Update";
     /// The value under run_key that starts the search card.
     static constexpr wchar_t kLauncherRun[] = L"WinCppLauncher";

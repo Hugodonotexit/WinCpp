@@ -151,28 +151,35 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         return journal.set_reg(layout.task_manager_key(), L"Debugger", reg_sz(L"\"" + target.native() + L"\""));
     }
     if (c.id == L"launcher") {
-        // Alt+Space is there from the next sign-in on, for every user
-        return journal.set_reg(layout.run_key, Layout::kLauncherRun, reg_sz(L"\"" + target.native() + L"\""));
+        if (const auto r = journal.set_reg(layout.run_key, Layout::kLauncherRun, reg_sz(L"")); !r) return r;
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kLauncherTask, target.native(), L""}) : Result<void>{};
     }
     if (c.id == L"clip") {
-        // the history and Win+V are there from the next sign-in on, for every user
-        return journal.set_reg(layout.run_key, Layout::kClipRun, reg_sz(L"\"" + target.native() + L"\""));
+        if (const auto r = journal.set_reg(layout.run_key, Layout::kClipRun, reg_sz(L"")); !r) return r;
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kClipTask, target.native(), L""}) : Result<void>{};
     }
     if (c.id == L"snap") {
-        return journal.set_reg(layout.run_key, Layout::kSnapRun, reg_sz(L"\"" + target.native() + L"\""));
+        if (const auto r = journal.set_reg(layout.run_key, Layout::kSnapRun, reg_sz(L"")); !r) return r;
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kSnapTask, target.native(), L""}) : Result<void>{};
     }
     if (c.id == L"switch") {
-        return journal.set_reg(layout.run_key, Layout::kSwitchRun, reg_sz(L"\"" + target.native() + L"\""));
+        if (const auto r = journal.set_reg(layout.run_key, Layout::kSwitchRun, reg_sz(L"")); !r) return r;
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kSwitchTask, target.native(), L""}) : Result<void>{};
     }
     if (c.id == L"taskbar") {
-        // from the next sign-in on, for every user. Not started here: the command line leaves that to the person
-        // at the screen; the installer's window starts it once its installs are through (setup/gui.cpp).
-        return journal.set_reg(layout.run_key, Layout::kTaskbarRun, reg_sz(L"\"" + target.native() + L"\" --replace"));
+        if (const auto r = journal.set_reg(layout.run_key, Layout::kTaskbarRun, reg_sz(L"")); !r) return r;
+        return layout.live ? journal.add_user_logon_task(tasks::AtLogon{Layout::kTaskbarTask, target.native(), L"--replace"}) : Result<void>{};
     }
     if (c.id == L"shell") {
-        // Explorer is ended by wincpp-shell only once the WinCpp taskbar and desktop are up, so the value is
-        // harmless without them. Nothing of Windows' own is changed: a crashed shell is still started again.
-        return journal.set_reg(layout.run_key, Layout::kShellRun, reg_sz(L"\"" + target.native() + L"\""));
+        // Windows starts this user-scoped shell directly at sign-in. The journal keeps the previous shell value
+        // byte-for-byte so uninstall restores the user's original desktop. The old Run entry is not used.
+        if (layout.winlogon_key.empty()) {
+            return Error{L"The current user's Winlogon key is not configured."};
+        }
+        if (const auto r = journal.set_reg(layout.winlogon_key, L"Shell", reg_sz(L"\"" + target.native() + L"\"")); !r) {
+            return r;
+        }
+        return journal.set_reg(layout.run_key, Layout::kShellRun, reg_sz(L""));
     }
     if (c.id == L"updates" && layout.live) {
         return journal.add_system_task(tasks::AtLogon{Layout::kUpdateTask, target.native(), L"autoupdate"});
@@ -190,9 +197,12 @@ void stop_running(const Component& c, const Layout& layout) {
     if (!layout.live) {
         return;
     }
-    if (c.id == L"search") {
-        (void)tasks::stop(Layout::kSearchTask);
-    }
+    if (c.id == L"search") (void)tasks::stop(Layout::kSearchTask);
+    if (c.id == L"taskbar") (void)tasks::stop(Layout::kTaskbarTask);
+    if (c.id == L"launcher") (void)tasks::stop(Layout::kLauncherTask);
+    if (c.id == L"clip") (void)tasks::stop(Layout::kClipTask);
+    if (c.id == L"snap") (void)tasks::stop(Layout::kSnapTask);
+    if (c.id == L"switch") (void)tasks::stop(Layout::kSwitchTask);
     if (c.id == L"taskbar") {
         // the bar and its watchdog are one exe, so ending both would leave nobody to bring the Windows taskbar back:
         // the exe is asked to do it, after its other copies are gone
@@ -320,9 +330,10 @@ std::vector<std::wstring> Layout::folder_keys() const {
 Layout system_layout() {
     wil::unique_cotaskmem_string programs;
     const std::filesystem::path start_menu = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_CommonPrograms, 0, nullptr, &programs)) ? programs.get() : L"";
+    const std::wstring winlogon = user_key(LR"(HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon)", desktop_user_sid());
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
-        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true};
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true, winlogon};
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
@@ -346,24 +357,18 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
         steps.emplace_back(t(Text::inst_step_taskmgr));
     }
     if (c.id == L"launcher") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kLauncherRun));
+        steps.push_back(tf<Text::inst_step_task>(Layout::kLauncherTask));
         steps.emplace_back(t(Text::inst_step_launcher));
     }
-    if (c.id == L"clip") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kClipRun));
-    }
-    if (c.id == L"snap") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kSnapRun));
-    }
-    if (c.id == L"switch") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kSwitchRun));
-    }
+    if (c.id == L"clip") steps.push_back(tf<Text::inst_step_task>(Layout::kClipTask));
+    if (c.id == L"snap") steps.push_back(tf<Text::inst_step_task>(Layout::kSnapTask));
+    if (c.id == L"switch") steps.push_back(tf<Text::inst_step_task>(Layout::kSwitchTask));
     if (c.id == L"taskbar") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kTaskbarRun));
+        steps.push_back(tf<Text::inst_step_task>(Layout::kTaskbarTask));
         steps.emplace_back(t(Text::inst_step_taskbar));
     }
     if (c.id == L"shell") {
-        steps.push_back(tf<Text::inst_step_reg>(layout.run_key + L'\\' + Layout::kShellRun));
+        steps.push_back(tf<Text::inst_step_reg>(layout.winlogon_key + L"\\Shell"));
         steps.emplace_back(t(Text::inst_step_shell));
     }
     if (c.id == L"updates") {

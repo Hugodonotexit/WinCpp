@@ -36,6 +36,8 @@ struct AtLogon {
 /// Registers a task that runs as SYSTEM whenever a user signs in, with no time limit, one instance at a time,
 /// started again up to three times when it fails. Needs administrator rights.
 Result<void> create_system_logon(const AtLogon& task);
+/// Registers a task that runs as the signed-in user, with that user's interactive desktop.
+Result<void> create_user_logon(const AtLogon& task);
 /// Starts the task now.
 Result<void> run(std::wstring_view path);
 /// Ends the task's running instances. A task that is not there has nothing to stop.
