@@ -52,6 +52,11 @@ struct Layout {
     static constexpr wchar_t kSearchTask[] = L"\\WinCpp\\Search index";
     static constexpr wchar_t kTaskbarRun[] = L"WinCppTaskbar";
     static constexpr wchar_t kShellRun[] = L"WinCppShell";
+    static constexpr wchar_t kTaskbarTask[] = L"\\WinCpp\\Taskbar";
+    static constexpr wchar_t kLauncherTask[] = L"\\WinCpp\\Search card";
+    static constexpr wchar_t kClipTask[] = L"\\WinCpp\\Clipboard history";
+    static constexpr wchar_t kSnapTask[] = L"\\WinCpp\\Window snapping";
+    static constexpr wchar_t kSwitchTask[] = L"\\WinCpp\\Window switcher";
     static constexpr wchar_t kUpdateTask[] = L"\\WinCpp\\Update";
     /// The value under run_key that starts the search card.
     static constexpr wchar_t kLauncherRun[] = L"WinCppLauncher";
