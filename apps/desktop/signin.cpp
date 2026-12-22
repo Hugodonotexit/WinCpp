@@ -17,7 +17,10 @@ namespace {
 using namespace wincpp;
 constexpr wchar_t kRun[] = LR"(Software\Microsoft\Windows\CurrentVersion\Run)";
 constexpr wchar_t kRunOnce[] = LR"(Software\Microsoft\Windows\CurrentVersion\RunOnce)";
+constexpr wchar_t kRun32[] = LR"(Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run)";
+constexpr wchar_t kRunOnce32[] = LR"(Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce)";
 constexpr wchar_t kApprovedRun[] = LR"(Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run)";
+constexpr wchar_t kApprovedRun32[] = LR"(Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32)";
 constexpr wchar_t kApprovedFolder[] = LR"(Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder)";
 
 bool same(std::wstring_view a, std::wstring_view b) {
@@ -124,9 +127,15 @@ void start_signin_programs() {
     std::vector<std::wstring> seen;
     // RunOnce is handled first; HKLM entries are included only for elevated sign-ins, matching Windows' policy.
     start_registry_list(L"HKCU", kRunOnce, kApprovedRun, true, seen);
-    if (IsUserAnAdmin()) start_registry_list(L"HKLM", kRunOnce, kApprovedRun, true, seen);
+    start_registry_list(L"HKCU", kRunOnce32, kApprovedRun32, true, seen);
+    if (IsUserAnAdmin()) {
+        start_registry_list(L"HKLM", kRunOnce, kApprovedRun, true, seen);
+        start_registry_list(L"HKLM", kRunOnce32, kApprovedRun32, true, seen);
+    }
     start_registry_list(L"HKCU", kRun, kApprovedRun, false, seen);
+    start_registry_list(L"HKCU", kRun32, kApprovedRun32, false, seen);
     start_registry_list(L"HKLM", kRun, kApprovedRun, false, seen);
+    start_registry_list(L"HKLM", kRun32, kApprovedRun32, false, seen);
     start_folder(FOLDERID_Startup, L"HKCU", seen);
     start_folder(FOLDERID_CommonStartup, L"HKLM", seen);
 }
