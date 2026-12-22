@@ -48,6 +48,7 @@ struct State {
     std::size_t history_at = 0;
     bool escape = false, csi = false, osc = false;
     std::wstring csi_data;
+    std::wstring osc_data;
     Colour foreground = palette().text;
     Colour background = palette().bg;
     bool bold = false;
@@ -178,6 +179,18 @@ void append(std::wstring_view value) {
             if (ch == 7 || ch == L'\\') {
                 g.osc = false;
                 g.escape = false;
+                const std::size_t separator = g.osc_data.find(L';');
+                if (separator != std::wstring::npos &&
+                    (g.osc_data.substr(0, separator) == L"0" || g.osc_data.substr(0, separator) == L"2")) {
+                    std::wstring title = g.osc_data.substr(separator + 1);
+                    if (!title.empty()) {
+                        if (title.size() > 256) title.resize(256);
+                        SetWindowTextW(g.main, (L"WinCpp Terminal — " + title).c_str());
+                    }
+                }
+                g.osc_data.clear();
+            } else if (g.osc_data.size() < 512 && ch != 0x1b) {
+                g.osc_data += ch;
             }
             continue;
         }
@@ -189,6 +202,7 @@ void append(std::wstring_view value) {
             }
             if (!g.csi && ch == L']') {
                 g.osc = true;
+                g.osc_data.clear();
                 continue;
             }
             g.escape = false;
