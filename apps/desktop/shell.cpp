@@ -251,8 +251,8 @@ void start_missing() {
 }
 
 bool bring_up_without_explorer() {
+    start_missing(); // launch once, then wait for the two marked windows; do not flood slow starts
     for (int tenths = 0; tenths < 300; ++tenths) {
-        start_missing();
         if (taskbar_up() && our_desktop() != nullptr) {
             return true;
         }
