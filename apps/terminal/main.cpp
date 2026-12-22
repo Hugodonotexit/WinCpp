@@ -353,13 +353,13 @@ bool TerminalSession::start(bool use_cmd, HWND target) {
     auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
     if (!InitializeProcThreadAttributeList(attributes, 1, 0, &bytes)) {
         append(L"Could not prepare the terminal process.\r\n");
-        g.session.stop(g.main);
+        stop(target);
         return false;
     }
     const auto delete_attributes = wil::scope_exit([attributes] { DeleteProcThreadAttributeList(attributes); });
     if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, pseudo, sizeof(pseudo), nullptr, nullptr)) {
         append(L"Could not attach the terminal process.\r\n");
-        g.session.stop(g.main);
+        stop(target);
         return false;
     }
 
@@ -370,38 +370,37 @@ bool TerminalSession::start(bool use_cmd, HWND target) {
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
         append(L"Could not create a safe process group for the shell.\r\n");
-        g.session.stop(g.main);
+        stop(target);
         return false;
     }
 
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attributes;
-    PROCESS_INFORMATION process{};
+    PROCESS_INFORMATION process_info{};
     if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
                         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, nullptr, nullptr,
-                        &startup.StartupInfo, &process)) {
+                        &startup.StartupInfo, &process_info)) {
         append(L"Could not start the shell. Check that PowerShell or CMD is available.\r\n");
-        g.session.stop(g.main);
+        stop(target);
         return false;
     }
-    process.reset(process.hProcess);
-    process_thread.reset(process.hThread);
+    this->process.reset(process_info.hProcess);
+    process_thread.reset(process_info.hThread);
     if (!AssignProcessToJobObject(job.get(), process.get())) {
         append(L"Could not place the shell in its managed process group.\r\n");
-        g.session.stop(g.main);
+        stop(target);
         return false;
     }
     if (ResumeThread(process_thread.get()) == static_cast<DWORD>(-1)) {
         append(L"Could not start the shell process.\r\n");
-        g.session.stop(g.main);
+        stop(target);
         return false;
     }
     input = std::move(parent_input);
     output = std::move(parent_output);
     SetWindowTextW(g.status, use_cmd ? L"CMD  •  ConPTY" : L"PowerShell  •  ConPTY");
 
-    const HWND target = target;
     const HANDLE output_handle = output.get();
     reader = std::jthread([target, output_handle](std::stop_token stop) {
         char bytes[8192];
