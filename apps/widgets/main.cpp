@@ -71,6 +71,8 @@ void save_panel_state(std::size_t i) {
     if(i>=g.panels.size() || !g.panels[i] || !IsWindow(g.panels[i])) return;
     RECT r{}; if(!GetWindowRect(g.panels[i],&r)) return;
     const auto path=layout_file(); if(path.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(),ec);
     const auto file=path.wstring();
     wchar_t rect[96]{};
     swprintf_s(rect,L"%ld,%ld,%ld,%ld",r.left,r.top,r.right-r.left,r.bottom-r.top);
