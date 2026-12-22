@@ -1210,3 +1210,7 @@ comp_terminal = PowerShell と CMD に対応した最新のターミナル
 
 widgets_title = WinCpp ウィジェット
 comp_widgets = デスクトップウィジェット
+
+# Open With menu
+fm_open_with_more = その他のアプリ
+fm_open_with_other = 別のアプリを選択...

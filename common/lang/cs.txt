@@ -1210,3 +1210,7 @@ comp_terminal = moderní terminál s PowerShellem a CMD
 
 widgets_title = Widgety WinCpp
 comp_widgets = widgety plochy
+
+# Open With menu
+fm_open_with_more = Další aplikace
+fm_open_with_other = Vybrat jinou aplikaci...

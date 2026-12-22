@@ -1210,3 +1210,7 @@ comp_terminal = PowerShell ve CMD destekli modern terminal
 
 widgets_title = WinCpp Araç Takımları
 comp_widgets = masaüstü araç takımları
+
+# Open With menu
+fm_open_with_more = Diğer uygulamalar
+fm_open_with_other = Başka bir uygulama seç...

@@ -1210,3 +1210,7 @@ comp_terminal = terminal moderno com PowerShell e CMD
 
 widgets_title = Widgets do WinCpp
 comp_widgets = widgets da área de trabalho
+
+# Open With menu
+fm_open_with_more = Mais aplicativos
+fm_open_with_other = Escolher outro aplicativo...

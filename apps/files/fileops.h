@@ -36,7 +36,7 @@ bool new_file(const std::wstring& folder, const std::wstring& name);
 bool shell_menu(HWND owner, std::span<const std::wstring> paths, POINT at);
 /// Windows' menu for the empty space of a folder: its New menu with every kind of file, and what programs added.
 bool folder_menu(HWND owner, const std::wstring& folder, POINT at);
-/// Windows' "Open with" dialog for a file.
+/// A menu of registered handlers and a file picker for another program.
 void open_with(HWND owner, const std::wstring& path);
 /// Drags the files out of the window, to any program that takes files. Returns when the button is released.
 void drag(HWND owner, std::span<const std::wstring> paths);

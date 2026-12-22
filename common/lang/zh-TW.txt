@@ -1210,3 +1210,7 @@ comp_terminal = 支援 PowerShell 和 CMD 的現代終端機
 
 widgets_title = WinCpp 桌面小工具
 comp_widgets = 桌面小工具
+
+# Open With menu
+fm_open_with_more = 更多應用程式
+fm_open_with_other = 選擇其他應用程式...

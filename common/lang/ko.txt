@@ -1210,3 +1210,7 @@ comp_terminal = PowerShell 및 CMD를 지원하는 최신 터미널
 
 widgets_title = WinCpp 위젯
 comp_widgets = 데스크톱 위젯
+
+# Open With menu
+fm_open_with_more = 다른 앱
+fm_open_with_other = 다른 앱 선택...

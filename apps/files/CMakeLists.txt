@@ -13,7 +13,7 @@ target_link_libraries(wincpp-files-bin PUBLIC wincpp-files-core PRIVATE advapi32
 add_library(wincpp-files-ops STATIC fileops.cpp)
 wincpp_target_defaults(wincpp-files-ops)
 target_include_directories(wincpp-files-ops PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(wincpp-files-ops PUBLIC wincpp-common PRIVATE shell32 ole32)
+target_link_libraries(wincpp-files-ops PUBLIC wincpp-common PRIVATE wincpp-ui shell32 ole32 shlwapi)
 
 # The ZIP writer: files are compressed on every core at once.
 find_package(ZLIB REQUIRED)

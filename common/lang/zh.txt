@@ -1210,3 +1210,7 @@ comp_terminal = 支持 PowerShell 和 CMD 的现代终端
 
 widgets_title = WinCpp 桌面小组件
 comp_widgets = 桌面小组件
+
+# Open With menu
+fm_open_with_more = 更多应用
+fm_open_with_other = 选择其他应用...

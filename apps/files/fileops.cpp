@@ -1,15 +1,22 @@
 #include "fileops.h"
 
+#include <algorithm>
+#include <iterator>
+#include <optional>
 #include <vector>
 
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <shlwapi.h>
 
 #include <wrl/implements.h>
 
 #include <wil/com.h>
 #include <wil/resource.h>
+
+#include <wincpp/text.h>
+#include <wincpp/ui/ui.h>
 
 namespace wincpp::files::ops {
 
@@ -138,9 +145,127 @@ class FolderDrop : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeCl
 
 } // namespace
 
+namespace {
+
+struct Handler {
+    std::wstring name;
+    wil::com_ptr<IAssocHandler> handler;
+};
+
+std::vector<Handler> handlers_of(const std::wstring& path, ASSOC_FILTER filter) {
+    std::vector<Handler> handlers;
+    const wchar_t* extension = PathFindExtensionW(path.c_str());
+    wil::com_ptr<IEnumAssocHandlers> all;
+    if (FAILED(SHAssocEnumHandlers(extension != nullptr && *extension != 0 ? extension : L".", filter, &all))) {
+        return handlers;
+    }
+    for (;;) {
+        wil::com_ptr<IAssocHandler> one;
+        ULONG got = 0;
+        if (all->Next(1, &one, &got) != S_OK || got == 0) {
+            break;
+        }
+        wil::unique_cotaskmem_string name;
+        if (SUCCEEDED(one->GetUIName(&name)) && name && name.get()[0] != 0) {
+            handlers.push_back({name.get(), std::move(one)});
+        }
+    }
+    return handlers;
+}
+
+std::optional<std::wstring> pick_program(HWND owner) {
+    wil::com_ptr<IFileOpenDialog> dialog;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        return std::nullopt;
+    }
+    const COMDLG_FILTERSPEC filters[] = {
+        {L"Programs", L"*.exe;*.com;*.bat;*.cmd"},
+        {L"All files", L"*.*"},
+    };
+    if (FAILED(dialog->SetFileTypes(2, filters)) ||
+        FAILED(dialog->SetFileTypeIndex(1))) {
+        return std::nullopt;
+    }
+    FILEOPENDIALOGOPTIONS options = 0;
+    if (SUCCEEDED(dialog->GetOptions(&options))) {
+        (void)dialog->SetOptions(options | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+    }
+    if (FAILED(dialog->Show(owner))) {
+        return std::nullopt;
+    }
+    wil::com_ptr<IShellItem> item;
+    wil::unique_cotaskmem_string path;
+    if (FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path || path.get()[0] == 0) {
+        return std::nullopt;
+    }
+    return std::wstring(path.get());
+}
+
+} // namespace
+
 void open_with(HWND owner, const std::wstring& path) {
-    const OPENASINFO ask = {path.c_str(), nullptr, OAIF_EXEC | OAIF_HIDE_REGISTRATION};
-    SHOpenWithDialog(owner, &ask);
+    constexpr UINT kOther = 10'000;
+    constexpr std::size_t kMost = 40;
+    const std::vector<Handler> recommended = handlers_of(path, ASSOC_FILTER_RECOMMENDED);
+    std::vector<Handler> others = handlers_of(path, ASSOC_FILTER_NONE);
+    std::erase_if(others, [&recommended](const Handler& other) {
+        return std::any_of(recommended.begin(), recommended.end(), [&other](const Handler& known) {
+            return CompareStringOrdinal(other.name.c_str(), -1, known.name.c_str(), -1, TRUE) == CSTR_EQUAL;
+        });
+    });
+    std::sort(others.begin(), others.end(), [](const Handler& a, const Handler& b) {
+        return CompareStringOrdinal(a.name.c_str(), -1, b.name.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    });
+    others.erase(std::unique(others.begin(), others.end(), [](const Handler& a, const Handler& b) {
+        return CompareStringOrdinal(a.name.c_str(), -1, b.name.c_str(), -1, TRUE) == CSTR_EQUAL;
+    }), others.end());
+    if (others.size() > kMost) {
+        others.resize(kMost);
+    }
+    std::vector<ui::MenuLine> lines;
+    UINT id = 0;
+    for (const Handler& one : recommended) {
+        lines.push_back({one.name, ++id, false, {}});
+    }
+    if (!others.empty()) {
+        ui::MenuLine more{std::wstring(t(Text::fm_open_with_more)), 0, false, {}};
+        for (const Handler& one : others) {
+            more.more.push_back({one.name, ++id, false, {}});
+        }
+        lines.push_back(std::move(more));
+    }
+    if (!lines.empty()) {
+        lines.push_back({});
+    }
+    lines.push_back({std::wstring(t(Text::fm_open_with_other)), kOther, false, {}});
+    POINT at{};
+    GetCursorPos(&at);
+    const UINT chosen = ui::choose(owner, lines, at.x, at.y);
+    if (chosen == 0) {
+        return;
+    }
+    if (chosen == kOther) {
+        if (const auto program = pick_program(owner)) {
+            const std::wstring argument = L"\"" + path + L"\"";
+            SHELLEXECUTEINFOW run{};
+            run.cbSize = sizeof(run);
+            run.hwnd = owner;
+            run.lpFile = program->c_str();
+            run.lpParameters = argument.c_str();
+            run.nShow = SW_SHOWNORMAL;
+            (void)ShellExecuteExW(&run);
+        }
+        return;
+    }
+    const std::size_t index = chosen - 1;
+    const Handler* picked = index < recommended.size() ? &recommended[index] :
+        (index - recommended.size() < others.size() ? &others[index - recommended.size()] : nullptr);
+    if (picked != nullptr) {
+        const std::wstring one[] = {path};
+        if (const wil::com_ptr<IDataObject> data = data_of(one)) {
+            (void)picked->handler->Invoke(data.get());
+        }
+    }
 }
 
 void drag(HWND owner, std::span<const std::wstring> paths) {
