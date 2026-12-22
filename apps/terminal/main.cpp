@@ -411,22 +411,29 @@ void load_history() {
     g.history_at = g.history.size();
 }
 
-void persist_history_line(std::wstring_view line) {
-    if (line.empty() || line.find_first_of(L"\r\n") != std::wstring_view::npos) return;
+void persist_history() {
     const std::wstring path = history_file();
     if (path.empty()) return;
-    const int bytes_needed = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, line.data(),
-        static_cast<int>(line.size()), nullptr, 0, nullptr, nullptr);
-    if (bytes_needed <= 0) return;
-    std::string bytes(static_cast<std::size_t>(bytes_needed), '\0');
-    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, line.data(), static_cast<int>(line.size()),
-                            bytes.data(), bytes_needed, nullptr, nullptr) <= 0) return;
-    bytes += "\r\n";
-    wil::unique_handle file(CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
-                                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    const std::wstring temporary = path + L".tmp";
+    wil::unique_handle file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
+                                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!file) return;
-    DWORD written = 0;
-    WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+    for (const auto& line : g.history) {
+        if (line.empty() || line.find_first_of(L"\r\n") != std::wstring::npos) continue;
+        const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, line.data(),
+            static_cast<int>(line.size()), nullptr, 0, nullptr, nullptr);
+        if (count <= 0) continue;
+        std::string bytes(static_cast<std::size_t>(count), '\0');
+        if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, line.data(), static_cast<int>(line.size()),
+                                bytes.data(), count, nullptr, nullptr) <= 0) continue;
+        bytes += "\r\n";
+        DWORD written = 0;
+        if (!WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) ||
+            written != bytes.size()) return;
+    }
+    if (!FlushFileBuffers(file.get())) return;
+    file.reset();
+    MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
 void submit() {
@@ -437,7 +444,7 @@ void submit() {
     write_input(line + L"\r");
     if (!line.empty() && (g.history.empty() || g.history.back() != line)) {
         g.history.push_back(line);
-        persist_history_line(line);
+        persist_history();
         if (g.history.size() > 500) {
             g.history.erase(g.history.begin());
         }
