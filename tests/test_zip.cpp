@@ -242,6 +242,35 @@ TEST_CASE("packing says what went wrong and leaves no half archive", "[zip]") {
     CHECK(test::read_text(dir.path / L"taken.zip") == "mine");
 }
 
+
+TEST_CASE("ZIP extraction validates paths and restores packed files", "[zip]") {
+    CHECK(zip::place_of("docs/readme.txt") == std::optional<std::wstring>(L"docs\\readme.txt"));
+    CHECK(zip::place_of("folder/") == std::optional<std::wstring>(L"folder\\"));
+    for (const std::string_view bad : {"../outside.txt", "a/../../outside", "/rooted", "\\\\server\\share", "C:/drive.txt",
+                                       "folder/CON.txt", "folder/name.", "folder/name ", "folder/stream:secret", "bad?.txt"}) {
+        CHECK_FALSE(zip::place_of(bad).has_value());
+    }
+
+    const test::TempDir dir;
+    const auto source = dir.path / L"source";
+    std::filesystem::create_directories(source / L"nested");
+    test::write_text(source / L"hello.txt", "hello from WinCpp");
+    test::write_text(source / L"nested" / L"data.txt", std::string(12000, 'z'));
+    const std::vector<std::wstring> names = {L"hello.txt", L"nested"};
+    const auto archive = dir.path / L"sample.zip";
+    REQUIRE(zip::pack(source.native(), names, archive.native()) == 0);
+
+    const auto destination = dir.path / L"unpacked";
+    std::filesystem::create_directories(destination);
+    REQUIRE(zip::unpack(archive.native(), destination.native()) == 0);
+    CHECK(test::read_text(destination / L"hello.txt") == "hello from WinCpp");
+    CHECK(test::read_text(destination / L"nested" / L"data.txt") == std::string(12000, 'z'));
+
+    // Existing files are never silently overwritten.
+    CHECK(zip::unpack(archive.native(), destination.native()) == ERROR_FILE_EXISTS);
+    CHECK(test::read_text(destination / L"hello.txt") == "hello from WinCpp");
+}
+
 // Not part of a normal run: wincpp-tests "[.zipbench]" with WINCPP_BENCH_ZIP naming a folder packs it five times
 // into the temporary folder and prints how long each took.
 TEST_CASE("how long packing a folder takes", "[.zipbench]") {

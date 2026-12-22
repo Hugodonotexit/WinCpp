@@ -3,8 +3,10 @@
 // tests can check it byte by byte.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <windows.h>
@@ -34,5 +36,12 @@ std::vector<std::uint8_t> directory(std::span<const Entry> entries, std::uint64_
 /// Packs `names` of `folder`, folders with everything inside them, into the new file `zip`. 0, or the Windows
 /// error code of what went wrong; a half-written archive is deleted. A file that is the archive itself is left out.
 DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, const std::wstring& zip);
+
+/// A safe path beneath an extraction folder. Absolute paths, parent traversal, device names and
+/// names Windows silently normalizes are rejected.
+std::optional<std::wstring> place_of(std::string_view name);
+
+/// Unpacks stored and deflated ZIP/ZIP64 entries. Encrypted and unsupported methods are rejected.
+DWORD unpack(const std::wstring& zip, const std::wstring& into);
 
 } // namespace wincpp::files::zip
