@@ -3,6 +3,7 @@
 // screen. Where Windows 11 shows its own such card (Explorer is running and the setting is on) this one keeps out
 // of the way.
 
+#include "snapapp.h"
 #include <optional>
 #include <string>
 
@@ -13,6 +14,7 @@
 #include <wil/resource.h>
 
 #include <wincpp/config.h>
+#include <wincpp/together.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
@@ -234,7 +236,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_DESTROY:
-        PostQuitMessage(0);
+        wincpp::together::leave();
         return 0;
     default:
         break;
@@ -258,7 +260,7 @@ LRESULT CALLBACK shade_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
+int wincpp::snap::start(HINSTANCE instance, const wchar_t* arguments) {
     apply_configured_language();
     const std::wstring_view rest = arguments != nullptr ? arguments : L"";
     if (!rest.empty() && rest != L"--stay") {
@@ -302,10 +304,5 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
             return 1;
         }
     }
-    MSG m{};
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
-    return 0;
+    return wincpp::together::loop();
 }

@@ -41,7 +41,8 @@ add_executable(wincpp-tests
     test_system.cpp
     test_text.cpp
     test_ui.cpp
-    test_zip.cpp)
+    test_zip.cpp
+    test_together.cpp)
 wincpp_target_defaults(wincpp-tests)
 target_link_libraries(wincpp-tests PRIVATE wincpp-common wincpp-installer-core wincpp-update wincpp-taskbar-core wincpp-taskbar-inputs wincpp-desktop-core wincpp-purge-rules wincpp-debloat-rules wincpp-photo-image wincpp-calc-core wincpp-notepad-core wincpp-regedit-core wincpp-events-core wincpp-files-core wincpp-files-bin wincpp-files-zip wincpp-devices-rules wincpp-notify-core wincpp-panel-core wincpp-clip-core wincpp-snip-core wincpp-snap-core wincpp-switch-core wincpp-player-core wincpp-disks-rules wincpp-taskmgr-core wincpp-settings-core wincpp-launcher-core wincpp-launcher-mods wincpp-search-files wincpp-ui Catch2::Catch2WithMain)
 

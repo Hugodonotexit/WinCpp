@@ -3,6 +3,7 @@
 // shows them on Win+V: a click or Enter puts one back on the clipboard and pastes it into the window that was in
 // use. `--show` asks the running one for its list.
 
+#include "clipapp.h"
 #include <algorithm>
 #include <optional>
 #include <string>
@@ -14,6 +15,7 @@
 #include <wil/resource.h>
 
 #include <wincpp/config.h>
+#include <wincpp/together.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
@@ -411,7 +413,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         RemoveClipboardFormatListener(h);
         UnregisterHotKey(h, kHotkey);
-        PostQuitMessage(0);
+        wincpp::together::leave();
         return 0;
     default:
         return DefWindowProcW(h, msg, wp, lp);
@@ -420,7 +422,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
+int wincpp::clip::start(HINSTANCE instance, const wchar_t* arguments) {
     apply_configured_language();
     const std::wstring_view rest = arguments != nullptr ? arguments : L"";
     if (!rest.empty() && rest != L"--show" && rest != L"--stay") {
@@ -469,10 +471,5 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
             show_list();
         }
     }
-    MSG m{};
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
-    return 0;
+    return wincpp::together::loop();
 }

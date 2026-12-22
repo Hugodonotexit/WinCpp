@@ -31,10 +31,11 @@ add_library(wincpp-common STATIC
     src/tasks.cpp
     src/text.cpp
     src/textblock.cpp
+    src/together.cpp
     src/livewall.cpp
     src/treemap.cpp
     src/utf16.cpp
     "${WINCPP_TEXTS_H}")
 wincpp_target_defaults(wincpp-common)
 target_include_directories(wincpp-common PUBLIC include "${WINCPP_GEN_DIR}")
-target_link_libraries(wincpp-common PUBLIC WIL::WIL PRIVATE advapi32 shell32 ole32 oleaut32 taskschd wbemuuid secur32)
+target_link_libraries(wincpp-common PUBLIC WIL::WIL PRIVATE advapi32 user32 shell32 ole32 oleaut32 taskschd wbemuuid secur32)
