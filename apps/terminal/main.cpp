@@ -52,6 +52,7 @@ struct State {
     Colour background = palette().bg;
     bool bold = false;
     bool glass = false;
+    int font_points = 10;
     std::wstring reverse_query;
     std::size_t reverse_at = 0;
     bool reverse_active = false;
@@ -450,6 +451,19 @@ void persist_history() {
 
 void layout();
 
+void zoom_output(int delta) {
+    g.font_points = std::clamp(g.font_points + delta, 7, 28);
+    CHARFORMAT2W format{};
+    format.cbSize = sizeof(format);
+    format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BACKCOLOR;
+    wcscpy_s(format.szFaceName, L"Cascadia Mono");
+    format.yHeight = g.font_points * 20;
+    format.crTextColor = palette().text;
+    format.crBackColor = palette().bg;
+    SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
+    SetWindowTextW(g.status, (L"Terminal zoom: " + std::to_wstring(g.font_points * 10) + L"%").c_str());
+}
+
 void find_next() {
     if (g.search_view == nullptr || g.output_view == nullptr) return;
     const int length = GetWindowTextLengthW(g.search_view);
@@ -580,6 +594,11 @@ LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR
         }
         if (wp == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
             show_find();
+            return 0;
+        }
+        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+            (wp == VK_OEM_PLUS || wp == VK_ADD || wp == VK_OEM_MINUS || wp == VK_SUBTRACT || wp == '0')) {
+            zoom_output(wp == '0' ? 10 - g.font_points : ((wp == VK_OEM_PLUS || wp == VK_ADD) ? 1 : -1));
             return 0;
         }
         if (wp == 'R' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
@@ -793,7 +812,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     format.cbSize = sizeof(format);
     format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BACKCOLOR;
     wcscpy_s(format.szFaceName, L"Cascadia Mono");
-    format.yHeight = 10 * 20;
+    format.yHeight = g.font_points * 20;
     format.crTextColor = palette().text;
     format.crBackColor = palette().bg;
     SendMessageW(g.output_view, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&format));
