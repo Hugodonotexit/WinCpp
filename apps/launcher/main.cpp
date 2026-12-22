@@ -26,6 +26,7 @@
 
 #include <wincpp/config.h>
 #include <wincpp/together.h>
+#include <wincpp/processes.h>
 #include <wincpp/content.h>
 #include <wincpp/files.h>
 #include <wincpp/index.h>
@@ -919,6 +920,9 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 int wincpp::launcher::start(HINSTANCE instance, const wchar_t* arguments) {
+    if (const auto done = wincpp::start_from_task(arguments != nullptr ? arguments : L"", wincpp::together::kQuiet)) {
+        return *done;
+    }
     if (const auto done = search::serve_filter()) {
         return *done; // this process only reads one document for another
     }

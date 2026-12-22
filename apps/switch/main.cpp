@@ -25,6 +25,7 @@
 
 #include <wincpp/config.h>
 #include <wincpp/together.h>
+#include <wincpp/processes.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
@@ -414,6 +415,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 int wincpp::switcher::start(HINSTANCE instance, const wchar_t* arguments) {
+    if (const auto done = wincpp::start_from_task(arguments != nullptr ? arguments : L"", wincpp::together::kQuiet)) {
+        return *done;
+    }
     apply_configured_language();
     const std::wstring_view rest = arguments != nullptr ? arguments : L"";
     if (!rest.empty() && rest != L"--stay") {
