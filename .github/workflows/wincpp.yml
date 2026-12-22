@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build and test (Release)
-        run: powershell -ExecutionPolicy Bypass -File scripts\\build.ps1 -Preset release
+        run: powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Preset release
       - name: Upload Release artifacts
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
