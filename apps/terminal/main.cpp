@@ -429,7 +429,7 @@ void persist_history() {
         bytes += "\r\n";
         DWORD written = 0;
         if (!WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) ||
-            written != bytes.size()) return;
+            written != static_cast<DWORD>(bytes.size())) return;
     }
     if (!FlushFileBuffers(file.get())) return;
     file.reset();
@@ -444,10 +444,10 @@ void submit() {
     write_input(line + L"\r");
     if (!line.empty() && (g.history.empty() || g.history.back() != line)) {
         g.history.push_back(line);
-        persist_history();
         if (g.history.size() > 500) {
             g.history.erase(g.history.begin());
         }
+        persist_history();
     }
     g.history_at = g.history.size();
     SetWindowTextW(g.input_view, L"");
