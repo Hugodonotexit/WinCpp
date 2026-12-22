@@ -344,14 +344,13 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         ours = true; // restarted by the watchdog; the session is already ours
     } else {
         ours = bring_up_without_explorer();
-    }
-    // The shell can be restarted by Windows after a crash. A session-local mutex keeps startup entries from
-    // being launched twice while still allowing them on the next sign-in.
-    if (ours && registered_shell()) {
-        const wil::unique_mutex_nothrow started(CreateMutexW(nullptr, FALSE, L"Local\\WinCppSigninPrograms"));
-        if (started && GetLastError() != ERROR_ALREADY_EXISTS) {
-            start_signin_programs();
+        if (!ours) {
+            return start_explorer() ? 0 : 1;
         }
+    }
+    // The helper stores the logon-session id, so a crash restart cannot replay startup entries.
+    if (ours && registered_shell()) {
+        start_signin_programs();
     }
     wil::unique_process_handle guarding = start_guard();
     unsigned looks = 0; // two seconds apart
