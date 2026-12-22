@@ -109,6 +109,7 @@ public:
     Result<void> set_task_enabled(std::wstring_view path, bool on);
     Result<void> add_weekly_task(const tasks::Weekly& task);
     Result<void> add_system_task(const tasks::AtLogon& task);
+    Result<void> add_user_logon_task(const tasks::AtLogon& task);
     Result<void> add_defender_exclusion(defender::Kind kind, std::wstring_view value);
     /// Appends the block to the file; does nothing when a block with this begin marker is already in it.
     Result<void> add_text_block(const std::filesystem::path& file, std::string_view begin, std::string_view body, std::string_view end);
