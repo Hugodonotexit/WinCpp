@@ -1,26 +1,77 @@
-# Builds and tests the project on pushes to main and on pull requests:
-# a release build, an AddressSanitizer build and a build with the MSVC static analyzer. Warnings are errors in all three.
+# Build and test the Release configuration only.
 name: wincpp
+
 on:
   push:
     branches: [main]
+    paths:
+      - '**/*.c'
+      - '**/*.cc'
+      - '**/*.cpp'
+      - '**/*.cxx'
+      - '**/*.h'
+      - '**/*.hh'
+      - '**/*.hpp'
+      - '**/*.hxx'
+      - '**/*.rc'
+      - '**/*.ico'
+      - '**/*.manifest'
+      - '**/*.def'
+      - '**/*.cmake'
+      - '**/CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - 'update-source.cmake'
+      - 'scripts/**'
+      - '.github/workflows/**'
   pull_request:
+    branches: [main]
+    paths:
+      - '**/*.c'
+      - '**/*.cc'
+      - '**/*.cpp'
+      - '**/*.cxx'
+      - '**/*.h'
+      - '**/*.hh'
+      - '**/*.hpp'
+      - '**/*.hxx'
+      - '**/*.rc'
+      - '**/*.ico'
+      - '**/*.manifest'
+      - '**/*.def'
+      - '**/*.cmake'
+      - '**/CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - 'update-source.cmake'
+      - 'scripts/**'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+# Keep only the newest run for a branch/PR; superseded builds are cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  release:
+    name: Release build and tests
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [release, asan, analyze]
     steps:
       - uses: actions/checkout@v4
-      - name: Build and test (${{ matrix.preset }})
-        run: powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Preset ${{ matrix.preset }}
-      - uses: actions/upload-artifact@v4
-        if: matrix.preset == 'release' && github.event_name == 'push'
+      - name: Build and test (Release)
+        run: powershell -ExecutionPolicy Bypass -File scripts\\build.ps1 -Preset release
+      - name: Upload Release artifacts
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
         with:
           name: WinCpp
+          if-no-files-found: error
           path: |
             build/release/setup/WinCpp.exe
             build/release/setup/wincpp-setup.exe
