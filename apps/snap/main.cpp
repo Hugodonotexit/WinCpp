@@ -288,6 +288,8 @@ int wincpp::snap::start(HINSTANCE instance, const wchar_t* arguments) {
     g.shade = CreateWindowExW(kNever, kShadeClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     g.main = CreateWindowExW(kNever, kClass, std::wstring(t(Text::snap_title)).c_str(), WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     if (g.main == nullptr || g.shade == nullptr) {
+        if (g.main != nullptr) DestroyWindow(g.main);
+        if (g.shade != nullptr) DestroyWindow(g.shade);
         return 1;
     }
     SetLayeredWindowAttributes(g.shade, 0, 72, LWA_ALPHA);
@@ -301,6 +303,8 @@ int wincpp::snap::start(HINSTANCE instance, const wchar_t* arguments) {
     } else {
         hook.reset(SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, nullptr, on_event, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
         if (!hook) {
+            DestroyWindow(g.main);
+            DestroyWindow(g.shade);
             return 1;
         }
     }
