@@ -1085,7 +1085,14 @@ void paint(Surface& s, const RECT& r, bool background) {
         s.round(start, px(fluent ? 8 : 6), fluent ? soft : p.hover);
     }
     if (is_xp_luna(style)) {
-        s.round(start, px(12), g.hover.part == tb::Part::start ? rgb(111, 190, 91) : rgb(65, 150, 58), rgb(31, 101, 38));
+        // The Luna button has a dark green rim, a bright upper face and a deeper lower edge.
+        const int mid = start.top + (start.bottom - start.top) / 2;
+        const Colour face = g.hover.part == tb::Part::start ? rgb(111, 190, 91) : rgb(65, 150, 58);
+        s.round(start, px(12), rgb(31, 101, 38), rgb(22, 78, 29));
+        RECT inset{start.left + px(1), start.top + px(1), start.right - px(1), start.bottom - px(1)};
+        s.round(inset, px(11), face);
+        s.fill(RECT{inset.left + px(4), inset.top + px(2), inset.right - px(4), inset.top + px(3)}, rgb(177, 226, 153));
+        s.fill(RECT{inset.left + px(4), mid, inset.right - px(4), inset.bottom - px(2)}, mix(face, rgb(20, 91, 32), 0.22F));
         s.label(L"Start", start, rgb(255, 255, 255), DT_CENTER | DT_VCENTER, g.clock_font.get());
     } else if (is_macos(style)) { // Launchpad: nine light dots inside the system-blue roundel
         const int middle = (top + bottom) / 2, cx = (start.left + start.right) / 2;
