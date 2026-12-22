@@ -522,9 +522,10 @@ tb::Layout layout_now() {
     if (is_fluent(style) && !g_dock) { // Windows 11: icons without names, in the middle of the bar
         return tb::centred(tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMinButton)), c.cx, px(kGap));
     }
-    const int button = g_dock && is_macos(style) ? 56 : kMinButton;
+    const int button_min = is_xp_luna(style) ? 104 : g_dock && is_macos(style) ? 56 : kMinButton;
+    const int button_max = is_xp_luna(style) ? 164 : button_min;
     const int start = is_xp_luna(style) ? 88 : kStart;
-    return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(start), side_now(), px(kGap), px(button), px(button));
+    return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(start), side_now(), px(kGap), px(button_min), px(button_max));
 }
 
 /// Which part of the right side is at client x.
@@ -1144,6 +1145,23 @@ void paint(Surface& s, const RECT& r, bool background) {
                 const int half = active ? px(8) : many ? px(6) : px(3); // wider for a program with several windows
                 s.round(RECT{middle - half, bottom - px(3), middle + half, bottom}, px(3), active ? p.accent : p.dim);
             }
+            continue;
+        }
+        if (is_xp_luna(style)) {
+            // XP task buttons are broad, square-edged bevels with the running window's face pressed in.
+            const Colour edge = rgb(12, 57, 119);
+            const Colour upper = in_use ? rgb(24, 78, 151) : hovered ? rgb(116, 170, 226) : rgb(73, 139, 207);
+            const Colour lower = in_use ? rgb(48, 105, 176) : hovered ? rgb(177, 210, 241) : rgb(112, 166, 219);
+            s.fill(button, edge);
+            RECT face{button.left + px(1), button.top + px(1), button.right - px(1), button.bottom - px(1)};
+            s.fill(face, upper);
+            s.fill(RECT{face.left + px(1), face.top + px(1), face.right - px(1), face.top + (face.bottom-face.top)/2}, mix(upper, rgb(255,255,255), in_use ? 0.02F : 0.18F));
+            s.fill(RECT{face.left + px(1), face.top + (face.bottom-face.top)/2, face.right - px(1), face.bottom - px(1)}, lower);
+            const int icon = px(16), icon_x = face.left + px(6);
+            if (e.icon != nullptr) s.icon(e.icon, icon_x, (top + bottom - icon) / 2, icon);
+            const RECT caption{icon_x + icon + px(6), face.top, face.right - px(4), face.bottom};
+            const Colour ink = item.window < 0 ? rgb(215, 229, 245) : rgb(255, 255, 255);
+            s.label(e.title, caption, ink, DT_LEFT | DT_END_ELLIPSIS);
             continue;
         }
         if (in_use) {
