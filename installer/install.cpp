@@ -330,9 +330,10 @@ std::vector<std::wstring> Layout::folder_keys() const {
 Layout system_layout() {
     wil::unique_cotaskmem_string programs;
     const std::filesystem::path start_menu = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_CommonPrograms, 0, nullptr, &programs)) ? programs.get() : L"";
+    const std::wstring winlogon = user_key(LR"(HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon)", desktop_user_sid());
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
-        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true, LR"(HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon)"};
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true, winlogon};
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
