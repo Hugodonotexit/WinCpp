@@ -30,6 +30,11 @@ namespace {
 constexpr wchar_t kClass[] = L"WinCppWidgets";
 enum : int { kClock = 100, kCalendar, kNetwork, kPrinter, kNote, kTodo, kJobs, kRefresh, kPause, kResume, kDelete, kViewClock = 300, kViewCalendar, kViewNetwork, kViewPrinter, kViewNote, kViewTodo };
 struct Job { DWORD id = 0; std::wstring title; };
+struct PrinterHandle {
+    HANDLE value = nullptr;
+    ~PrinterHandle() { if (value) ClosePrinter(value); }
+    HANDLE get() const noexcept { return value; }
+};
 struct {
     HWND main = nullptr, clock = nullptr, calendar = nullptr, network = nullptr;
     HWND jobs = nullptr, note = nullptr, todo = nullptr, status = nullptr;
@@ -194,7 +199,7 @@ void refresh_jobs() {
     for (DWORD i = 0; i < returned; ++i) {
         HANDLE raw = nullptr;
         if (!OpenPrinterW(printers[i].pPrinterName, &raw, nullptr)) continue;
-        wil::unique_hprinter printer(raw);
+        PrinterHandle printer{raw};
         DWORD count = 0, required = 0;
         EnumJobsW(printer.get(), 0, 256, 1, nullptr, 0, &required, &count);
         if (!required) continue;
@@ -224,7 +229,7 @@ void job_action(DWORD command) {
         SetWindowTextW(g.status, L"Could not open the printer.");
         return;
     }
-    wil::unique_hprinter printer(raw);
+    PrinterHandle printer{raw};
     if (!SetJobW(printer.get(), job.id, 0, nullptr, command)) SetWindowTextW(g.status, L"Printer action failed.");
     refresh_jobs();
 }
@@ -296,12 +301,12 @@ void layout_widgets() {
     if (!g.main || !g.clock) return;
     const SIZE area = client(g.main);
     const int pad = px(16), gap = px(12);
-    const int width = std::max(px(300), area.cx - pad * 2);
+    const int width = std::max(px(300), static_cast<int>(area.cx) - pad * 2);
     const int left = std::max(px(300), (width - gap) / 2);
     const int right = std::max(px(260), width - left - gap);
     const int x2 = pad + left + gap;
     const int top = px(74), half = px(190), lower = top + px(252);
-    const int card_height = std::max(px(170), area.cy - lower - pad);
+    const int card_height = std::max(px(170), static_cast<int>(area.cy) - lower - pad);
     place(g.clock, pad, pad, width, px(40));
     place(g.calendar, pad, top, left, half);
     place(g.network, pad, top + half + gap, left, px(180));
