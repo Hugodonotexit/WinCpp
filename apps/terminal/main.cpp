@@ -262,8 +262,8 @@ bool start_shell(bool use_cmd) {
 
     RECT area{};
     GetClientRect(g.main, &area);
-    COORD size{static_cast<SHORT>(std::clamp((area.right - px(20)) / px(9), 40, 300)),
-               static_cast<SHORT>(std::clamp((area.bottom - px(110)) / px(19), 8, 120))};
+    COORD size{static_cast<SHORT>(std::clamp<LONG>((area.right - px(20)) / px(9), 40, 300)),
+               static_cast<SHORT>(std::clamp<LONG>((area.bottom - px(110)) / px(19), 8, 120))};
     if (FAILED(CreatePseudoConsole(size, child_input.get(), child_output.get(), 0, &g.pseudo))) {
         append(L"Windows Pseudo Console (ConPTY) is not available on this version of Windows.\r\n");
         g.pseudo = nullptr;
@@ -422,8 +422,8 @@ void layout() {
     place(g.input_view, px(10), size.cy - input - status, size.cx - px(20), input - px(4));
     place(g.status, px(10), size.cy - status, size.cx - px(20), status);
     if (g.pseudo != nullptr) {
-        COORD cells{static_cast<SHORT>(std::clamp((size.cx - px(20)) / px(9), 40, 300)),
-                    static_cast<SHORT>(std::clamp((size.cy - strip - input - status) / px(19), 8, 120))};
+        COORD cells{static_cast<SHORT>(std::clamp<LONG>((size.cx - px(20)) / px(9), 40, 300)),
+                    static_cast<SHORT>(std::clamp<LONG>((size.cy - strip - input - status) / px(19), 8, 120))};
         ResizePseudoConsole(g.pseudo, cells);
     }
 }
@@ -492,7 +492,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     set_kind(g.cmd, Kind::page);
     set_kind(g.clear, Kind::page);
     SendMessageW(g.output_view, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(palette().bg));
-    CHARFORMATW format{};
+    CHARFORMAT2W format{};
     format.cbSize = sizeof(format);
     format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BACKCOLOR;
     wcscpy_s(format.szFaceName, L"Cascadia Mono");
