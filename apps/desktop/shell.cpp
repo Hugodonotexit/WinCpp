@@ -169,12 +169,18 @@ bool registered_shell() {
     return std::filesystem::equivalent(path, exe_path(), ec);
 }
 
+std::filesystem::path sibling_exe(const wchar_t* folder, const wchar_t* name);
+
 bool start_explorer() {
     const std::filesystem::path exe = explorer_exe();
     if (exe.empty()) {
         return false;
     }
     end_app_runtime();
+    const std::filesystem::path taskbar = sibling_exe(L"taskbar", L"wincpp-taskbar.exe");
+    if (!taskbar.empty()) {
+        (void)start(taskbar, L"--restore");
+    }
     // With a custom Winlogon shell, Explorer started as an ordinary process may only open a folder. Temporarily
     // lend this user's Shell value to Explorer so it can become the session shell; restore WinCpp immediately after.
     const auto old = reg_read(kWinlogon, L"Shell");
