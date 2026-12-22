@@ -267,7 +267,7 @@ DWORD extract_record(HANDLE archive, std::uint64_t archive_size, std::uint64_t d
     if (*name_size != record.raw_name.size()) {
         return ERROR_FILE_CORRUPT;
     }
-    std::string local_name(*name_size, '\\0');
+    std::string local_name(*name_size, '\0');
     if (!local_name.empty() && !read_at(archive, record.offset + 30, reinterpret_cast<std::uint8_t*>(local_name.data()), local_name.size())) {
         return ERROR_FILE_CORRUPT;
     }
