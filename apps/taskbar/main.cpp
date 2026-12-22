@@ -1192,6 +1192,14 @@ void paint(Surface& s, const RECT& r, bool background) {
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, date, static_cast<int>(std::size(date)), nullptr);
     // the right side: tray icons, network, volume, battery, clock
     int x = r.right - px(kGap) - side_now();
+    if (is_xp_luna(style)) {
+        // The notification area sits in its own darker, recessed blue well, separated from the task buttons.
+        const RECT well{x - px(3), r.top + px(2), r.right - px(2), r.bottom - px(2)};
+        s.fill(well, rgb(19, 78, 145));
+        s.fill(RECT{well.left, well.top, well.right, well.top + px(1)}, rgb(91, 151, 211));
+        s.fill(RECT{well.left, well.bottom - px(1), well.right, well.bottom}, rgb(8, 53, 112));
+        s.fill(RECT{well.left, well.top, well.left + px(1), well.bottom}, rgb(8, 55, 112));
+    }
     for (std::size_t i = 0; i < g.widgets.size(); ++i) {
         s.label(g.widgets[i], RECT{x + px(8), top, x + g.widget_widths[i] - px(8), bottom}, p.dim, 0);
         x += g.widget_widths[i];
@@ -1201,7 +1209,8 @@ void paint(Surface& s, const RECT& r, bool background) {
     if (g_tray_menu && tray_cells() != 0) { // the arrow the icons wait behind
         const RECT cell{x, top, x + px(kTrayIcon), bottom};
         if (hovered_side(tb::Side::tray, 0)) {
-            s.round(cell, px(6), p.hover);
+            if (is_xp_luna(style)) s.fill(cell, rgb(55, 119, 190));
+            else s.round(cell, px(6), p.hover);
         }
         s.glyph(L"\xE70E", cell, p.text, 8);
         x += px(kTrayIcon);
@@ -1209,7 +1218,8 @@ void paint(Surface& s, const RECT& r, bool background) {
     for (const tb::TrayIcon* icon : g_tray_menu ? std::vector<const tb::TrayIcon*>() : tray_shown()) {
         const RECT cell{x, top, x + px(kTrayIcon), bottom};
         if (hovered_side(tb::Side::tray, number)) {
-            s.round(cell, px(6), p.hover);
+            if (is_xp_luna(style)) s.fill(cell, rgb(55, 119, 190));
+            else s.round(cell, px(6), p.hover);
         }
         const int size = px(16);
         s.icon(reinterpret_cast<HICON>(static_cast<ULONG_PTR>(icon->icon)), x + (px(kTrayIcon) - size) / 2, (top + bottom - size) / 2, size);
@@ -1250,8 +1260,9 @@ void paint(Surface& s, const RECT& r, bool background) {
     }
     const RECT clock{r.right - px(kGap) - px(kClock), top, r.right - px(kGap) - px(8), bottom};
     const int middle = (top + bottom) / 2;
-    s.label(time, RECT{clock.left, middle - px(17), clock.right, middle + px(1)}, p.text, DT_RIGHT);
-    s.label(date, RECT{clock.left, middle + px(1), clock.right, middle + px(16)}, p.dim, DT_RIGHT, g.clock_font.get());
+    const Colour clock_ink = is_xp_luna(style) ? rgb(255, 255, 255) : p.text;
+    s.label(time, RECT{clock.left, middle - px(17), clock.right, middle + px(1)}, clock_ink, DT_RIGHT);
+    s.label(date, RECT{clock.left, middle + px(1), clock.right, middle + px(16)}, is_xp_luna(style) ? clock_ink : p.dim, DT_RIGHT, g.clock_font.get());
 }
 
 void activate(HWND h) {
