@@ -15,6 +15,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <richedit.h>
+#include <shellapi.h>
 
 #include <wil/resource.h>
 
@@ -54,6 +55,9 @@ struct State {
     std::wstring reverse_query;
     std::size_t reverse_at = 0;
     bool reverse_active = false;
+    std::wstring completion_prefix;
+    std::size_t completion_at = 0;
+    bool completion_active = false;
 } g;
 
 std::wstring system_exe(std::wstring_view name) {
@@ -527,6 +531,29 @@ void reverse_search() {
     }
 }
 
+void complete_history() {
+    if (g.history.empty()) return;
+    if (!g.completion_active) {
+        const int length = GetWindowTextLengthW(g.input_view);
+        g.completion_prefix.resize(static_cast<std::size_t>(length) + 1, L'\0');
+        if (length > 0) GetWindowTextW(g.input_view, g.completion_prefix.data(), length + 1);
+        g.completion_prefix.resize(static_cast<std::size_t>(length));
+        g.completion_at = g.history.size();
+        g.completion_active = true;
+    }
+    for (std::size_t n = 0; n < g.history.size(); ++n) {
+        if (g.completion_at == 0) g.completion_at = g.history.size();
+        --g.completion_at;
+        const auto& candidate = g.history[g.completion_at];
+        if (!g.completion_prefix.empty() && candidate.starts_with(g.completion_prefix)) {
+            SetWindowTextW(g.input_view, candidate.c_str());
+            SendMessageW(g.input_view, EM_SETSEL, static_cast<WPARAM>(g.completion_prefix.size()), -1);
+            return;
+        }
+    }
+    SetWindowTextW(g.status, L"No matching command in history");
+}
+
 void submit() {
     const int length = GetWindowTextLengthW(g.input_view);
     std::wstring line(static_cast<std::size_t>(length) + 1, L'\0');
@@ -545,7 +572,7 @@ void submit() {
 }
 
 LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
-    if (message == WM_CHAR) g.reverse_active = false;
+    if (message == WM_CHAR) { g.reverse_active = false; g.completion_active = false; }
     if (message == WM_KEYDOWN) {
         if (wp == VK_ESCAPE) {
             g.reverse_active = false;
@@ -564,8 +591,13 @@ LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR
             SendMessageW(h, WM_PASTE, 0, 0);
             return 0;
         }
+        if (wp == VK_TAB) {
+            complete_history();
+            return 0;
+        }
         if (wp == VK_RETURN) {
             g.reverse_active = false;
+            g.completion_active = false;
             submit();
             return 0;
         }
@@ -672,6 +704,26 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         break;
+    case WM_NOTIFY: {
+        const auto* header = reinterpret_cast<const NMHDR*>(lp);
+        if (header != nullptr && header->idFrom == 1 && header->code == EN_LINK) {
+            const auto* link = reinterpret_cast<const ENLINK*>(lp);
+            if (link->msg == WM_LBUTTONUP) {
+                std::wstring target(static_cast<std::size_t>(link->chrg.cpMax - link->chrg.cpMin) + 1, L'\0');
+                TEXTRANGEW range{};
+                range.chrg = link->chrg;
+                range.lpstrText = target.data();
+                SendMessageW(g.output_view, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
+                target.resize(wcsnlen_s(target.c_str(), target.size()));
+                while (!target.empty() && (target.back() == L'.' || target.back() == L',' || target.back() == L')' || target.back() == L']')) target.pop_back();
+                if (target.starts_with(L"https://") || target.starts_with(L"http://")) {
+                    ShellExecuteW(h, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
+            }
+            return 0;
+        }
+        break;
+    }
     case WM_COMMAND:
         if (LOWORD(wp) == kPowerShell) {
             start_shell(false);
@@ -756,6 +808,8 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
         see_through(g.input_view, true, look.tint);
     }
     SendMessageW(g.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
+    SendMessageW(g.output_view, EM_AUTOURLDETECT, AURL_ENABLEURL, 0);
+    SendMessageW(g.output_view, EM_SETEVENTMASK, 0, ENM_LINK);
     SetWindowSubclass(g.input_view, input_proc, kInputSubclass, 0);
     SetWindowSubclass(g.output_view, output_proc, kInputSubclass, 0);
     SetWindowSubclass(g.search_view, search_proc, kInputSubclass, 0);
