@@ -2,6 +2,9 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <utility>
+
 #include <shlobj.h>
 #include <wil/com.h>
 #include <wil/resource.h>
@@ -9,6 +12,7 @@
 #include <wincpp/files.h>
 #include <wincpp/journal.h>
 #include <wincpp/processes.h>
+#include <wincpp/together.h>
 #include <wincpp/registry.h>
 
 namespace wincpp::installer {
@@ -190,12 +194,55 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
     return {};
 }
 
+std::wstring_view start_task(std::wstring_view id) {
+    if (id == L"launcher") return Layout::kLauncherTask;
+    if (id == L"clip") return Layout::kClipTask;
+    if (id == L"snap") return Layout::kSnapTask;
+    if (id == L"switch") return Layout::kSwitchTask;
+    return {};
+}
+
+bool waits_together(std::wstring_view id) {
+    return std::any_of(together::kPrograms.begin(), together::kPrograms.end(),
+        [id](const together::Program& program) { return program.component == id; });
+}
+
+void start_together(const Layout& layout) {
+    for (const together::Program& program : together::kPrograms) {
+        const std::filesystem::path exe = layout.root / program.component / program.exe;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(exe, ec)) {
+            std::wstring command = L"\"" + exe.native() + L"\" " + std::wstring(together::kQuiet);
+            (void)run_as_desktop_user(std::move(command), exe.parent_path(), false);
+            return;
+        }
+    }
+}
+
 /// On the real system a running copy holds its file: end it first, whichever program it is. The task manager
 /// stays in the tray, the search card waits for its hotkey, the desktop covers the screen, and the index server
 /// runs as a task.
-void stop_running(const Component& c, const Layout& layout) {
+bool stop_running(const Component& c, const Layout& layout) {
     if (!layout.live) {
-        return;
+        return false;
+    }
+    if (waits_together(c.id)) {
+        bool ran = false;
+        for (const together::Program& program : together::kPrograms) {
+            const std::wstring_view task = start_task(program.component);
+            if (!task.empty()) (void)tasks::stop(task);
+            ran = process_running(program.exe) || ran;
+            (void)kill_processes(program.exe);
+        }
+        for (int i = 0; i < 30; ++i) {
+            bool any = false;
+            for (const together::Program& program : together::kPrograms) {
+                any = process_running(program.exe) || any;
+            }
+            if (!any) break;
+            Sleep(100);
+        }
+        return ran;
     }
     if (c.id == L"search") (void)tasks::stop(Layout::kSearchTask);
     if (c.id == L"taskbar") (void)tasks::stop(Layout::kTaskbarTask);
@@ -237,6 +284,7 @@ void stop_running(const Component& c, const Layout& layout) {
             Sleep(100); // the file is free only when the process is gone
         }
     }
+    return false;
 }
 
 /// The index server keeps its saved indexes in SYSTEM's own data folder, where no user can plant one. They are
@@ -396,10 +444,13 @@ Result<void> install(const Component& c, const Layout& layout) {
     if (!journal) {
         return journal.error();
     }
-    stop_running(c, layout);
+    const bool waited = stop_running(c, layout);
     const auto done = apply(journal.value(), c, layout);
     if (!done && first) {
         (void)uninstall(c, layout); // put back what was changed before the failure; the first error is the one to report
+    }
+    if (waited) {
+        start_together(layout);
     }
     if (done && layout.live && c.id == L"search") {
         (void)tasks::run(Layout::kSearchTask); // search works at once, not only after the next sign-in
@@ -453,9 +504,13 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
     if (!journal) {
         return journal.error();
     }
-    stop_running(c, layout);
+    const bool waited = stop_running(c, layout);
     if (const auto r = journal.value().undo(); !r) {
+        if (waited) start_together(layout);
         return r;
+    }
+    if (waited) {
+        start_together(layout);
     }
     if (layout.live && c.id == L"search") {
         remove_saved_indexes();
