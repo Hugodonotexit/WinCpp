@@ -1,23 +1,13 @@
-// wincpp-shell: puts the WinCpp taskbar and desktop in the place of Explorer's, and guards the session after.
+// wincpp-shell: the per-user Winlogon shell. It brings up the WinCpp taskbar and desktop before sign-in is
+// considered complete, then starts the enabled Run, RunOnce and Startup-folder entries Windows normally starts.
+// The taskbar, search card, clipboard history, snapping and switcher are started by per-user Task Scheduler tasks.
 //
-// wincpp-shell             started at sign-in. Starts wincpp-desktop --desktop, waits until it and the WinCpp taskbar
-//                          (wincpp-taskbar --replace, started at sign-in by its own component) are on screen, and only
-//                          then ends the Explorer that is the shell. If they do not come within half a minute, the
-//                          desktop it started is closed again and Explorer stays.
-//                          From then on it looks every two seconds: when no shell is there and the taskbar or the
-//                          desktop has been gone for three looks, it starts Explorer again. When Explorer is back by
-//                          any way (Ctrl+Alt+Del, Task Manager, "explorer.exe"), our desktop steps aside.
-// wincpp-shell --restore   starts Explorer if no shell is running, and does nothing else. The installer runs it on
-//                          uninstall.
-// wincpp-shell --guard N   started by the first copy, never by hand: waits for process N (that copy) to end, and if
-//                          no shell is left then, starts Explorer. The first copy starts a new guard when its guard
-//                          ends, so ending either one in Task Manager leaves the session guarded.
+// wincpp-shell --restore   restores the Windows taskbar and starts Explorer; the installer uses this on uninstall.
+// wincpp-shell --guard N   a companion process that watches this copy and restores Explorer if it disappears.
 //
-// It writes nothing and depends on one setting only, the installer's start at sign-in. Windows' own rule stays as
-// it is: a shell that crashes is started again by Windows (AutoRestartShell). Explorer is ended with exit code 1,
-// which Windows takes as "ended on purpose"; should a Windows version start it again all the same, this program
-// sees Explorer as the shell and closes our desktop. Folder windows of Explorer are other processes and are left
-// alone.
+// If the WinCpp desktop or taskbar disappears, this shell tries to bring it back up to five times before returning
+// the session to Explorer. A per-logon-session marker prevents a shell crash restart from replaying startup programs.
+// The user's previous Winlogon Shell value is kept by the installer's journal and restored on uninstall.
 
 #include <filesystem>
 #include <string>
