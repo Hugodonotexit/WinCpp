@@ -48,6 +48,7 @@ constexpr wchar_t kClass[] = L"WinCppStart";
 constexpr UINT_PTR kCaret = 1;
 constexpr std::size_t kPinColumns = 6, kLunaPinColumns = 3, kPinRows = 2, kMostTyped = 100;
 
+bool luna();
 std::size_t pin_columns() { return luna() ? kLunaPinColumns : kPinColumns; }
 constexpr int kPinCell = 84, kPinHead = 32; // a cell's height, and the height of the words over and under the grid
 constexpr int kWidth = 380, kHeight = 540, kPad = 10, kRow = 34;
