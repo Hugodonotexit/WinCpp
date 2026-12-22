@@ -36,6 +36,12 @@ wchar_t drive_of(std::wstring_view text) {
     return letter >= L'A' && letter <= L'Z' ? letter : wchar_t{0};
 }
 
+void serve_at_usual_priority() {
+    SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+    MEMORY_PRIORITY_INFORMATION memory = {MEMORY_PRIORITY_NORMAL};
+    (void)SetProcessInformation(GetCurrentProcess(), ProcessMemoryPriority, &memory, sizeof(memory));
+}
+
 int ask_in_files(const content::Query& query) {
     const auto found = search::find_in_files(query, [] { return true; });
     if (!found) {
@@ -155,6 +161,7 @@ int wmain(int argc, wchar_t** argv) {
             write_err(std::wstring(t(Text::search_usage)) + L"\n");
             return 2;
         }
+        serve_at_usual_priority();
         return search::serve_all(allow ? args[2] : std::wstring_view());
     }
     if (args[0] == L"--serve") {
@@ -164,6 +171,7 @@ int wmain(int argc, wchar_t** argv) {
             write_err(std::wstring(t(Text::search_bad_drive)) + L"\n");
             return 2;
         }
+        serve_at_usual_priority();
         return search::serve(drive, allow ? args[3] : std::wstring_view());
     }
     std::wstring typed;

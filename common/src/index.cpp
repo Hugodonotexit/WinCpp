@@ -1,8 +1,13 @@
 #include <wincpp/index.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include <thread>
 #include <tuple>
 
@@ -100,6 +105,112 @@ bool holds(std::string_view text, std::string_view word) noexcept {
         }
     }
     return false;
+}
+
+/// A small process-wide worker pool: reusing threads avoids creating and tearing down a dozen threads
+/// for every keystroke. The calling thread always does work too, so a search never waits for idle workers.
+class Pool {
+    struct Job {
+        explicit Job(std::size_t count) : parts(count) {}
+        virtual ~Job() = default;
+        virtual void one(std::size_t i) = 0;
+
+        bool step() {
+            const std::size_t i = next.fetch_add(1, std::memory_order_relaxed);
+            if (i >= parts) {
+                return false;
+            }
+            one(i);
+            {
+                const std::lock_guard guard(lock);
+                if (++done == parts) {
+                    all.notify_all();
+                }
+            }
+            return true;
+        }
+
+        const std::size_t parts;
+        std::atomic<std::size_t> next{0};
+        std::size_t done = 0;
+        std::mutex lock;
+        std::condition_variable all;
+    };
+
+public:
+    explicit Pool(std::size_t workers) {
+        for (std::size_t i = 0; i < workers; ++i) {
+            threads.emplace_back([this](std::stop_token stop) { work(stop); });
+        }
+    }
+
+    ~Pool() {
+        for (std::jthread& thread : threads) {
+            thread.request_stop();
+        }
+        wake.notify_all();
+    }
+
+    std::size_t width() const noexcept {
+        return threads.size() + 1;
+    }
+
+    template <typename Part>
+    void run(std::size_t parts, const Part& part) {
+        struct Call final : Job {
+            const Part& callback;
+            Call(std::size_t count, const Part& callback) : Job(count), callback(callback) {}
+            void one(std::size_t i) override { callback(i); }
+        };
+        const auto job = std::make_shared<Call>(parts, part);
+        {
+            const std::lock_guard guard(lock);
+            jobs.push_back(job);
+        }
+        wake.notify_all();
+        while (job->step()) {
+        }
+        {
+            std::unique_lock done(job->lock);
+            job->all.wait(done, [&job] { return job->done == job->parts; });
+        }
+        {
+            const std::lock_guard guard(lock);
+            std::erase(jobs, std::shared_ptr<Job>(job));
+        }
+        wake.notify_all();
+    }
+
+private:
+    void work(std::stop_token stop) {
+        for (;;) {
+            std::shared_ptr<Job> job;
+            {
+                std::unique_lock guard(lock);
+                wake.wait(guard, [this, &stop] { return stop.stop_requested() || !jobs.empty(); });
+                if (stop.stop_requested()) {
+                    return;
+                }
+                job = jobs.front();
+            }
+            if (!job->step()) {
+                const std::lock_guard guard(lock);
+                if (!jobs.empty() && jobs.front() == job && job->next.load(std::memory_order_relaxed) >= job->parts) {
+                    jobs.pop_front();
+                }
+            }
+        }
+    }
+
+    std::mutex lock;
+    std::condition_variable wake;
+    std::deque<std::shared_ptr<Job>> jobs;
+    std::vector<std::jthread> threads;
+};
+
+Pool& pool() {
+    static Pool made(std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 16) - 1);
+    return made;
 }
 
 /// Whether every byte belongs to a well-formed UTF-8 sequence: a snapshot's names come back through this before
@@ -259,21 +370,21 @@ Hits Index::query(std::span<const std::string> words, char drive) const {
     const auto ends = [](std::string_view name, std::string_view tail) {
         return name.size() >= tail.size() && holds(name.substr(name.size() - tail.size()), tail);
     };
-    const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 16);
+    const std::size_t threads = pool().width();
     const std::size_t chunk = std::max<std::size_t>((slots_.size() + threads - 1) / threads, 1);
     constexpr std::size_t kCandidates = 1000; // ties beyond the best thousand are cut in no particular order
     std::vector<std::vector<Candidate>> found(threads);
     std::vector<std::size_t> counts(threads, 0);
     const auto look = [this, chunk, &words, &found, &counts, &matches, &ends](std::size_t t) {
         const std::size_t end = std::min(slots_.size(), (t + 1) * chunk);
-        std::vector<Candidate> mine; // not found[t] itself: the workers' lists lie side by side in memory
+        std::vector<Candidate> mine;
         for (std::size_t i = t * chunk; i < end; ++i) {
             const Slot& slot = slots_[i];
             if (slot.length == 0 || !matches(slot)) {
                 continue;
             }
             const std::string_view name = name_of(slot);
-            if ((slot.kind & kHigh) == 0) { // the usual name: ranked as it stands
+            if ((slot.kind & kHigh) == 0) {
                 const bool app = ends(name, ".lnk") || ends(name, ".exe");
                 const bool starts = name.size() >= words[0].size() && holds(name.substr(0, words[0].size()), words[0]);
                 mine.emplace_back(app ? 0 : 1, !starts ? 2 : name.size() == words[0].size() ? 0 : 1, name.size(), static_cast<std::uint32_t>(i));
@@ -284,19 +395,13 @@ Hits Index::query(std::span<const std::string> words, char drive) const {
             mine.emplace_back(app ? 0 : 1, low == words[0] ? 0 : low.starts_with(words[0]) ? 1 : 2, low.size(), static_cast<std::uint32_t>(i));
         }
         counts[t] = mine.size();
-        if (mine.size() > kCandidates) { // a single letter matches most of a drive: each worker hands on its best only
+        if (mine.size() > kCandidates) {
             std::nth_element(mine.begin(), mine.begin() + kCandidates - 1, mine.end());
             mine.resize(kCandidates);
         }
         found[t] = std::move(mine);
     };
-    {
-        std::vector<std::jthread> workers;
-        for (std::size_t t = 1; t < threads; ++t) {
-            workers.emplace_back(look, t);
-        }
-        look(0); // the asking thread does its share
-    } // the workers are joined here
+    pool().run(threads, look);
     std::vector<Candidate> hits;
     for (auto& part : found) {
         hits.insert(hits.end(), part.begin(), part.end());
