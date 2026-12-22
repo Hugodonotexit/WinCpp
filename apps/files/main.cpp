@@ -1,8 +1,9 @@
 // wincpp-files: the file manager. One folder as a list with icons; an address box, a filter, back/forward/up;
 // at the left the places every user has, the folders the user pinned, the drives with their free space, and the tree;
 // open, cut, copy, paste, rename, delete into the Recycle Bin and properties, all through the shell's own file
-// operation. A folder is read on a worker thread and read again when something in it changes.
-// shortcut: one folder per window (no tabs, no tree), icons by file type (an .exe shows the generic program icon),
+// operation. A folder is read on a worker thread and read again when something in it changes. Six views, one list
+// control: the icon views draw their own cells, with the pictures from pictures.cpp.
+// shortcut: the view, the order and the columns are the same for every folder; icons by file type (an .exe shows the generic program icon),
 // and no drag and drop yet.
 #include <algorithm>
 #include <condition_variable>
@@ -21,6 +22,7 @@
 #include <windows.h>
 
 #include <commctrl.h>
+#include <commoncontrols.h>
 #include <imm.h>
 #include <ole2.h>
 #include <shellapi.h>
@@ -44,6 +46,7 @@
 #include "bin.h"
 #include "filecore.h"
 #include "fileops.h"
+#include "pictures.h"
 #include "zipfile.h"
 
 using namespace wincpp;
@@ -56,6 +59,7 @@ constexpr UINT kLoaded = WM_APP + 1;  // from the reader: wParam is the request'
 constexpr UINT kPacked = WM_APP + 4; // packing or unpacking ended: lParam is a Packed, ours to delete
 constexpr UINT kSide = WM_APP + 3;    // from the side worker: answers wait in g.side_done
 constexpr UINT kPlaces = WM_APP + 5;  // from the thread that reads the known folders: they wait in g.early
+constexpr UINT kPictures = WM_APP + 6; // from the thread that makes the pictures of the icon views
 constexpr UINT kChanged = WM_APP + 2; // from the watcher: wParam is the number of the folder it watches
 constexpr UINT_PTR kChangeTimer = 1;
 constexpr UINT_PTR kLateTimer = 2; // once, after the window was drawn: what nobody needs before that
@@ -63,6 +67,10 @@ constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId
 enum Command : UINT {
     kNewFolder = 1001, kNewWindow, kClose, kCut, kCopy, kPaste, kSelectAll, kRename, kDelete, kDeleteForGood, kHidden, kRefresh, kBack, kForward, kUp, kThisPc, kHome,
     kOpen, kCopyPath, kProperties, kNewTab, kCloseTab, kNextTab, kOpenWith, kUndo, kZip, kUnzip, kPin, kRestore, kEmptyBin,
+    kExtensions, kSortMenu, kViewMenu, kAscending, kDescending, kFitColumn, kFitAll,
+    kViewFirst = 1100, // one for each of fm::kViews
+    kSortFirst = 1110, // one for each of fm::SortBy
+    kColumnFirst = 1120,
 };
 
 /// The commands of the bar under the address, in the Windows 11 look. The other looks have the menu bar instead.
@@ -73,6 +81,10 @@ struct Tool {
 };
 constexpr Tool kTools[] = {{kNewFolder, L'\xE8F4', Text::fm_m_new_folder}, {kCut, L'\xE8C6', Text::fm_m_cut}, {kCopy, L'\xE8C8', Text::fm_m_copy},
     {kPaste, L'\xE77F', Text::fm_m_paste}, {kRename, L'\xE8AC', Text::fm_m_rename}, {kDelete, L'\xE74D', Text::fm_m_delete}};
+
+constexpr Text kViewTexts[] = {Text::fm_v_huge, Text::fm_v_large, Text::fm_v_medium, Text::fm_v_small, Text::fm_v_list, Text::fm_v_details}; // as fm::kViews
+constexpr Text kColumnTexts[] = {Text::fm_col_name, Text::fm_col_date, Text::fm_col_type, Text::fm_col_size}; // as fm::SortBy
+constexpr int kColumnWidths[] = {320, 150, 170, 200};
 
 struct Folder {
     unsigned number = 0;
@@ -167,7 +179,14 @@ struct State {
     std::wstring select;            // started with a file's path: its name, selected once its folder shows
     std::wstring pick;              // started with --pick: the file the picked program's path is written into
     fm::SortBy sort_by = fm::SortBy::name;
-    bool descending = false, show_hidden = false;
+    bool descending = false, show_hidden = false, extensions = true;
+    fm::View view = fm::View::details;
+    std::vector<fm::SortBy> columns = {fm::SortBy::name, fm::SortBy::date, fm::SortBy::type, fm::SortBy::size}; // of the details, as they stand
+    int widths[4] = {};      // of every column, also of one that is not shown; pixels, 0: as it comes
+    int header_column = 0;   // the one its menu is open for
+    HIMAGELIST small_icons = nullptr; // the system's, for the rows
+    HWND view_tools[2] = {};          // Sort and View, on the bar of commands
+    std::map<std::wstring, bool> known_types; // by extension: Windows knows a program or a name for it
     unsigned asked = 0; // the number of the newest request
     std::map<std::wstring, int> icons;         // by extension; "\\" is a folder
     std::map<std::wstring, std::wstring> types; // by extension
@@ -359,6 +378,23 @@ void watch(std::stop_token stop, std::wstring path, unsigned number) {
 
 // ---- what a row shows ----
 
+/// The file's name, without its extension where those are not wanted and Windows knows what kind of file it is.
+std::wstring shown_name(const fm::Entry& entry) {
+    if (g.extensions || entry.folder || g.shown.empty()) {
+        return entry.name;
+    }
+    const std::wstring extension = fm::extension_of(entry.name);
+    if (extension.empty()) {
+        return entry.name;
+    }
+    auto found = g.known_types.find(extension);
+    if (found == g.known_types.end()) {
+        wil::unique_hkey key;
+        found = g.known_types.emplace(extension, RegOpenKeyExW(HKEY_CLASSES_ROOT, (L"." + extension).c_str(), 0, KEY_READ, &key) == ERROR_SUCCESS).first;
+    }
+    return found->second ? fm::stem_of(entry.name) : entry.name;
+}
+
 void side_ask(SideJob job);
 
 /// The icon and the type's name come from the extension; a program or a shortcut gets its own a moment later.
@@ -399,7 +435,7 @@ std::wstring cell(const fm::Entry& entry, int column) {
     const bool drive = g.shown.empty(), bin = is_bin(g.shown);
     switch (column) {
     case 0:
-        return entry.name;
+        return shown_name(entry);
     case 1:
         return drive ? std::wstring() : date_text(entry.written);
     case 2: {
@@ -459,7 +495,7 @@ HMENU more_menu() {
         for (const MenuItem& item : {MenuItem{kNewTab, std::wstring(t(Text::fm_m_new_tab)) + L"\tCtrl+T"}, MenuItem{kCloseTab, std::wstring(t(Text::fm_m_close_tab)) + L"\tCtrl+W"},
                  MenuItem{kNewWindow, std::wstring(t(Text::fm_m_new_window)) + L"\tCtrl+N"}, MenuItem{0, {}}, MenuItem{kSelectAll, std::wstring(t(Text::fm_m_select_all)) + L"\tCtrl+A"},
                  MenuItem{kCopyPath, std::wstring(t(Text::fm_m_copy_path)) + L"\tCtrl+Shift+C"}, MenuItem{kProperties, std::wstring(t(Text::fm_m_properties)) + L"\tAlt+Enter"},
-                 MenuItem{0, {}}, MenuItem{kHidden, std::wstring(t(Text::fm_m_hidden))}, MenuItem{0, {}}, MenuItem{kThisPc, std::wstring(t(Text::fm_this_pc))},
+                 MenuItem{0, {}}, MenuItem{kHidden, std::wstring(t(Text::fm_m_hidden))}, MenuItem{kExtensions, std::wstring(t(Text::fm_v_extensions))}, MenuItem{0, {}}, MenuItem{kThisPc, std::wstring(t(Text::fm_this_pc))},
                  MenuItem{kHome, std::wstring(t(Text::fm_m_home))}}) {
             rest.items.push_back(item);
         }
@@ -469,6 +505,7 @@ HMENU more_menu() {
         EnableMenuItem(made, kTools[i].id, MF_BYCOMMAND | (IsWindowEnabled(g.tools[i]) != FALSE ? MF_ENABLED : MF_GRAYED));
     }
     CheckMenuItem(made, kHidden, MF_BYCOMMAND | (g.show_hidden ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(made, kExtensions, MF_BYCOMMAND | (g.extensions ? MF_CHECKED : MF_UNCHECKED));
     return made;
 }
 
@@ -524,7 +561,8 @@ void show_rows(const std::vector<std::wstring>& keep) {
             first = false;
         }
     }
-    show_sort(g.list, static_cast<int>(g.sort_by), g.descending);
+    const auto sorted = std::find(g.columns.begin(), g.columns.end(), g.sort_by);
+    show_sort(g.list, sorted != g.columns.end() ? static_cast<int>(sorted - g.columns.begin()) : -1, g.descending);
     InvalidateRect(g.list, nullptr, FALSE);
     show_status();
 }
@@ -825,17 +863,339 @@ void reload() {
 void ask_disks();
 void show_content();
 
+/// What a column is called; in the Recycle Bin two are something else.
+Text column_text(fm::SortBy which) {
+    if (is_bin(g.shown) && which == fm::SortBy::date) {
+        return Text::fm_bin_col_deleted;
+    }
+    return is_bin(g.shown) && which == fm::SortBy::type ? Text::fm_bin_col_from : kColumnTexts[static_cast<std::size_t>(which)];
+}
+
 /// The Recycle Bin has other columns than a folder: when the thing went, and where it was.
 void show_columns() {
-    const bool bin = is_bin(g.shown);
-    const Text names[] = {Text::fm_col_name, bin ? Text::fm_bin_col_deleted : Text::fm_col_date, bin ? Text::fm_bin_col_from : Text::fm_col_type, Text::fm_col_size};
-    for (int i = 0; i < static_cast<int>(std::size(names)); ++i) {
-        std::wstring name(t(names[i]));
+    for (int i = 0; i < static_cast<int>(g.columns.size()); ++i) {
+        std::wstring name(t(column_text(g.columns[static_cast<std::size_t>(i)])));
         LVCOLUMNW column = {};
         column.mask = LVCF_TEXT;
         column.pszText = name.data();
         ListView_SetColumn(g.list, i, &column);
     }
+}
+
+// ---- views, sorting and columns ----
+
+std::vector<std::wstring> selected_shown() {
+    std::vector<std::wstring> out;
+    for (const std::size_t row : selected_rows()) {
+        if (const fm::Entry* entry = entry_at(row)) {
+            out.push_back(entry->name);
+        }
+    }
+    return out;
+}
+
+/// WINCPP_FILES_VIEW=large: that view for this process only, and nothing is written into the settings file.
+std::optional<fm::View> view_to_look_at() {
+    wchar_t name[16] = {};
+    const DWORD n = GetEnvironmentVariableW(L"WINCPP_FILES_VIEW", name, static_cast<DWORD>(std::size(name)));
+    return n > 0 && n < std::size(name) ? std::optional<fm::View>(fm::view_from(to_utf8(name))) : std::nullopt;
+}
+
+/// How the user wants folders shown, from the settings file.
+void load_view() {
+    const auto config = load_config(config_path());
+    if (!config) {
+        return;
+    }
+    const auto read_one = [&config](const char* key) { return config.value().get("files", key); };
+    if (const auto view = read_one("view")) {
+        g.view = fm::view_from(*view);
+    }
+    if (const auto by = read_one("sort")) {
+        g.sort_by = fm::sort_from(*by);
+    }
+    g.descending = read_one("descending") == "on";
+    g.show_hidden = read_one("hidden") == "on";
+    g.extensions = read_one("extensions") != "off";
+    if (const auto columns = read_one("columns")) {
+        g.columns = fm::columns_from(*columns);
+    }
+    if (const auto look = view_to_look_at()) {
+        g.view = *look;
+    }
+}
+
+void save_view() {
+    if (view_to_look_at()) {
+        return;
+    }
+    auto config = load_config(config_path());
+    if (!config) {
+        return; // a settings file of another version is not written over: the choice holds for this window
+    }
+    const auto on = [](bool is) { return is ? "on" : "off"; };
+    config.value().set("files", "view", fm::view_name(g.view));
+    config.value().set("files", "sort", fm::sort_name(g.sort_by));
+    config.value().set("files", "descending", on(g.descending));
+    config.value().set("files", "hidden", on(g.show_hidden));
+    config.value().set("files", "extensions", on(g.extensions));
+    config.value().set("files", "columns", fm::column_names(g.columns));
+    (void)save_config(config_path(), config.value());
+}
+
+/// The ticks of the menu bar, for the looks that have one.
+void mark_menu() {
+    const auto mark = [](UINT id, bool on) { CheckMenuItem(g.menu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
+    mark(kHidden, g.show_hidden);
+    mark(kExtensions, g.extensions);
+    for (const fm::View view : fm::kViews) {
+        mark(kViewFirst + static_cast<UINT>(view), view == g.view);
+    }
+    for (UINT i = 0; i < std::size(kColumnTexts); ++i) {
+        mark(kSortFirst + i, static_cast<fm::SortBy>(i) == g.sort_by);
+    }
+    mark(kAscending, !g.descending);
+    mark(kDescending, g.descending);
+}
+
+bool icon_view() {
+    return g.view == fm::View::huge || g.view == fm::View::large || g.view == fm::View::medium;
+}
+
+int line_height() {
+    TEXTMETRICW metrics = {};
+    const wil::unique_hdc_window dc(wil::window_dc(GetDC(g.list), g.list));
+    const auto before = wil::SelectObject(dc.get(), ui_font());
+    GetTextMetricsW(dc.get(), &metrics);
+    return static_cast<int>(metrics.tmHeight);
+}
+
+/// The room of one icon with two lines of its name.
+SIZE icon_room() {
+    const int side = px(fm::picture_size(g.view));
+    return {side + px(g.view == fm::View::medium ? 56 : 32), side + px(24) + 2 * line_height()};
+}
+
+/// The list in the view chosen. We draw every row and icon ourselves (lists.cpp, draw_icon): in the views without
+/// columns the list only needs to know how much room one takes, from an empty image list of that size.
+void show_view() {
+    static wil::unique_himagelist room;
+    const bool details = g.view == fm::View::details;
+    const DWORD type = details ? LVS_REPORT : icon_view() ? LVS_ICON : g.view == fm::View::list ? LVS_LIST : LVS_SMALLICON;
+    const LONG_PTR style = GetWindowLongPtrW(g.list, GWL_STYLE) & ~static_cast<LONG_PTR>(LVS_TYPEMASK | LVS_OWNERDRAWFIXED);
+    wil::unique_himagelist before = std::move(room);
+    if (!details) {
+        room.reset(ImageList_Create(icon_view() ? px(fm::picture_size(g.view)) : px(24), icon_view() ? px(fm::picture_size(g.view)) : px(is_fluent(current_style()) ? 30 : 20), ILC_COLOR32, 1, 1));
+    }
+    SetWindowLongPtrW(g.list, GWL_STYLE, style | static_cast<LONG_PTR>(type | (details ? LVS_OWNERDRAWFIXED : 0)));
+    ListView_SetImageList(g.list, icon_view() ? room.get() : nullptr, LVSIL_NORMAL);
+    ListView_SetImageList(g.list, details ? g.small_icons : room.get(), LVSIL_SMALL);
+    if (icon_view()) {
+        const SIZE cell = icon_room();
+        ListView_SetIconSpacing(g.list, cell.cx, cell.cy);
+    } else if (!details) {
+        ListView_SetColumnWidth(g.list, 0, px(260));
+    }
+    SetWindowPos(g.list, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (details) { // it asks for the height of a row only when its size changes
+        RECT r = {};
+        GetWindowRect(g.list, &r);
+        SetWindowPos(g.list, nullptr, 0, 0, r.right - r.left + 1, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(g.list, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    InvalidateRect(g.list, nullptr, TRUE);
+}
+
+void set_view(fm::View view) {
+    if (view == g.view) {
+        return;
+    }
+    const std::vector<std::wstring> keep = selected_shown();
+    g.view = view;
+    show_view();
+    show_rows(keep);
+    const int chosen = ListView_GetNextItem(g.list, -1, LVNI_SELECTED);
+    ListView_EnsureVisible(g.list, std::max(chosen, 0), FALSE);
+    mark_menu();
+    save_view();
+}
+
+void sort_rows(fm::SortBy by, bool descending) {
+    const std::vector<std::wstring> keep = selected_shown();
+    g.sort_by = by;
+    g.descending = descending;
+    show_rows(keep);
+    mark_menu();
+    save_view();
+}
+
+/// Keeps how wide the user made the columns.
+void keep_widths() {
+    for (std::size_t i = 0; i < g.columns.size(); ++i) {
+        g.widths[static_cast<std::size_t>(g.columns[i])] = ListView_GetColumnWidth(g.list, static_cast<int>(i));
+    }
+}
+
+/// The list gets the columns of g.columns.
+void make_columns() {
+    // the first one stays: the list view keeps its place for the icon and the name
+    while (ListView_DeleteColumn(g.list, 1) != FALSE) {
+    }
+    for (std::size_t i = 1; i < g.columns.size(); ++i) {
+        const auto of = static_cast<std::size_t>(g.columns[i]);
+        LVCOLUMNW column = {};
+        column.mask = LVCF_WIDTH | LVCF_FMT;
+        column.fmt = g.columns[i] == fm::SortBy::size ? LVCFMT_RIGHT : LVCFMT_LEFT;
+        column.cx = g.widths[of] > 0 ? g.widths[of] : px(kColumnWidths[of]);
+        ListView_InsertColumn(g.list, static_cast<int>(i), &column);
+    }
+    show_columns();
+}
+
+void switch_column(fm::SortBy which) {
+    keep_widths();
+    if (const auto at = std::find(g.columns.begin(), g.columns.end(), which); at != g.columns.end()) {
+        g.columns.erase(at);
+    } else {
+        g.columns.push_back(which);
+        std::sort(g.columns.begin(), g.columns.end());
+    }
+    make_columns();
+    show_rows(selected_shown());
+    save_view();
+}
+
+/// As wide as its longest text; of a very long folder the first rows are measured.
+void fit_column(std::size_t at) {
+    if (at >= g.columns.size()) {
+        return;
+    }
+    const wil::unique_hdc_window dc(wil::window_dc(GetDC(g.list), g.list));
+    const auto before = wil::SelectObject(dc.get(), ui_font());
+    int widest = text_width(dc.get(), t(column_text(g.columns[at]))) + px(30); // and the arrow
+    for (std::size_t row = 0; row < std::min<std::size_t>(g.rows.size(), 3000); ++row) {
+        if (const fm::Entry* entry = entry_at(row)) {
+            widest = std::max(widest, text_width(dc.get(), cell(*entry, static_cast<int>(g.columns[at]))) + px(at == 0 ? 48 : 22));
+        }
+    }
+    ListView_SetColumnWidth(g.list, static_cast<int>(at), std::min(widest, px(900)));
+    InvalidateRect(g.list, nullptr, FALSE);
+}
+
+std::vector<MenuLine> sort_lines() {
+    std::vector<MenuLine> out;
+    for (UINT i = 0; i < std::size(kColumnTexts); ++i) {
+        out.push_back({std::wstring(t(column_text(static_cast<fm::SortBy>(i)))), kSortFirst + i, static_cast<fm::SortBy>(i) == g.sort_by, {}});
+    }
+    out.push_back({});
+    out.push_back({std::wstring(t(Text::fm_sort_up)), kAscending, !g.descending, {}});
+    out.push_back({std::wstring(t(Text::fm_sort_down)), kDescending, g.descending, {}});
+    return out;
+}
+
+std::vector<MenuLine> view_lines() {
+    std::vector<MenuLine> out;
+    for (const fm::View view : fm::kViews) {
+        out.push_back({std::wstring(t(kViewTexts[static_cast<std::size_t>(view)])), kViewFirst + static_cast<UINT>(view), view == g.view, {}});
+    }
+    out.push_back({});
+    out.push_back({std::wstring(t(Text::fm_v_extensions)), kExtensions, g.extensions, {}});
+    out.push_back({std::wstring(t(Text::fm_m_hidden)), kHidden, g.show_hidden, {}});
+    return out;
+}
+
+void command(UINT id);
+
+/// The menu of the row of column names.
+void header_menu(int column, POINT at) {
+    std::vector<MenuLine> lines;
+    if (column >= 0) {
+        g.header_column = column;
+        lines.push_back({std::wstring(t(Text::fm_fit)), kFitColumn, false, {}});
+    }
+    lines.push_back({std::wstring(t(Text::fm_fit_all)), kFitAll, false, {}});
+    lines.push_back({});
+    for (UINT i = 1; i < std::size(kColumnTexts); ++i) { // the name is always there
+        const auto which = static_cast<fm::SortBy>(i);
+        lines.push_back({std::wstring(t(column_text(which))), kColumnFirst + i, std::find(g.columns.begin(), g.columns.end(), which) != g.columns.end(), {}});
+    }
+    lines.push_back({});
+    lines.push_back({std::wstring(t(Text::fm_sort)), 0, false, sort_lines()});
+    if (const UINT picked = choose(g.main, lines, at.x, at.y); picked != 0) {
+        command(picked);
+    }
+}
+
+/// One file in a view without columns.
+void draw_icon(HDC dc, int row) {
+    const fm::Entry* entry = entry_at(static_cast<std::size_t>(row));
+    RECT icon = {}, bounds = {};
+    if (entry == nullptr || !ListView_GetItemRect(g.list, row, &icon, LVIR_ICON) || !ListView_GetItemRect(g.list, row, &bounds, LVIR_BOUNDS)) {
+        return;
+    }
+    const bool chosen = (ListView_GetItemState(g.list, row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+    const std::wstring name = shown_name(*entry);
+    const auto before = wil::SelectObject(dc, ui_font());
+    int image = 0;
+    describe(*entry, image, nullptr);
+    if (!icon_view()) {
+        const RECT mark{bounds.left + px(2), bounds.top + 1, bounds.right - px(6), bounds.bottom - 1};
+        list_mark(dc, g.list, row, mark, chosen, true);
+        int w = 0, h = 0;
+        ImageList_GetIconSize(g.small_icons, &w, &h);
+        ImageList_Draw(g.small_icons, image, dc, mark.left + px(8), (mark.top + mark.bottom - h) / 2, static_cast<UINT>(entry->hidden ? ILD_TRANSPARENT | ILD_BLEND50 : ILD_TRANSPARENT));
+        label(dc, name, {mark.left + px(14) + w, mark.top, mark.right - px(4), mark.bottom}, palette().text, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+        return;
+    }
+    const int side = px(fm::picture_size(g.view)), middle = (icon.left + icon.right) / 2, across = static_cast<int>(icon_room().cx) / 2 - px(3);
+    // the list puts the icon a little under the top of its room
+    const RECT box{middle - side / 2, icon.top + px(2), middle - side / 2 + side, icon.top + px(2) + side};
+    RECT words{middle - across + px(4), box.bottom + px(5), middle + across - px(4), box.bottom + px(5) + 2 * line_height()};
+    list_mark(dc, g.list, row, {middle - across, box.top - px(3), middle + across, words.bottom + px(3)}, chosen, false);
+    const fm::pictures::Picture* picture = in_folder_now() ? fm::pictures::get(fm::join(g.shown, entry->name), entry->written, side) : nullptr;
+    if (picture != nullptr) {
+        fm::pictures::draw(dc, *picture, box, entry->hidden);
+    } else {
+        static const wil::com_ptr_nothrow<IImageList> large = [] { // until the picture is there, and for what has none
+            wil::com_ptr_nothrow<IImageList> out;
+            (void)SHGetImageList(SHIL_EXTRALARGE, IID_PPV_ARGS(&out));
+            return out;
+        }();
+        int w = 0, h = 0;
+        if (large && SUCCEEDED(large->GetIconSize(&w, &h))) {
+            ImageList_Draw(IImageListToHIMAGELIST(large.get()), image, dc, (box.left + box.right - w) / 2, (box.top + box.bottom - h) / 2, ILD_TRANSPARENT);
+        }
+    }
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, palette().text);
+    DrawTextW(dc, name.c_str(), static_cast<int>(name.size()), &words, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | DT_END_ELLIPSIS);
+}
+
+/// The row the list asks for: an arrow key in an icon view, or a name that was typed.
+LRESULT find_row(const NMLVFINDITEMW& ask_for) {
+    if (g.rows.empty()) {
+        return -1;
+    }
+    const auto from = static_cast<std::size_t>(std::clamp(ask_for.iStart, 0, static_cast<int>(g.rows.size()) - 1));
+    if ((ask_for.lvfi.flags & LVFI_NEARESTXY) != 0) {
+        POINT first = {}, next = {};
+        std::ptrdiff_t across = 1;
+        ListView_GetItemPosition(g.list, 0, &first);
+        while (across < static_cast<std::ptrdiff_t>(g.rows.size()) && ListView_GetItemPosition(g.list, static_cast<int>(across), &next) && next.y == first.y) {
+            ++across;
+        }
+        const UINT key = ask_for.lvfi.vkDirection;
+        return static_cast<LRESULT>(fm::icon_step(from, key == VK_LEFT ? -1 : key == VK_RIGHT ? 1 : key == VK_UP ? -across : across, g.rows.size()));
+    }
+    if ((ask_for.lvfi.flags & (LVFI_STRING | LVFI_PARTIAL)) == 0 || ask_for.lvfi.psz == nullptr) {
+        return -1;
+    }
+    std::vector<std::wstring_view> names;
+    for (const std::size_t at : g.rows) {
+        names.push_back(g.entries[at].name);
+    }
+    const auto found = fm::starts_with(names, ask_for.lvfi.psz, from);
+    return found ? static_cast<LRESULT>(*found) : -1;
 }
 
 void take_folder(unsigned number) {
@@ -871,6 +1231,7 @@ void take_folder(unsigned number) {
         g.icons.clear(); // drives are keyed by name, and "This PC" has other keys than a folder
         g.types.clear();
         g.own_icons.clear();
+        fm::pictures::forget();
         g.watcher = {};
         if (!folder->path.empty() && !is_bin(folder->path)) {
             g.watcher = std::jthread(watch, folder->path, number);
@@ -1826,8 +2187,36 @@ void command(UINT id) {
     }
     case kHidden:
         g.show_hidden = !g.show_hidden;
-        CheckMenuItem(g.menu, kHidden, MF_BYCOMMAND | (g.show_hidden ? MF_CHECKED : MF_UNCHECKED));
-        show_rows({});
+        show_rows(selected_shown());
+        mark_menu();
+        save_view();
+        break;
+    case kExtensions:
+        g.extensions = !g.extensions;
+        InvalidateRect(g.list, nullptr, FALSE);
+        mark_menu();
+        save_view();
+        break;
+    case kSortMenu:
+    case kViewMenu: {
+        RECT at = {};
+        GetWindowRect(g.view_tools[id == kViewMenu ? 1 : 0], &at);
+        if (const UINT picked = choose(g.main, id == kViewMenu ? view_lines() : sort_lines(), at.left, at.bottom + px(2)); picked != 0) {
+            command(picked);
+        }
+        break;
+    }
+    case kAscending:
+    case kDescending:
+        sort_rows(g.sort_by, id == kDescending);
+        break;
+    case kFitColumn:
+        fit_column(static_cast<std::size_t>(g.header_column));
+        break;
+    case kFitAll:
+        for (std::size_t i = 0; i < g.columns.size(); ++i) {
+            fit_column(i);
+        }
         break;
     case kOpen:
         if (const std::vector<std::size_t> picked = selected_rows(); picked.size() == 1) {
@@ -1916,6 +2305,18 @@ void command(UINT id) {
         }
         break;
     default:
+        if (id >= kViewFirst && id < kViewFirst + std::size(fm::kViews)) {
+            for (UINT at = kViewFirst; const fm::View view : fm::kViews) { // not by index: /analyze takes the bound above for missing
+                if (at++ == id) {
+                    set_view(view);
+                }
+            }
+        } else if (id >= kSortFirst && id < kSortFirst + std::size(kColumnTexts)) {
+            const auto by = static_cast<fm::SortBy>(id - kSortFirst);
+            sort_rows(by, by == g.sort_by ? g.descending : by == fm::SortBy::date || by == fm::SortBy::size); // newest and biggest first
+        } else if (id > kColumnFirst && id < kColumnFirst + std::size(kColumnTexts)) {
+            switch_column(static_cast<fm::SortBy>(id - kColumnFirst));
+        }
         break;
     }
 }
@@ -1924,12 +2325,13 @@ void command(UINT id) {
 void context_menu(POINT at) {
     const std::size_t picked = selected_rows().size();
     const bool in_folder = in_folder_now();
-    std::vector<std::wstring> labels;
-    std::vector<UINT> commands;
-    const auto offer = [&](Text label, UINT id) {
-        labels.emplace_back(t(label));
-        commands.push_back(id);
-    };
+    std::vector<MenuLine> lines;
+    const auto offer = [&lines](Text label, UINT id) { lines.push_back({std::wstring(t(label)), id, false, {}}); };
+    if (picked == 0) { // the folder's own: how it is shown comes first, as in Windows
+        lines.push_back({std::wstring(t(Text::fm_m_view)), 0, false, view_lines()});
+        lines.push_back({std::wstring(t(Text::fm_sort)), 0, false, sort_lines()});
+        lines.push_back({});
+    }
     if (is_bin(g.shown)) {
         if (picked > 0) {
             offer(Text::fm_bin_restore, kRestore);
@@ -1940,8 +2342,8 @@ void context_menu(POINT at) {
             }
             offer(Text::fm_m_refresh, kRefresh);
         }
-        if (const auto choice = pick(g.main, labels, std::nullopt, at.x, at.y)) {
-            command(commands[*choice]);
+        if (const UINT choice = choose(g.main, lines, at.x, at.y); choice != 0) {
+            command(choice);
         }
         return;
     }
@@ -1996,12 +2398,9 @@ void context_menu(POINT at) {
     if (in_folder) {
         offer(Text::fm_m_more, kMore);
     }
-    if (labels.empty()) {
-        return;
-    }
-    if (const auto choice = pick(g.main, labels, std::nullopt, at.x, at.y)) {
-        if (commands[*choice] != kMore) {
-            command(commands[*choice]);
+    if (const UINT choice = choose(g.main, lines, at.x, at.y); choice != 0) {
+        if (choice != kMore) {
+            command(choice);
             return;
         }
         // Windows' own menu, with what other programs added to it
@@ -2018,6 +2417,27 @@ LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
     const bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     if (msg == WM_SYSKEYDOWN && (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_UP)) {
         command(wp == VK_LEFT ? kBack : wp == VK_RIGHT ? kForward : kUp);
+        return 0;
+    }
+    if (msg == WM_NOTIFY) { // from the row of column names: the list is its parent
+        const auto* n = reinterpret_cast<const NMHDR*>(lp);
+        if (n->hwndFrom == ListView_GetHeader(h) && n->code == NM_RCLICK) {
+            HDHITTESTINFO hit = {};
+            POINT at = {};
+            GetCursorPos(&at);
+            hit.pt = at;
+            ScreenToClient(n->hwndFrom, &hit.pt);
+            SendMessageW(n->hwndFrom, HDM_HITTEST, 0, reinterpret_cast<LPARAM>(&hit));
+            header_menu(hit.iItem, at);
+            return 1;
+        }
+        if (n->hwndFrom == ListView_GetHeader(h) && (n->code == HDN_DIVIDERDBLCLICKW || n->code == HDN_DIVIDERDBLCLICKA)) {
+            fit_column(static_cast<std::size_t>(std::max(reinterpret_cast<const NMHEADERW*>(lp)->iItem, 0)));
+            return 0;
+        }
+    }
+    if (msg == WM_MOUSEWHEEL && control) {
+        set_view(fm::stepped(g.view, GET_WHEEL_DELTA_WPARAM(wp) > 0));
         return 0;
     }
     if (msg == WM_XBUTTONUP) { // the thumb buttons of a mouse
@@ -2048,6 +2468,8 @@ LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
             id = kNewFolder;
         } else if (control && wp == L'N') {
             id = kNewWindow;
+        } else if (control && shift && wp >= L'1' && wp <= L'6') { // as in Windows
+            id = kViewFirst + static_cast<UINT>(wp - L'1');
         } else if (control && wp == L'L') {
             SetFocus(g.address);
             SendMessageW(g.address, EM_SETSEL, 0, -1);
@@ -2100,6 +2522,9 @@ void show_chrome() {
         ShowWindow(button, SW_HIDE); // the layout shows them where they belong
     }
     ShowWindow(g.more, bar ? SW_SHOW : SW_HIDE);
+    for (const HWND button : g.view_tools) {
+        ShowWindow(button, bar ? SW_SHOW : SW_HIDE);
+    }
     ShowWindow(g.refresh, bar ? SW_SHOW : SW_HIDE);
     if (bar && GetMenu(g.main) != nullptr) {
         SetMenu(g.main, nullptr);
@@ -2140,11 +2565,17 @@ void create(HWND h) {
             {kPaste, std::wstring(t(Text::fm_m_paste)) + L"\tCtrl+V"}, {kCopyPath, std::wstring(t(Text::fm_m_copy_path)) + L"\tCtrl+Shift+C"}, {0, {}},
             {kSelectAll, std::wstring(t(Text::fm_m_select_all)) + L"\tCtrl+A"}, {0, {}}, {kRename, std::wstring(t(Text::fm_m_rename)) + L"\tF2"},
             {kDelete, std::wstring(t(Text::fm_m_delete)) + L"\tDel"}, {0, {}}, {kRestore, std::wstring(t(Text::fm_bin_restore))}, {kEmptyBin, std::wstring(t(Text::fm_bin_empty))}}},
-        {std::wstring(t(Text::fm_m_view)), {{kHidden, std::wstring(t(Text::fm_m_hidden))}, {kRefresh, std::wstring(t(Text::fm_m_refresh)) + L"\tF5"}}},
+        {std::wstring(t(Text::fm_m_view)), {{kViewFirst, std::wstring(t(Text::fm_v_huge))}, {kViewFirst + 1, std::wstring(t(Text::fm_v_large))}, {kViewFirst + 2, std::wstring(t(Text::fm_v_medium))},
+            {kViewFirst + 3, std::wstring(t(Text::fm_v_small))}, {kViewFirst + 4, std::wstring(t(Text::fm_v_list))}, {kViewFirst + 5, std::wstring(t(Text::fm_v_details))}, {0, {}},
+            {kExtensions, std::wstring(t(Text::fm_v_extensions))}, {kHidden, std::wstring(t(Text::fm_m_hidden))}, {0, {}}, {kRefresh, std::wstring(t(Text::fm_m_refresh)) + L"\tF5"}}},
+        {std::wstring(t(Text::fm_sort)), {{kSortFirst, std::wstring(t(Text::fm_col_name))}, {kSortFirst + 1, std::wstring(t(Text::fm_col_date))}, {kSortFirst + 2, std::wstring(t(Text::fm_col_type))},
+            {kSortFirst + 3, std::wstring(t(Text::fm_col_size))}, {0, {}}, {kAscending, std::wstring(t(Text::fm_sort_up))}, {kDescending, std::wstring(t(Text::fm_sort_down))}}},
         {std::wstring(t(Text::fm_m_go)), {{kBack, std::wstring(t(Text::fm_m_back)) + L"\tAlt+Left"}, {kForward, std::wstring(t(Text::fm_m_forward)) + L"\tAlt+Right"},
             {kUp, std::wstring(t(Text::fm_m_up)) + L"\tBackspace"}, {0, {}}, {kThisPc, std::wstring(t(Text::fm_this_pc))}, {kHome, std::wstring(t(Text::fm_m_home))}}},
     };
     g.menu = make_menu(menus);
+    load_view();
+    mark_menu();
     g.back = ctl(h, L"BUTTON", L"\x2190", WS_TABSTOP, 0, kBackId);
     g.forward = ctl(h, L"BUTTON", L"\x2192", WS_TABSTOP, 0, kForwardId);
     g.up = ctl(h, L"BUTTON", L"\x2191", WS_TABSTOP, 0, kUpId);
@@ -2155,14 +2586,16 @@ void create(HWND h) {
     g.address = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kAddressId);
     g.filter = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kFilterId);
     SendMessageW(g.filter, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::fm_filter).data()));
-    const Column columns[] = {{std::wstring(t(Text::fm_col_name)), 320}, {std::wstring(t(Text::fm_col_date)), 150}, {std::wstring(t(Text::fm_col_type)), 170},
-        {std::wstring(t(Text::fm_col_size)), 200, true}};
+    const Column columns[] = {{std::wstring(t(Text::fm_col_name)), kColumnWidths[0]}};
     g.list = virtual_list(h, kListId, columns);
     // the system's icon list is shared by every program: the list must not destroy it
     SetWindowLongPtrW(g.list, GWL_STYLE, (GetWindowLongPtrW(g.list, GWL_STYLE) | LVS_SHAREIMAGELISTS) & ~static_cast<LONG_PTR>(LVS_SINGLESEL));
     SHFILEINFOW info = {};
     const auto system_icons = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L"C:\\", FILE_ATTRIBUTE_DIRECTORY, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES));
+    g.small_icons = system_icons;
     ListView_SetImageList(g.list, system_icons, LVSIL_SMALL);
+    make_columns();
+    fm::pictures::start(h, kPictures);
     g.status = ctl(h, L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 0, kStatusId);
     g.plus = ctl(h, L"BUTTON", L"+", BS_PUSHBUTTON, 0, kPlusId);
     set_kind(g.plus, Kind::flat);
@@ -2181,6 +2614,12 @@ void create(HWND h) {
         set_kind(tool, Kind::command);
         set_glyph(tool, tool == g.bin_tools[0] ? L'\xE7A7' : L'\xE75C');
         ShowWindow(tool, SW_HIDE);
+    }
+    for (const bool view : {false, true}) {
+        HWND& tool = g.view_tools[view ? 1 : 0];
+        tool = ctl(h, L"BUTTON", t(view ? Text::fm_m_view : Text::fm_sort), WS_TABSTOP, 0, view ? kViewMenu : kSortMenu);
+        set_kind(tool, Kind::command);
+        set_glyph(tool, view ? L'\xE8A9' : L'\xE8CB');
     }
     g.more = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, kMoreId);
     set_kind(g.more, Kind::command);
@@ -2205,13 +2644,16 @@ void create(HWND h) {
     SetWindowSubclass(g.address, edit_proc, 1, 0);
     SetWindowSubclass(g.filter, edit_proc, 1, 0);
     show_chrome();
+    if (g.view != fm::View::details) {
+        show_view();
+    }
     g.reader = std::jthread(read);
     g.side = std::jthread(side_work);
     ask_disks();
     input_method(false);
 }
 
-void notify(const NMHDR* n) {
+LRESULT notify(const NMHDR* n) {
     if (n->idFrom == kTreeId) {
         const auto* change = reinterpret_cast<const NMTREEVIEWW*>(n);
         if (n->code == TVN_ITEMEXPANDINGW && change->action == TVE_EXPAND) {
@@ -2221,19 +2663,39 @@ void notify(const NMHDR* n) {
                 go(std::wstring(node->path)); // a copy: reading the folder may grow g.nodes
             }
         }
-        return;
+        return 0;
     }
     if (n->idFrom != kListId) {
-        return;
+        return 0;
+    }
+    if (n->code == NM_CUSTOMDRAW) {
+        const auto* c = reinterpret_cast<const NMLVCUSTOMDRAW*>(n);
+        if (g.view == fm::View::details) {
+            return CDRF_DODEFAULT; // its rows come by WM_DRAWITEM
+        }
+        if (c->nmcd.dwDrawStage == CDDS_PREPAINT) {
+            return CDRF_NOTIFYITEMDRAW;
+        }
+        if (c->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+            draw_icon(c->nmcd.hdc, static_cast<int>(c->nmcd.dwItemSpec));
+            return CDRF_SKIPDEFAULT;
+        }
+        return CDRF_DODEFAULT;
+    }
+    if (n->code == LVN_ODFINDITEMW) {
+        return find_row(*reinterpret_cast<const NMLVFINDITEMW*>(n));
+    }
+    if (g.view != fm::View::details && (n->code == LVN_ITEMCHANGED || n->code == LVN_ODSTATECHANGED || n->code == LVN_ENDSCROLL || n->code == NM_SETFOCUS || n->code == NM_KILLFOCUS)) {
+        InvalidateRect(g.list, nullptr, FALSE); // a mark is larger than what the list redraws
     }
     if (n->code == LVN_GETDISPINFOW) {
         auto* info = reinterpret_cast<NMLVDISPINFOW*>(const_cast<NMHDR*>(n));
         const fm::Entry* entry = entry_at(static_cast<std::size_t>(info->item.iItem));
         if (entry == nullptr) {
-            return;
+            return 0;
         }
         if ((info->item.mask & LVIF_TEXT) != 0 && info->item.cchTextMax > 0) {
-            const std::wstring value = cell(*entry, info->item.iSubItem);
+            const std::wstring value = cell(*entry, static_cast<int>(g.columns[std::min(static_cast<std::size_t>(std::max(info->item.iSubItem, 0)), g.columns.size() - 1)]));
             const std::size_t fits = std::min(value.size(), static_cast<std::size_t>(info->item.cchTextMax) - 1);
             std::copy_n(value.data(), fits, info->item.pszText);
             info->item.pszText[fits] = L'\0';
@@ -2242,16 +2704,8 @@ void notify(const NMHDR* n) {
             describe(*entry, info->item.iImage, nullptr);
         }
     } else if (n->code == LVN_COLUMNCLICK) {
-        const auto by = static_cast<fm::SortBy>(std::clamp(reinterpret_cast<const NMLISTVIEW*>(n)->iSubItem, 0, 3));
-        g.descending = by == g.sort_by ? !g.descending : by == fm::SortBy::date || by == fm::SortBy::size; // newest and biggest first
-        g.sort_by = by;
-        std::vector<std::wstring> keep;
-        for (const std::size_t row : selected_rows()) {
-            if (const fm::Entry* entry = entry_at(row)) {
-                keep.push_back(entry->name);
-            }
-        }
-        show_rows(keep);
+        const fm::SortBy by = g.columns[static_cast<std::size_t>(std::clamp(reinterpret_cast<const NMLISTVIEW*>(n)->iSubItem, 0, static_cast<int>(g.columns.size()) - 1))];
+        sort_rows(by, by == g.sort_by ? !g.descending : by == fm::SortBy::date || by == fm::SortBy::size); // newest and biggest first
     } else if (n->code == LVN_BEGINDRAG) {
         if (in_folder_now()) { // drives are not dragged anywhere, nor what lies in the bin
             fm::ops::drag(g.main, selected_paths());
@@ -2268,6 +2722,7 @@ void notify(const NMHDR* n) {
         GetCursorPos(&at);
         context_menu(at);
     }
+    return 0;
 }
 
 /// The Windows 11 look: tabs, then the way and the address, then the bar of commands, each a little higher than in the other looks.
@@ -2292,8 +2747,9 @@ void lay_out_fluent(int width, int height) {
         widths.push_back(command_width(tool));
     }
     const int more = command_width(g.more), gap = px(2);
+    const int views = command_width(g.view_tools[0]) + command_width(g.view_tools[1]) + 2 * gap + px(8);
     const bool bin = is_bin(g.shown);
-    const std::size_t shown = bin ? std::size(kTools) : fitting(widths, width - px(16) - more - gap, gap, 0); // in the bin none waits in the menu
+    const std::size_t shown = bin ? std::size(kTools) : fitting(widths, width - px(16) - more - gap - views, gap, 0); // in the bin none waits in the menu
     g.shown_tools = shown;
     x = px(8);
     for (std::size_t i = 0; i < std::size(g.tools); ++i) {
@@ -2313,6 +2769,12 @@ void lay_out_fluent(int width, int height) {
             x += wide + gap;
         }
     }
+    x += px(8);
+    for (const HWND tool : g.view_tools) {
+        const int wide = command_width(tool);
+        place(tool, x, strip + way + px(4), wide, px(34));
+        x += wide + gap;
+    }
     place(g.more, x, strip + way + px(4), more, px(34));
     const int tree = std::min(px(250), width / 3);
     place_side(0, bar, tree, std::max(height - bar - foot, 0));
@@ -2324,6 +2786,9 @@ void lay_out_fluent(int width, int height) {
 LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == settings_message() && msg != 0) {
         show_chrome(); // the theme has the new colours already; the bar of commands and the menu change places
+        if (g.view != fm::View::details) {
+            show_view(); // the rows are as high as the look wants
+        }
         return 0;
     }
     switch (msg) {
@@ -2361,8 +2826,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetFocus(g.list);
         return 0;
     case WM_NOTIFY:
-        notify(reinterpret_cast<const NMHDR*>(lp));
-        return 0;
+        return notify(reinterpret_cast<const NMHDR*>(lp));
     case WM_COMMAND:
         if (LOWORD(wp) == kFilterId) {
             if (HIWORD(wp) == EN_CHANGE) {
@@ -2388,6 +2852,11 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case kSide:
         take_side();
+        return 0;
+    case kPictures:
+        if (fm::pictures::take()) {
+            InvalidateRect(g.list, nullptr, FALSE);
+        }
         return 0;
     case kPlaces:
         take_places();
@@ -2508,5 +2977,6 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     const int code = run(main, keys);
     g.reader = {};
     g.side = {};
+    fm::pictures::stop();
     return code;
 }

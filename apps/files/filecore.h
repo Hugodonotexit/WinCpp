@@ -35,6 +35,27 @@ int compare_names(std::wstring_view a, std::wstring_view b) noexcept;
 /// The rows to show: hidden ones only when asked, and only names that hold `filter` (any case) when one is typed.
 std::vector<std::size_t> visible(std::span<const Entry> entries, bool show_hidden, std::wstring_view filter);
 
+/// How a folder is shown. The settings file has them by name.
+enum class View { huge, large, medium, small_icons, list, details };
+inline constexpr View kViews[] = {View::huge, View::large, View::medium, View::small_icons, View::list, View::details};
+std::string_view view_name(View view) noexcept;
+View view_from(std::string_view name) noexcept; // details for an unknown one
+/// The side of a file's picture, logical pixels.
+int picture_size(View view) noexcept;
+/// The next view with larger or smaller pictures, for Ctrl and the mouse wheel; the same one at an end.
+View stepped(View view, bool larger) noexcept;
+std::string_view sort_name(SortBy by) noexcept;
+SortBy sort_from(std::string_view name) noexcept; // by name for an unknown one
+/// The columns of the details: the name is always the first, the others are there or not, in their own order.
+/// "date,type,size" as the settings file has it.
+std::vector<SortBy> columns_from(std::string_view names);
+std::string column_names(std::span<const SortBy> columns);
+/// The row an arrow key leads to among `count` icons, `across` side by side: `by` is -1 or 1 for a step to the side,
+/// -across or across for one up or down. It stays where it is at an edge.
+std::size_t icon_step(std::size_t from, std::ptrdiff_t by, std::size_t count) noexcept;
+/// The first row at or after `from` (and then from the top) whose name begins with `typed`, in any case.
+std::optional<std::size_t> starts_with(std::span<const std::wstring_view> names, std::wstring_view typed, std::size_t from);
+
 /// "txt" of "a.TXT", lower case; empty for a name without one and for ".gitignore".
 std::wstring extension_of(std::wstring_view name);
 /// The folder above: "C:\Users" of "C:\Users\me", "C:\" of "C:\Users", This PC of "C:\"; for a share

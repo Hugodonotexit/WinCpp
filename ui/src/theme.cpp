@@ -190,12 +190,12 @@ LRESULT CALLBACK header_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, D
             case CDDS_ITEMPREPAINT: {
                 wchar_t title[128] = {};
                 HDITEMW item = {};
-                item.mask = HDI_TEXT;
+                item.mask = HDI_TEXT | HDI_FORMAT;
                 item.pszText = title;
                 item.cchTextMax = static_cast<int>(std::size(title));
                 SendMessageW(header, HDM_GETITEMW, c->dwItemSpec, reinterpret_cast<LPARAM>(&item));
                 RECT r = c->rc;
-                fill(c->hdc, r, p.bg);
+                fill(c->hdc, r, (c->uItemState & CDIS_HOT) != 0 ? mix(p.bg, p.text, 0.05F) : p.bg); // a click on it sorts
                 if (is_fluent(current_style())) { // one soft line under the names, a short one between them
                     const Colour soft = mix(p.bg, p.text, 0.1F);
                     fill(c->hdc, RECT{r.right - 1, r.top + px(6), r.right, r.bottom - px(6)}, soft);
@@ -205,6 +205,11 @@ LRESULT CALLBACK header_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, D
                     fill(c->hdc, RECT{r.left, r.bottom - 1, r.right, r.bottom}, p.line);
                 }
                 r.left += px(6);
+                if ((item.fmt & (HDF_SORTUP | HDF_SORTDOWN)) != 0) { // the arrow after the name of the column the rows are sorted by
+                    const int room = px(18), after = std::max(r.left, std::min(r.left + text_width(c->hdc, title) + px(4), r.right - room));
+                    glyph(c->hdc, (item.fmt & HDF_SORTUP) != 0 ? L"\uE70E" : L"\uE70D", RECT{after, r.top, after + room, r.bottom}, p.text, 8);
+                    r.right = after;
+                }
                 label(c->hdc, title, r, p.dim, DT_LEFT | DT_END_ELLIPSIS);
                 return CDRF_SKIPDEFAULT;
             }
@@ -517,7 +522,8 @@ void draw_fluent_button(const NMCUSTOMDRAW& c, HWND h, Kind kind, bool pressed, 
         if (const auto picture = static_cast<wchar_t>(reinterpret_cast<INT_PTR>(GetPropW(h, L"wincpp-glyph"))); picture != 0) {
             // a button of a picture alone has it in its middle
             const RECT box = caption.empty() ? rc : RECT{left, rc.top, left + px(20), rc.bottom};
-            glyph(c.hdc, std::wstring_view(&picture, 1), box, ink, 11);
+            const auto own = static_cast<Colour>(reinterpret_cast<INT_PTR>(GetPropW(h, L"wincpp-glyph-colour")));
+            glyph(c.hdc, std::wstring_view(&picture, 1), box, own != 0 ? own & 0xFFFFFFU : ink, own != 0 ? 12 : 11);
             left += px(32);
         }
         label(c.hdc, caption, RECT{left, rc.top, rc.right - px(8), rc.bottom}, ink, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);

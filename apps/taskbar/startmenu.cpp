@@ -344,14 +344,16 @@ bool grid_key(WPARAM key) {
 
 void open_settings() {
     shut();
-    // our own Settings when it stands beside this program, Windows' otherwise
+    // our own Settings when it is installed, Windows' otherwise: that one shows only its splash without Explorer
     wchar_t self[MAX_PATH] = {};
     if (const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH); n > 0 && n < MAX_PATH) {
-        const std::filesystem::path own = std::filesystem::path(self).parent_path() / L"wincpp-settings.exe";
+        const std::filesystem::path here = std::filesystem::path(self).parent_path();
         std::error_code ec;
-        if (std::filesystem::exists(own, ec)) {
-            ShellExecuteW(nullptr, L"open", own.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            return;
+        for (const std::filesystem::path& own : {here.parent_path() / L"settings" / L"wincpp-settings.exe", here / L"wincpp-settings.exe"}) { // installed, or in a build folder
+            if (std::filesystem::exists(own, ec)) {
+                ShellExecuteW(nullptr, L"open", own.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                return;
+            }
         }
     }
     ShellExecuteW(nullptr, L"open", L"ms-settings:", nullptr, nullptr, SW_SHOWNORMAL);

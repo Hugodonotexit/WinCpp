@@ -101,6 +101,7 @@ Page page_for(std::wstring_view argument) {
     static constexpr std::pair<std::wstring_view, Page> kNames[] = {{L"taskbar", Page::taskbar}, {L"personalization-taskbar", Page::taskbar}, {L"menu", Page::menu}, {L"contextmenu", Page::menu}, {L"windowsupdate", Page::update}, {L"update", Page::update}, {L"windowsdefender", Page::security}, {L"security", Page::security}, {L"display", Page::display}, {L"screenrotation", Page::display}, {L"bluetooth", Page::bluetooth}, {L"connecteddevices", Page::bluetooth}, {L"network-airplanemode", Page::bluetooth}, {L"network-wifi", Page::wifi}, {L"wifi", Page::wifi}, {L"wi-fi", Page::wifi}, {L"network", Page::network}, {L"sound", Page::sound}, {L"apps-volume", Page::sound}, {L"audio", Page::sound},
         {L"power", Page::power}, {L"battery", Page::power}, {L"storage", Page::power}, {L"disksandvolumes", Page::power}, {L"personalization", Page::personalization}, {L"colors", Page::personalization},
         {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"startup", Page::startup}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::apps},
+        {L"time", Page::time}, {L"dateandtime", Page::time}, {L"regionlanguage", Page::time}, {L"regionformatting", Page::time}, {L"region", Page::time}, {L"language", Page::time}, {L"keyboard", Page::time},
         {L"about", Page::about}, {L"system", Page::about}};
     for (const auto& [name, page] : kNames) {
         if (a.starts_with(name)) {
@@ -201,14 +202,40 @@ std::uint32_t toggle_value(bool on, std::uint32_t on_when) noexcept {
     return on ? on_when : (on_when == 0 ? 1U : 0U);
 }
 
-int row_height(RowKind kind) noexcept {
-    return kind == RowKind::header ? 40 : 48;
+int row_height(const Row& row) noexcept {
+    return row.height != 0 ? row.height : row.kind == RowKind::header ? 40 : 48;
+}
+
+std::vector<Row> as_cards(std::vector<Row> rows) {
+    // a fact without a picture or a bar is one line of a card that holds its neighbours too
+    const auto plain = [](const Row& row) { return row.kind == RowKind::info && !row.fill && row.icon == nullptr && row.picture == 0 && row.hint.empty(); };
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        Row& row = rows[i];
+        if (row.kind == RowKind::header) {
+            continue;
+        }
+        if (row.hint.empty() && !row.combo && (row.kind == RowKind::action || (row.kind == RowKind::choice && row.picture != 0))) {
+            row.hint = std::exchange(row.value, {});
+        }
+        if (!plain(row)) {
+            row.height = 68;
+        } else if (i + 1 < rows.size() && plain(rows[i + 1])) {
+            row.joins_below = rows[i + 1].joins_above = true;
+            row.below = -kGap;
+        }
+    }
+    return rows;
+}
+
+std::pair<int, int> cards_span(int width) noexcept {
+    const int used = std::clamp(width - 48, 0, 1000), left = std::max((width - used) / 2, 24);
+    return {left, left + used};
 }
 
 int content_height(std::span<const Row> rows) noexcept {
     int height = 0;
     for (const Row& row : rows) {
-        height += row_height(row.kind) + kGap + row.below;
+        height += row_height(row) + kGap + row.below;
     }
     return height;
 }
@@ -220,7 +247,7 @@ int clamp_scroll(int scroll, int content, int view) noexcept {
 int row_top(std::span<const Row> rows, std::size_t index) noexcept {
     int top = 0;
     for (std::size_t i = 0; i < index && i < rows.size(); ++i) {
-        top += row_height(rows[i].kind) + kGap + rows[i].below;
+        top += row_height(rows[i]) + kGap + rows[i].below;
     }
     return top;
 }
@@ -228,7 +255,7 @@ int row_top(std::span<const Row> rows, std::size_t index) noexcept {
 std::optional<std::size_t> row_at(std::span<const Row> rows, int y) noexcept {
     int top = 0;
     for (std::size_t i = 0; i < rows.size() && y >= top; ++i) {
-        const int height = row_height(rows[i].kind);
+        const int height = row_height(rows[i]);
         if (y < top + height) {
             return i;
         }

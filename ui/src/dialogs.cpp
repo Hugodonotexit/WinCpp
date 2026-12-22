@@ -1,6 +1,9 @@
 // The file dialogs of Windows, and a one-line input box and a form of our own.
 #include <wincpp/ui/ui.h>
 
+#include <algorithm>
+
+#include <commctrl.h>
 #include <commdlg.h>
 
 #include <wincpp/text.h>
@@ -70,6 +73,87 @@ void end_modal(HWND h, HWND owner) {
     }
 }
 
+constexpr UINT kListSearch = 200, kListItems = 201;
+
+/// The dialog of pick_from_list while it is open.
+struct LongList {
+    std::span<const std::wstring> items;
+    std::vector<std::size_t> shown; // the item of each line
+    HWND search = nullptr, list = nullptr;
+};
+
+/// Fills the list with what fits the box, `wanted` or else the first line marked.
+void fill_list(LongList& of, std::optional<std::size_t> wanted) {
+    of.shown = matching(of.items, text(of.search));
+    SendMessageW(of.list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(of.list, LB_RESETCONTENT, 0, 0);
+    std::size_t mark = 0;
+    for (std::size_t i = 0; i < of.shown.size(); ++i) {
+        SendMessageW(of.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(of.items[of.shown[i]].c_str()));
+        if (wanted == of.shown[i]) {
+            mark = i;
+        }
+    }
+    SendMessageW(of.list, WM_SETREDRAW, TRUE, 0);
+    if (!of.shown.empty()) {
+        SendMessageW(of.list, LB_SETTOPINDEX, mark > 4 ? mark - 4 : 0, 0);
+        SendMessageW(of.list, LB_SETCURSEL, mark, 0);
+    }
+    InvalidateRect(of.list, nullptr, TRUE);
+}
+
+/// One line, on the colours the theme gives the list; the marked one as the current page of a list of pages.
+void draw_line(HWND h, const DRAWITEMSTRUCT& d) {
+    const HWND list = d.hwndItem;
+    if (const auto back = reinterpret_cast<HBRUSH>(SendMessageW(h, WM_CTLCOLORLISTBOX, reinterpret_cast<WPARAM>(d.hDC), reinterpret_cast<LPARAM>(list))); back != nullptr) {
+        FillRect(d.hDC, &d.rcItem, back);
+    }
+    if (d.itemID == static_cast<UINT>(-1)) {
+        return;
+    }
+    Colour ink = palette().text;
+    if ((d.itemState & ODS_SELECTED) != 0) {
+        const RECT mark = {d.rcItem.left + px(3), d.rcItem.top + px(1), d.rcItem.right - px(3), d.rcItem.bottom - px(1)};
+        const bool fluent = is_fluent(current_style());
+        ink = ink_on(palette().active);
+        round_rect(d.hDC, mark, fluent ? px(8) : 0, palette().active);
+        if (fluent) {
+            round_rect(d.hDC, {mark.left, mark.top + px(7), mark.left + px(3), mark.bottom - px(7)}, px(3), palette().accent);
+        }
+    }
+    std::wstring line(static_cast<std::size_t>(std::max<LRESULT>(SendMessageW(list, LB_GETTEXTLEN, d.itemID, 0), 0)) + 1, L'\0');
+    SendMessageW(list, LB_GETTEXT, d.itemID, reinterpret_cast<LPARAM>(line.data()));
+    line.pop_back();
+    label(d.hDC, line, {d.rcItem.left + px(14), d.rcItem.top, d.rcItem.right - px(10), d.rcItem.bottom}, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+}
+
+LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_COMMAND) {
+        auto* of = reinterpret_cast<LongList*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+        if (LOWORD(wp) == kListSearch && HIWORD(wp) == EN_CHANGE && of != nullptr) {
+            fill_list(*of, std::nullopt);
+            return 0;
+        }
+        if (LOWORD(wp) == kListItems && HIWORD(wp) == LBN_DBLCLK) {
+            g_answer = Answer::ok;
+            return 0;
+        }
+    }
+    if (const auto* d = reinterpret_cast<const DRAWITEMSTRUCT*>(lp); msg == WM_DRAWITEM && d != nullptr && d->CtlID == kListItems) {
+        draw_line(h, *d);
+        return TRUE;
+    }
+    return prompt_proc(h, msg, wp, lp);
+}
+
+/// The arrow keys move through the list while the box keeps the keyboard.
+LRESULT CALLBACK list_search_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR list) {
+    if (msg == WM_KEYDOWN && (wp == VK_UP || wp == VK_DOWN || wp == VK_PRIOR || wp == VK_NEXT)) {
+        return SendMessageW(reinterpret_cast<HWND>(list), msg, wp, lp);
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 std::optional<std::filesystem::path> file_dialog(HWND owner, bool save, const std::filesystem::path& initial, std::wstring_view filter) {
     std::wstring buffer(32768, L'\0');
     const std::wstring& start = initial.native();
@@ -124,6 +208,58 @@ std::optional<std::wstring> prompt(HWND owner, std::wstring_view title, std::wst
     if (run_modal(h, owner, edit)) {
         out = text(edit);
     }
+    end_modal(h, owner);
+    return out;
+}
+
+std::vector<std::size_t> matching(std::span<const std::wstring> items, std::wstring_view typed) {
+    std::vector<std::wstring_view> words;
+    for (std::size_t at = 0; (at = typed.find_first_not_of(L" \t", at)) != std::wstring_view::npos;) {
+        const std::size_t end = std::min(typed.find_first_of(L" \t", at), typed.size());
+        words.push_back(typed.substr(at, end - at));
+        at = end;
+    }
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const auto holds = [&item = items[i]](std::wstring_view word) {
+            return !item.empty() && FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, FIND_FROMSTART | LINGUISTIC_IGNORECASE | LINGUISTIC_IGNOREDIACRITIC, item.data(), static_cast<int>(item.size()),
+                                        word.data(), static_cast<int>(word.size()), nullptr, nullptr, nullptr, 0) >= 0;
+        };
+        if (std::all_of(words.begin(), words.end(), holds)) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+std::optional<std::size_t> pick_from_list(HWND owner, std::wstring_view title, std::span<const std::wstring> items, std::optional<std::size_t> current) {
+    const HWND h = window(L"WinCppPickList", title, 480, 520, list_proc, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
+    if (h == nullptr) {
+        return std::nullopt;
+    }
+    LongList of;
+    of.items = items;
+    of.search = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kListSearch);
+    SendMessageW(of.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::ui_find).data()));
+    of.list = ctl(h, L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, WS_EX_CLIENTEDGE, kListItems);
+    SendMessageW(of.list, LB_SETITEMHEIGHT, 0, px(32));
+    SetWindowSubclass(of.search, list_search_proc, 1, reinterpret_cast<DWORD_PTR>(of.list));
+    SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&of));
+    const HWND ok = ctl(h, L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, 0, IDOK);
+    const HWND cancel = ctl(h, L"BUTTON", t(Text::ui_cancel), WS_TABSTOP, 0, IDCANCEL);
+    const SIZE c = client(h);
+    place(of.search, px(12), px(14), c.cx - px(24), px(28));
+    place(of.list, px(12), px(52), c.cx - px(24), c.cy - px(106));
+    place(ok, c.cx - px(196), c.cy - px(40), px(90), px(28));
+    place(cancel, c.cx - px(100), c.cy - px(40), px(90), px(28));
+    fill_list(of, current);
+    std::optional<std::size_t> out;
+    if (run_modal(h, owner, of.search)) {
+        if (const LRESULT line = SendMessageW(of.list, LB_GETCURSEL, 0, 0); line >= 0 && static_cast<std::size_t>(line) < of.shown.size()) {
+            out = of.shown[static_cast<std::size_t>(line)];
+        }
+    }
+    SetWindowLongPtrW(h, GWLP_USERDATA, 0);
     end_modal(h, owner);
     return out;
 }

@@ -5,11 +5,13 @@
 // rights), Security (state, Defender scans and definition updates, threat history), Sound (volume and
 // mute of the default speakers and microphone), Power and storage (battery, power plan, screen-off and sleep times,
 // drives, Recycle Bin, temporary files), Personalization (the WinCpp style and language, Windows' dark mode and
-// transparency), Startup apps (what starts at a sign-in, switched as the task manager does), Right-click menu (the extensions programs add to Explorer's menu, switched off and on), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
+// transparency), Startup apps (what starts at a sign-in, switched as the task manager does), Time and language (the clock, the time zone, the region with its formats, languages and keyboards), Right-click menu (the extensions programs add to Explorer's menu, switched off and on), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
 // Windows' ms-settings: addresses.
 // Changed are only: the WinCpp settings file, the three HKCU numbers of the Personalization page, the volume and
 // mute of the two default devices, the active power plan and its two times, Windows' saved Wi-Fi profiles (one is
-// added for a new network, one is deleted by "Forget" after a question). Deleted are only, after a question:
+// added for a new network, one is deleted by "Forget" after a question), the time zone, the region with its formats
+// and the languages of the user; the clock's two switches ask for administrator rights (`--clock <job>` is that
+// second process, see setregion.h). Deleted are only, after a question:
 // the Recycle Bin's contents (Windows asks) and files in the user's temporary folder older than a day. Started is
 // only: a program's own uninstaller, after a question.
 #include <algorithm>
@@ -38,6 +40,7 @@
 
 #include <wil/com.h>
 
+#include "account.h"
 #include "audio.h"
 #include "autostart.h"
 #include "homeview.h"
@@ -50,6 +53,7 @@
 #include "setnet.h"
 #include "power.h"
 #include "radios.h"
+#include "region.h"
 #include "rowsview.h"
 #include "security.h"
 #include "setapps.h"
@@ -80,6 +84,8 @@ enum RowId : unsigned {
     kMenuFirst = 200, kMenuLast = 299, kUpdOptionalFirst = 300, kUpdOptionalLast = 399, kStartupFirst = 400, kStartupLast = 499,
     kWifiFirst = 500, kWifiLast = 899, kBtPairedFirst = 900, kBtPairedLast = 949, kBtNearFirst = 950, kBtNearLast = 999,
     kVpnFirst = 100, kVpnLast = 149,
+    kTlNow = 150, kTlAuto, kTlZoneAuto, kTlZone, kTlSummer, kTlSync, kTlByHand, kTlCountry, kTlFormat, kTlFirstDay, kTlShortDate, kTlLongDate, kTlShortTime, kTlLongTime, kTlDisplay, kTlAdd,
+    kTlLanguageFirst = 170, kTlLanguageLast = 199,
     kAppFirst = 1000
 };
 constexpr UINT kUpdateDone = WM_APP + 33, kSecurityDone = WM_APP + 34; // from their workers
@@ -87,8 +93,9 @@ constexpr UINT kHotspotDone = WM_APP + 35, kVpnDone = WM_APP + 36; // from their
 constexpr UINT kRadioDone = WM_APP + 32; // from the radio worker: the state was read again
 constexpr UINT kWifiEvent = WM_APP + 31; // see wifi_watch
 constexpr UINT kTempDone = WM_APP + 30; // from the worker: wParam says whether it deleted
+constexpr UINT kRegionDone = WM_APP + 39; // from its worker
 constexpr UINT kIconsDone = WM_APP + 37, kAboutDone = WM_APP + 38; // from their workers
-constexpr UINT_PTR kSoundTimer = 1, kRevertTimer = 2;
+constexpr UINT_PTR kSoundTimer = 1, kRevertTimer = 2, kClockTimer = 3;
 constexpr UINT kRevertAfter = 15000; // ms: a mode that shows nothing must go away by itself
 constexpr UINT kStyleFirst = 2001, kLanguageFirst = 2101; // menu commands
 
@@ -124,10 +131,13 @@ struct TileInfo {
     const wchar_t* glyph;
     Text hint;
 };
+/// The colour of each page's picture in the list, as Windows 11 tells its areas apart; read on dark and on light.
+constexpr Colour kTileColours[] = {rgb(38, 160, 218), rgb(224, 108, 60), rgb(46, 134, 222), rgb(22, 156, 226), rgb(40, 120, 235), rgb(60, 170, 90), rgb(224, 130, 40),
+    rgb(110, 120, 225), rgb(140, 145, 155), rgb(70, 140, 200), rgb(30, 170, 140), rgb(150, 110, 215), rgb(20, 145, 230), rgb(120, 140, 165), rgb(90, 130, 200)};
 constexpr TileInfo kTileInfo[] = {{L"\xE7F4", Text::set_home_display}, {L"\xE767", Text::set_home_sound}, {L"\xE774", Text::set_home_network}, {L"\xE701", Text::set_home_wifi},
     {L"\xE702", Text::set_home_bluetooth}, {L"\xE7E8", Text::set_home_power}, {L"\xE771", Text::set_home_personalization}, {L"\xE90E", Text::set_home_taskbar}, {L"\xE8FD", Text::set_home_menu},
-    {L"\xE71D", Text::set_home_apps}, {L"\xE768", Text::set_home_startup}, {L"\xE895", Text::set_home_update}, {L"\xEA18", Text::set_home_security}, {L"\xE946", Text::set_home_about}};
-constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::taskbar, Text::set_taskbar}, {st::Page::menu, Text::set_menu}, {st::Page::apps, Text::set_apps}, {st::Page::startup, Text::set_startup}, {st::Page::update, Text::set_update}, {st::Page::security, Text::set_security}, {st::Page::about, Text::set_about}};
+    {L"\xE71D", Text::set_home_apps}, {L"\xE768", Text::set_home_startup}, {L"\xE775", Text::set_home_time}, {L"\xE895", Text::set_home_update}, {L"\xEA18", Text::set_home_security}, {L"\xE946", Text::set_home_about}};
+constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::taskbar, Text::set_taskbar}, {st::Page::menu, Text::set_menu}, {st::Page::apps, Text::set_apps}, {st::Page::startup, Text::set_startup}, {st::Page::time, Text::set_time}, {st::Page::update, Text::set_update}, {st::Page::security, Text::set_security}, {st::Page::about, Text::set_about}};
 
 struct State {
     HWND main = nullptr, rows = nullptr;
@@ -166,6 +176,11 @@ struct State {
     bool threats_busy = false, defender_busy = false;
     std::vector<st::Threat> threats_result;         // under `lock`
     std::wstring security_note;                     // under `lock`: how a scan or an update of the definitions ended
+    // Time and language
+    std::vector<st::UserLanguage> languages_list; // in the order of its rows
+    std::vector<st::Row> time_page;               // its rows as last read: the clock's row changes every second
+    bool region_busy = false;
+    std::wstring region_note;                     // under `lock`: what to say when the worker is done
     std::vector<st::MenuEntry> menu; // of the Right-click menu page, in the order of its rows
     std::optional<st::Radios> radios; // nothing until read for the first time
     std::vector<st::BtDevice> nearby; // found by the last search
@@ -188,6 +203,55 @@ struct State {
     std::jthread worker;       // measures or cleans the temporary folder
 };
 State g;
+
+/// What a row has in the Windows 11 styles besides its name: a picture, a line of explanation, and whether its
+/// value is one of a list.
+struct Dress {
+    unsigned id;
+    wchar_t picture;
+    std::optional<Text> hint{};
+    bool combo = false;
+};
+constexpr Dress kDress[] = {
+    {kStyle, L'\xE790', Text::set_d_style, true}, {kLanguage, L'\xF2B7', Text::set_d_language, true}, {kDarkApps, L'\xE708', Text::set_d_dark_apps}, {kDarkSystem, L'\xE770', Text::set_d_dark_system},
+    {kTransparency, L'\xE81E', Text::set_d_transparency}, {kOutDevice, L'\xE7F5', Text::set_d_out, true}, {kOutVolume, L'\xE767'}, {kOutMute, L'\xE74F'},
+    {kInDevice, L'\xE720', Text::set_d_in, true}, {kInVolume, L'\xE767'}, {kInMute, L'\xE74F'}, {kPlan, L'\xE945', Text::set_d_plan, true}, {kScreenOff, L'\xE7F4', {}, true},
+    {kSleepAfter, L'\xE708', {}, true}, {kRecycle, L'\xE74D'}, {kTemp, L'\xE7C3'}, {kMonitor, L'\xE7F4', Text::set_d_monitor, true}, {kResolution, L'\xE740', Text::set_d_resolution, true},
+    {kRate, L'\xE916', Text::set_d_rate, true}, {kOrientation, L'\xE7AD', {}, true}, {kScale, L'\xE8A3', Text::set_d_scale, true}, {kHdr, L'\xE706', Text::set_d_hdr}, {kNight, L'\xF08C', {}, true},
+    {kWifiScan, L'\xE721'}, {kWifiSwitch, L'\xE701'}, {kBtSwitch, L'\xE702'}, {kAirplane, L'\xE709', Text::set_d_airplane}, {kBtScan, L'\xE721'}, {kProxyOn, L'\xE774'}, {kProxyAddress, L'\xE71B'},
+    {kProxyScript, L'\xE943'}, {kHotspotOn, L'\xE88A'}, {kHotspotName, L'\xE8AC'}, {kHotspotPassword, L'\xE72E'}, {kVideo, L'\xE714'}, {kVideoFit, L'\xE9A6'}, {kVideoPause, L'\xE769'},
+    {kVideoSpeed, L'\xEC4A', {}, true}, {kTbDock, L'\xE90E', Text::set_d_dock}, {kTbGlass, L'\xE81E'}, {kTbTint, L'\xE790', {}, true}, {kTbLeft, L'\xE8E4'}, {kTbAside, L'\xED1A'}, {kTbSeconds, L'\xE823'},
+    {kTbTray, L'\xE712'}, {kUpdCheck, L'\xE895'}, {kUpdInstall, L'\xE896'}, {kUpdInstallPicked, L'\xE896'}, {kQuickScan, L'\xEA18', Text::set_d_quick}, {kFullScan, L'\xE9D9'}, {kDefinitions, L'\xE896'},
+    {kWindowsSecurity, L'\xE83D'}, {kAboutCheck, L'\xE895'}, {kAboutGet, L'\xE896'},
+    {kTlNow, L'\xE823'}, {kTlAuto, L'\xE895', Text::set_d_tl_auto}, {kTlZoneAuto, L'\xE81D', Text::set_d_tl_zone_auto}, {kTlZone, L'\xE774', {}, true}, {kTlSummer, L'\xE706'}, {kTlSync, L'\xE895'}, {kTlByHand, L'\xE70F'},
+    {kTlCountry, L'\xE909', Text::set_d_tl_country, true}, {kTlFormat, L'\xE8C1', Text::set_d_tl_format, true}, {kTlFirstDay, L'\xE787', {}, true}, {kTlShortDate, L'\xE787', {}, true}, {kTlLongDate, L'\xE787', {}, true},
+    {kTlShortTime, L'\xE823', {}, true}, {kTlLongTime, L'\xE823', {}, true}, {kTlDisplay, L'\xF2B7', Text::set_d_tl_display, true}, {kTlAdd, L'\xE710', Text::set_d_tl_add}};
+
+std::vector<st::Row> dressed(std::vector<st::Row> rows) {
+    for (st::Row& row : rows) {
+        if (row.kind == st::RowKind::header) {
+            continue;
+        }
+        if (row.fill) {
+            row.picture = L'\xEDA2'; // a drive
+        }
+        for (const Dress& dress : kDress) {
+            if (row.id == dress.id) {
+                row.picture = dress.picture;
+                row.combo = dress.combo && row.kind == st::RowKind::choice;
+                if (dress.hint) {
+                    row.hint = t(*dress.hint);
+                }
+            }
+        }
+        const auto within = [&row](unsigned first, unsigned last) { return row.id >= first && row.id <= last; };
+        if (row.picture == 0) {
+            row.picture = within(kWifiFirst, kWifiLast) ? L'\xE701' : within(kBtPairedFirst, kBtNearLast) ? L'\xE702' : within(kMenuFirst, kMenuLast) ? L'\xE8FD' : within(kVpnFirst, kVpnLast) ? L'\xE705' : within(kTlLanguageFirst, kTlLanguageLast) ? L'\xE765'
+                : within(kUpdOptionalFirst, kUpdOptionalLast) ? L'\xE896' : L'\0';
+        }
+    }
+    return st::as_cards(std::move(rows));
+}
 
 /// Measures the temporary folder, or cleans it, off the window's thread; kTempDone says when.
 void start_temp(bool clean) {
@@ -1444,6 +1508,243 @@ void startup_clicked(std::size_t index) {
     }
 }
 
+// ---- time and language ----
+
+constexpr std::pair<unsigned, st::Pattern> kPatterns[] = {{kTlShortDate, st::Pattern::short_date}, {kTlLongDate, st::Pattern::long_date}, {kTlShortTime, st::Pattern::short_time}, {kTlLongTime, st::Pattern::long_time}};
+constexpr Text kPatternNames[] = {Text::set_tl_short_date, Text::set_tl_long_date, Text::set_tl_short_time, Text::set_tl_long_time};
+
+std::vector<st::Row> time_rows() {
+    std::vector<st::Row> rows;
+    const bool free = !g.region_busy; // one change at a time
+    const auto head = [&rows](Text name) { rows.push_back({st::RowKind::header, std::wstring(t(name)), L"", false, true, 0}); };
+    const auto choice = [&rows, free](Text name, std::wstring value, unsigned id) { rows.push_back({st::RowKind::choice, std::wstring(t(name)), std::move(value), false, free, id}); };
+    head(Text::set_tl_clock);
+    rows.push_back({st::RowKind::info, std::wstring(t(Text::set_tl_now)), st::clock_text(), false, true, kTlNow});
+    const st::ZoneNow zone = st::zone_now();
+    const auto zone_auto = st::zone_automatic();
+    rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tl_auto)), L"", st::clock_automatic(), free, kTlAuto});
+    if (zone_auto) {
+        rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tl_zone_auto)), L"", *zone_auto, free, kTlZoneAuto});
+    }
+    choice(Text::set_tl_zone, zone.name, kTlZone);
+    if (zone.has_summer) {
+        rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tl_summer)), L"", zone.summer, free, kTlSummer});
+    }
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_tl_sync)), L"", false, free, kTlSync, 0, std::wstring(t(Text::set_do_sync))});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_tl_by_hand)), L"", false, free, kTlByHand, 0, std::wstring(t(Text::set_do_open))});
+
+    head(Text::set_tl_region);
+    choice(Text::set_tl_country, st::country_name(st::country_now()), kTlCountry);
+    choice(Text::set_tl_format, st::language_name(st::format_now()), kTlFormat);
+    choice(Text::set_tl_first_day, st::day_name(st::first_day()), kTlFirstDay);
+    for (std::size_t i = 0; i < std::size(kPatterns); ++i) {
+        choice(kPatternNames[i], st::pattern_text(kPatterns[i].second, st::pattern_now(kPatterns[i].second)), kPatterns[i].first);
+    }
+
+    head(Text::set_tl_languages);
+    const std::vector<st::Named> shown = st::display_languages();
+    rows.push_back({shown.size() > 1 ? st::RowKind::choice : st::RowKind::info, std::wstring(t(Text::set_tl_display)), st::language_name(st::display_language()), false, free, kTlDisplay});
+    g.languages_list = st::user_languages();
+    if (g.languages_list.size() > kTlLanguageLast - kTlLanguageFirst + 1) {
+        g.languages_list.resize(kTlLanguageLast - kTlLanguageFirst + 1);
+    }
+    for (std::size_t i = 0; i < g.languages_list.size(); ++i) {
+        std::vector<std::wstring> boards;
+        for (const st::Named& board : g.languages_list[i].keyboards) {
+            boards.push_back(board.name);
+        }
+        rows.push_back({st::RowKind::action, g.languages_list[i].name, boards.empty() ? std::wstring(t(Text::set_tl_no_keyboard)) : st::joined(boards), false, free, kTlLanguageFirst + static_cast<unsigned>(i)});
+    }
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_tl_add)), free ? std::wstring() : std::wstring(t(Text::set_tl_working)), false, free, kTlAdd, 0, std::wstring(t(Text::set_do_add))});
+    g.time_page = rows;
+    return rows;
+}
+
+/// The clock's row alone, once a second.
+void tick() {
+    for (st::Row& row : g.time_page) {
+        if (row.id == kTlNow) {
+            row.value = st::clock_text();
+        }
+    }
+    std::vector<st::Row> rows = g.time_page;
+    if (is_fluent(current_style())) {
+        rows = dressed(st::with_title(std::move(rows), t(Text::set_time)));
+    }
+    st::set_rows(g.rows, std::move(rows), true);
+}
+
+/// A list too long for a menu. The id picked; nothing when it is the one there is.
+std::optional<std::wstring> ask_named(Text title, const std::vector<st::Named>& items, const std::wstring& now) {
+    std::vector<std::wstring> names;
+    std::optional<std::size_t> current;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        names.push_back(items[i].name);
+        if (items[i].id == now) {
+            current = i;
+        }
+    }
+    const auto picked = pick_from_list(g.main, t(title), names, current);
+    return picked && picked != current ? std::optional<std::wstring>(items[*picked].id) : std::nullopt;
+}
+
+/// Runs a change of the languages or formats off the window's thread; `done` is said when Windows took it.
+void region_job(std::wstring script, std::wstring done) {
+    background(g.region_busy, kRegionDone, [script = std::move(script), done = std::move(done), failed = std::wstring(t(Text::set_tl_failed))] {
+        const bool ok = st::run_script(script);
+        const std::lock_guard guard(g.lock);
+        g.region_note = ok ? done : failed;
+    });
+}
+
+void clock_clicked(st::ClockJob job) {
+    background(g.region_busy, kRegionDone, [job] {
+        const unsigned long code = st::run_clock_job(job);
+        const bool sync = job == st::ClockJob::sync;
+        const std::lock_guard guard(g.lock);
+        g.region_note = code == ERROR_CANCELLED ? L"" : code != 0 ? std::wstring(t(sync ? Text::set_tl_sync_failed : Text::set_tl_failed)) : sync ? std::wstring(t(Text::set_tl_sync_done)) : L"";
+    });
+}
+
+void region_done() {
+    std::wstring note;
+    {
+        const std::lock_guard guard(g.lock);
+        note = std::move(g.region_note);
+        g.region_note.clear();
+    }
+    g.region_busy = false;
+    if (g.page == st::Page::time) {
+        show(true);
+    }
+    if (!note.empty()) {
+        info(g.main, note);
+    }
+}
+
+/// What can be done with one of the user's languages.
+void language_clicked(std::size_t index, POINT at) {
+    if (index >= g.languages_list.size()) {
+        return;
+    }
+    enum : UINT { kUp = 1, kDown, kAddBoard, kRemove, kBoardFirst = 100 };
+    const std::size_t count = g.languages_list.size();
+    const st::UserLanguage language = g.languages_list[index];
+    std::size_t boards = 0;
+    for (const st::UserLanguage& one : g.languages_list) {
+        boards += one.keyboards.size();
+    }
+    std::vector<MenuLine> lines;
+    if (index > 0) {
+        lines.push_back({std::wstring(t(Text::set_tl_up)), kUp, false, {}});
+    }
+    if (index + 1 < count) {
+        lines.push_back({std::wstring(t(Text::set_tl_down)), kDown, false, {}});
+    }
+    if (!lines.empty()) {
+        lines.push_back({});
+    }
+    lines.push_back({std::wstring(t(Text::set_tl_add_keyboard)), kAddBoard, false, {}});
+    for (std::size_t i = 0; boards > 1 && i < language.keyboards.size(); ++i) { // one keyboard has to stay to type with
+        lines.push_back({tf<Text::set_tl_remove_keyboard>(language.keyboards[i].name), kBoardFirst + static_cast<UINT>(i), false, {}});
+    }
+    if (count > 1 && boards > language.keyboards.size()) {
+        lines.push_back({});
+        lines.push_back({std::wstring(t(Text::set_tl_remove)), kRemove, false, {}});
+    }
+    const UINT picked = choose(g.main, lines, at.x, at.y);
+    if (picked == kUp || picked == kDown) {
+        region_job(st::language_script(picked == kUp ? st::LanguageDeed::up : st::LanguageDeed::down, language.tag), L"");
+    } else if (picked == kAddBoard) {
+        if (const auto board = ask_named(Text::set_tl_add_keyboard, st::keyboards_for(language), L"")) {
+            region_job(st::language_script(st::LanguageDeed::add_keyboard, language.tag, *board), L"");
+        }
+    } else if (picked == kRemove) {
+        if (confirm(g.main, tf<Text::set_tl_remove_ask>(language.name))) {
+            region_job(st::language_script(st::LanguageDeed::remove, language.tag), L"");
+        }
+    } else if (picked >= kBoardFirst && picked - kBoardFirst < language.keyboards.size()) {
+        region_job(st::language_script(st::LanguageDeed::remove_keyboard, language.tag, language.keyboards[picked - kBoardFirst].id), L"");
+    }
+}
+
+void time_clicked(unsigned id, POINT at) {
+    if (g.region_busy) {
+        return;
+    }
+    const auto failed = [](Text what, unsigned long code) {
+        if (code != ERROR_SUCCESS) {
+            os_error(g.main, t(what), code);
+        }
+    };
+    if (id == kTlAuto) {
+        clock_clicked(st::clock_automatic() ? st::ClockJob::auto_off : st::ClockJob::auto_on);
+    } else if (id == kTlZoneAuto) {
+        clock_clicked(st::zone_automatic().value_or(false) ? st::ClockJob::zone_off : st::ClockJob::zone_on);
+    } else if (id == kTlSync) {
+        clock_clicked(st::ClockJob::sync);
+    } else if (id == kTlZone) {
+        if (const auto zone = ask_named(Text::set_tl_zone, st::zones(), st::zone_now().id)) {
+            failed(Text::set_tl_zone, st::set_zone(*zone, true));
+        }
+    } else if (id == kTlSummer) {
+        const st::ZoneNow zone = st::zone_now();
+        failed(Text::set_tl_summer, st::set_zone(zone.id, !zone.summer));
+    } else if (id == kTlByHand) {
+        ShellExecuteW(g.main, L"open", L"control.exe", L"timedate.cpl", nullptr, SW_SHOWNORMAL); // Windows' own, which asks for the rights by itself
+    } else if (id == kTlCountry) {
+        if (const auto country = ask_named(Text::set_tl_country, st::countries(), st::country_now())) {
+            failed(Text::set_tl_country, st::set_country(*country));
+        }
+    } else if (id == kTlFormat) {
+        if (const auto format = ask_named(Text::set_tl_format, st::formats(false), st::format_now())) {
+            region_job(st::format_script(*format), L"");
+        }
+    } else if (id == kTlFirstDay) {
+        std::vector<std::wstring> days;
+        for (unsigned day = 0; day < 7; ++day) {
+            days.push_back(st::day_name(day));
+        }
+        if (const auto picked = pick(g.main, days, st::first_day(), at.x, at.y)) {
+            failed(Text::set_tl_first_day, st::set_first_day(static_cast<unsigned>(*picked)));
+        }
+    } else if (id == kTlDisplay) {
+        const std::vector<st::Named> all = st::display_languages();
+        std::vector<std::wstring> names;
+        std::optional<std::size_t> current;
+        for (const st::Named& one : all) {
+            if (one.id == st::display_language()) {
+                current = names.size();
+            }
+            names.push_back(one.name);
+        }
+        if (const auto picked = pick(g.main, names, current, at.x, at.y)) { // also the one in use: that takes back another pick before the sign-out
+            region_job(st::display_script(all[*picked].id), std::wstring(t(Text::set_tl_display_done)));
+        }
+    } else if (id == kTlAdd) {
+        std::vector<st::Named> all = st::formats(true);
+        std::erase_if(all, [](const st::Named& one) { return std::any_of(g.languages_list.begin(), g.languages_list.end(), [&one](const st::UserLanguage& has) { return iequals(has.tag, one.id); }); });
+        if (const auto tag = ask_named(Text::set_tl_add, all, L"")) {
+            region_job(st::language_script(st::LanguageDeed::add, *tag), L"");
+        }
+    } else if (id >= kTlLanguageFirst && id <= kTlLanguageLast) {
+        language_clicked(id - kTlLanguageFirst, at);
+    } else {
+        for (std::size_t i = 0; i < std::size(kPatterns); ++i) {
+            if (kPatterns[i].first == id) {
+                const std::vector<st::Named> all = st::patterns(kPatterns[i].second);
+                std::vector<std::wstring> names;
+                for (const st::Named& one : all) {
+                    names.push_back(one.name);
+                }
+                if (const auto picked = pick(g.main, names, 0, at.x, at.y); picked && *picked != 0) { // the first is the one in use
+                    failed(kPatternNames[i], st::set_pattern(kPatterns[i].second, all[*picked].id));
+                }
+            }
+        }
+    }
+}
+
 // ---- about ----
 
 /// Asks the release address for a newer WinCpp; installs nothing.
@@ -1515,7 +1816,10 @@ std::vector<st::Setting> all_settings() {
         {Text::set_tb_aside, taskbar}, {Text::set_tb_seconds, taskbar}, {Text::set_tb_tray, taskbar}, {Text::set_upd_check, st::Page::update}, {Text::set_sec_quick, security},
         {Text::set_sec_full, security}, {Text::set_sec_update, security}, {Text::set_sec_windows, security}, {Text::set_sec_firewall, security}, {Text::set_sec_realtime, security},
         {Text::set_sec_memory, security}, {Text::set_sec_boot, security}, {Text::set_sec_history, security}, {Text::set_edition, about}, {Text::set_build, about},
-        {Text::set_processor, about}, {Text::set_memory, about}, {Text::set_about_update, about}};
+        {Text::set_processor, about}, {Text::set_memory, about}, {Text::set_about_update, about}, {Text::set_tl_clock, st::Page::time}, {Text::set_tl_auto, st::Page::time}, {Text::set_tl_zone_auto, st::Page::time},
+        {Text::set_tl_zone, st::Page::time}, {Text::set_tl_summer, st::Page::time}, {Text::set_tl_sync, st::Page::time}, {Text::set_tl_by_hand, st::Page::time}, {Text::set_tl_country, st::Page::time},
+        {Text::set_tl_format, st::Page::time}, {Text::set_tl_first_day, st::Page::time}, {Text::set_tl_short_date, st::Page::time}, {Text::set_tl_long_date, st::Page::time},
+        {Text::set_tl_short_time, st::Page::time}, {Text::set_tl_long_time, st::Page::time}, {Text::set_tl_languages, st::Page::time}, {Text::set_tl_display, st::Page::time}, {Text::set_tl_add, st::Page::time}};
     std::vector<st::Setting> all;
     for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
         all.push_back({std::wstring(t(kPageInfo[i].title)), std::wstring(t(kTileInfo[i].hint)), kPageInfo[i].page});
@@ -1560,7 +1864,7 @@ void show(bool keep_place) {
     if (g.finding) {
         rows = found_rows();
         if (is_fluent(current_style())) {
-            rows = st::with_title(std::move(rows), t(Text::set_found));
+            rows = st::as_cards(st::with_title(std::move(rows), t(Text::set_found))); // the ids are places in the list here
         }
         st::set_rows(g.rows, std::move(rows), keep_place);
         return;
@@ -1579,10 +1883,11 @@ void show(bool keep_place) {
     case st::Page::taskbar: rows = taskbar_rows(); break;
     case st::Page::apps: rows = apps_rows(); break;
     case st::Page::startup: rows = startup_rows(); break;
+    case st::Page::time: rows = time_rows(); break;
     case st::Page::about: rows = about_rows(); break;
     }
-    if (is_fluent(current_style()) && g.page != st::Page::apps) { // Windows 11 writes the page's name large over its rows
-        rows = st::with_title(std::move(rows), page_title(g.page));
+    if (is_fluent(current_style())) { // Windows 11 writes the page's name large over its rows
+        rows = dressed(g.page != st::Page::apps ? st::with_title(std::move(rows), page_title(g.page)) : std::move(rows));
     }
     st::set_rows(g.rows, std::move(rows), keep_place);
 }
@@ -1609,6 +1914,7 @@ void show_home_grid(bool on) {
     st::show_home(g.home, on);
     if (on) {
         KillTimer(g.main, kSoundTimer);
+        KillTimer(g.main, kClockTimer);
         SetFocus(g.home);
     }
 }
@@ -1628,6 +1934,11 @@ void open_page(st::Page page) {
         SetTimer(g.main, kSoundTimer, 1000, nullptr); // the volume keys and other programs change it too
     } else {
         KillTimer(g.main, kSoundTimer);
+    }
+    if (page == st::Page::time) {
+        SetTimer(g.main, kClockTimer, 1000, nullptr);
+    } else {
+        KillTimer(g.main, kClockTimer);
     }
     if (page == st::Page::power) {
         start_temp(false);
@@ -1723,6 +2034,11 @@ void row_clicked(unsigned id) {
     } else if (id >= kStartupFirst && id <= kStartupLast) {
         if (g.page == st::Page::startup) {
             startup_clicked(id - kStartupFirst);
+            show(true);
+        }
+    } else if (id >= kTlNow && id <= kTlLanguageLast) {
+        if (g.page == st::Page::time) {
+            time_clicked(id, at);
             show(true);
         }
     } else if (id == kAboutCheck) {
@@ -1917,6 +2233,7 @@ void create(HWND h) {
         g.nav[i] = ctl(h, L"BUTTON", t(kPageInfo[i].title), WS_TABSTOP, 0, kNavFirst + static_cast<UINT>(i));
         set_kind(g.nav[i], Kind::nav);
         set_glyph(g.nav[i], kTileInfo[i].glyph[0]);
+        set_glyph_colour(g.nav[i], kTileColours[i]);
     }
     g.back = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, kBackButton);
     g.forward = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, kForwardButton);
@@ -1932,6 +2249,7 @@ void create(HWND h) {
     g.home_button = ctl(h, L"BUTTON", t(Text::set_home), WS_TABSTOP, 0, kHomeButton);
     set_kind(g.home_button, Kind::nav);
     set_glyph(g.home_button, L'\xE80F');
+    set_glyph_colour(g.home_button, rgb(224, 130, 40));
     g.rows = st::create_rows_view(h);
     g.app_search = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kAppSearch);
     SendMessageW(g.app_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::set_apps_search).data()));
@@ -1974,10 +2292,19 @@ void command(UINT id, UINT code, bool from_control) {
         go_back(id == kGoForward);
     } else if (id >= kStyleFirst && id < kStyleFirst + all_styles().size()) {
         set_style(all_styles()[id - kStyleFirst]);
+        SendMessageW(g.main, WM_SIZE, 0, 0); // the Windows 11 styles place the search box elsewhere
+        InvalidateRect(g.main, nullptr, TRUE);
         show(true);
     } else if (id >= kLanguageFirst && id < kLanguageFirst + std::size(kLanguages)) {
         set_language(kLanguages[id - kLanguageFirst].code);
     }
+}
+
+/// The account over the list of pages, in the Windows 11 styles and where the window is high enough for it and the
+/// whole list; nothing else gives way for it.
+constexpr int kAccountTop = 52, kAccountSize = 48, kNavWidth = 260;
+bool account_shown(HWND h) {
+    return is_fluent(current_style()) && !g.at_home && client(h).cy >= px(kAccountTop + kAccountSize + 48 + 40 * static_cast<int>(std::size(kPageInfo) + 1) + 8);
 }
 
 LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1987,28 +2314,43 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SIZE: {
         const SIZE c = client(h);
-        const int nav = px(260), line = px(40), top = px(8) + line; // the arrows have the first line, in both views
+        const bool titled = is_fluent(current_style());
+        const int nav = px(kNavWidth), line = px(40), top = px(8) + line; // the arrows have the first line, in both views
+        const int below = !titled || g.at_home ? 0 : account_shown(h) ? px(kAccountTop + kAccountSize + 12) : top + px(4); // the search box under them, as Windows 11 has it
+        const int list = below != 0 ? below + px(40) : top;
+        const auto pages = static_cast<int>(std::size(kPageInfo)) + 1;
+        const int step = below != 0 ? std::clamp((static_cast<int>(c.cy) - list - px(4)) / pages, px(30), line) : line; // a low window brings the list closer together
         place(g.back, px(8), px(8), px(44), line - px(4));
         place(g.forward, px(8) + px(48), px(8), px(44), line - px(4));
-        place(g.search, px(112), px(12), g.at_home ? px(320) : nav - px(124), px(28));
-        place(g.home_button, px(8), top, nav - px(16), line - px(4));
+        if (below != 0) {
+            place(g.search, px(16), below, nav - px(28), px(30));
+        } else {
+            place(g.search, px(112), px(12), g.at_home ? px(320) : nav - px(124), px(28));
+        }
+        place(g.home_button, px(8), list, nav - px(16), step - px(4));
         for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
-            place(g.nav[i], px(8), top + static_cast<int>(i + 1) * line, nav - px(16), line - px(4));
+            place(g.nav[i], px(8), list + static_cast<int>(i + 1) * step, nav - px(16), step - px(4));
         }
         place(g.home, 0, top - px(8), static_cast<int>(c.cx), std::max(static_cast<int>(c.cy) - (top - px(8)), 0));
-        const bool titled = is_fluent(current_style());
+        const RECT strip = {0, px(kAccountTop), nav, list}; // the account comes and goes with the height
+        InvalidateRect(h, &strip, TRUE);
         const int search = apps_head() ? px(titled ? 92 : 48) : 0;
-        place(g.app_search, nav + px(24), px(titled ? 56 : 11), std::clamp(static_cast<int>(c.cx) - nav - px(48), px(40), px(420)), px(26));
+        const int room = std::max(static_cast<int>(c.cx) - nav, 0), inset = titled ? px(st::cards_span(MulDiv(room, 96, px(96))).first) : px(24);
+        place(g.app_search, nav + inset, px(titled ? 56 : 11), std::clamp(static_cast<int>(c.cx) - nav - px(48), px(40), px(420)), px(26));
         place(g.rows, nav, search, std::max(static_cast<int>(c.cx) - nav, 0), std::max(static_cast<int>(c.cy) - search, 0));
         return 0;
     }
     case WM_PAINT: {
         PAINTSTRUCT ps = {};
         const HDC dc = BeginPaint(h, &ps);
+        if (account_shown(h)) {
+            st::draw_account(dc, {px(16), px(kAccountTop), px(kNavWidth - 12), px(kAccountTop + kAccountSize)});
+        }
         if (apps_head() && is_fluent(current_style())) { // as rowsview.cpp writes the other pages' names
-            const wil::unique_hfont title = make_font(font_face(current_style()), 20, FW_SEMIBOLD);
+            const wil::unique_hfont title = make_font(font_face(current_style()), 21, FW_SEMIBOLD);
+            const int left = px(kNavWidth + st::cards_span(MulDiv(std::max(static_cast<int>(client(h).cx) - px(kNavWidth), 0), 96, px(96))).first);
             const auto old = wil::SelectObject(dc, title.get());
-            label(dc, page_title(g.page), {px(260 + 24), px(8), client(h).cx - px(24), px(48)}, palette().text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOCLIP);
+            label(dc, page_title(g.page), {left, px(8), client(h).cx - px(24), px(48)}, palette().text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOCLIP);
         }
         EndPaint(h, &ps);
         return 0;
@@ -2043,6 +2385,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kSoundTimer && g.page == st::Page::sound && !st::sliding()) {
             show(true);
+        } else if (wp == kClockTimer && g.page == st::Page::time && !g.finding) {
+            tick();
         } else if (wp == kRevertTimer) {
             revert_now(h);
         }
@@ -2087,6 +2431,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case kVpnDone:
         vpn_done();
         return 0;
+    case kRegionDone:
+        region_done();
+        return 0;
     case kUpdateDone:
         update_done();
         return 0;
@@ -2119,6 +2466,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         KillTimer(h, kSoundTimer);
+        KillTimer(h, kClockTimer);
         g.icon_worker.request_stop();
         g.worker.request_stop(); // a walk through the temporary folder must not hold up the exit
         PostQuitMessage(0);
@@ -2134,9 +2482,13 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     if (arguments != nullptr && std::wstring_view(arguments) == L"--nightlight") {
         return st::night_helper(); // no window: the copy that keeps the night light's colours up
     }
+    if (arguments != nullptr && std::wstring_view(arguments).starts_with(L"--clock")) {
+        const auto job = st::clock_job_from(arguments); // no window: the copy with administrator rights
+        return job ? st::clock_job(*job) : ERROR_INVALID_PARAMETER;
+    }
     apply_configured_language();
     const auto com = wil::CoInitializeEx_failfast(COINIT_APARTMENTTHREADED); // the Sound page talks to Core Audio
-    const HWND main = window(L"WinCppSettings", t(Text::set_title), 900, 720, window_proc);
+    const HWND main = window(L"WinCppSettings", t(Text::set_title), 1080, 840, window_proc);
     if (main == nullptr) {
         return 1;
     }
@@ -2159,7 +2511,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         g.icon_worker.request_stop();
         g.icon_worker.join();
     }
-    if (g.about_busy || g.radio_busy || g.update_busy || g.threats_busy || g.defender_busy || g.hotspot_busy || g.vpn_busy) {
+    if (g.about_busy || g.radio_busy || g.update_busy || g.threats_busy || g.defender_busy || g.hotspot_busy || g.vpn_busy || g.region_busy) {
         // a worker still waits for Windows (a Bluetooth search, a search for updates, a scan) and reads `g` when
         // it is done: the process ends here, before the globals are taken apart under it
         ExitProcess(static_cast<UINT>(code));

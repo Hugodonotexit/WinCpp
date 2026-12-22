@@ -388,3 +388,37 @@ TEST_CASE("the tar command line keeps every name one argument", "[files]") {
     CHECK(fm::quoted(L"a\\\"b") == L"\"a\\\\\\\"b\"");
     CHECK(fm::quoted(L"") == L"\"\"");
 }
+
+TEST_CASE("the view, the order and the columns keep their names in the settings file", "[files]") {
+    for (const fm::View view : fm::kViews) {
+        CHECK(fm::view_from(fm::view_name(view)) == view);
+    }
+    CHECK(fm::view_from("tiles") == fm::View::details);
+    for (const fm::SortBy by : {fm::SortBy::name, fm::SortBy::date, fm::SortBy::type, fm::SortBy::size}) {
+        CHECK(fm::sort_from(fm::sort_name(by)) == by);
+    }
+    CHECK(fm::columns_from("size,date") == std::vector<fm::SortBy>{fm::SortBy::name, fm::SortBy::date, fm::SortBy::size}); // in their own order
+    CHECK(fm::columns_from("") == std::vector<fm::SortBy>{fm::SortBy::name});
+    CHECK(fm::columns_from("dates,xsize") == std::vector<fm::SortBy>{fm::SortBy::name});
+    CHECK(fm::column_names(fm::columns_from("date,type,size")) == "date,type,size");
+}
+
+TEST_CASE("the wheel and the arrow keys stop at the ends", "[files]") {
+    CHECK(fm::stepped(fm::View::details, true) == fm::View::list);
+    CHECK(fm::stepped(fm::View::details, false) == fm::View::details);
+    CHECK(fm::stepped(fm::View::huge, true) == fm::View::huge);
+    CHECK(fm::icon_step(2, 5, 10) == 7);
+    CHECK(fm::icon_step(2, -5, 10) == 2);
+    CHECK(fm::icon_step(8, 5, 10) == 8);
+    CHECK(fm::icon_step(9, 1, 10) == 9);
+}
+
+TEST_CASE("typing jumps to the next name that begins so", "[files]") {
+    const std::vector<std::wstring_view> names = {L"alpha", L"Beta", L"bravo", L"zeta"};
+    CHECK(fm::starts_with(names, L"b", 0) == std::optional<std::size_t>(1));
+    CHECK(fm::starts_with(names, L"B", 2) == std::optional<std::size_t>(2));
+    CHECK(fm::starts_with(names, L"b", 3) == std::optional<std::size_t>(1)); // round from the top
+    CHECK_FALSE(fm::starts_with(names, L"q", 0));
+    CHECK_FALSE(fm::starts_with(names, L"", 0));
+    CHECK_FALSE(fm::starts_with({}, L"b", 0));
+}

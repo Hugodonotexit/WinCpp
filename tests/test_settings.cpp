@@ -11,8 +11,11 @@
 #include "setmodel.h"
 #include "setnet.h"
 #include "setradio.h"
+#include "setregion.h"
 #include "setsecurity.h"
 #include "setwifi.h"
+
+#include <wincpp/ui/ui.h>
 
 using namespace wincpp::settings;
 
@@ -88,6 +91,38 @@ TEST_CASE("a switch is a number with a meaning", "[settings]") {
     CHECK(toggle_value(false, 0) == 1);
     CHECK(toggle_value(true, 1) == 1);
     CHECK(toggle_value(false, 1) == 0);
+}
+
+TEST_CASE("rows become the cards of Windows 11", "[settings]") {
+    Row drive{RowKind::info, L"Drive", L"1 GB", false, true, 0};
+    drive.fill = 0.5F;
+    Row combo{RowKind::choice, L"Scale", L"100%", false, true, 3};
+    combo.picture = L'x';
+    combo.combo = true;
+    Row network{RowKind::choice, L"Home", L"Saved", false, true, 4};
+    network.picture = L'x';
+    const std::vector<Row> rows = as_cards({{RowKind::header, L"H", L"", false, true, 0}, {RowKind::info, L"A", L"1", false, true, 0}, {RowKind::info, L"B", L"2", false, true, 0},
+        {RowKind::info, L"C", L"3", false, true, 0}, drive, {RowKind::action, L"Do", L"detail", false, true, 2}, combo, network});
+    // facts that follow each other are one card without gaps
+    CHECK_FALSE(rows[1].joins_above);
+    CHECK(rows[1].joins_below);
+    CHECK((rows[2].joins_above && rows[2].joins_below));
+    CHECK(rows[3].joins_above);
+    CHECK_FALSE(rows[3].joins_below);
+    CHECK(row_top(rows, 2) == row_top(rows, 1) + 48);
+    CHECK(row_at(rows, row_top(rows, 2) - 1) == 1U);
+    CHECK(row_at(rows, row_top(rows, 2)) == 2U);
+    CHECK_FALSE(rows[4].joins_above); // a bar needs a card of its own
+    CHECK(row_height(rows[4]) == 68);
+    CHECK(row_height(rows[0]) == 40);
+    // the detail goes under the name, but what a list holds stays in its box
+    CHECK((rows[5].hint == L"detail" && rows[5].value.empty()));
+    CHECK((rows[6].hint.empty() && rows[6].value == L"100%"));
+    CHECK((rows[7].hint == L"Saved" && rows[7].value.empty()));
+
+    CHECK(cards_span(648) == std::pair{24, 624});
+    CHECK(cards_span(1600) == std::pair{300, 1300}); // wide: in the middle
+    CHECK(cards_span(10) == std::pair{24, 24});
 }
 
 TEST_CASE("rows are found where they are drawn", "[settings]") {
@@ -631,4 +666,60 @@ TEST_CASE("settings: the night light takes blue away, never adds") {
     }
     CHECK(night_gains(100) == night_gains(1000)); // out of range: the nearest end
     CHECK(night_gains(9000) == night_gains(6500));
+}
+
+TEST_CASE("the time and language page is found by its names") {
+    CHECK(page_for(L"ms-settings:dateandtime") == Page::time);
+    CHECK(page_for(L"ms-settings:regionlanguage") == Page::time);
+    CHECK(page_for(L"ms-settings:regionlanguage-adddisplaylanguage") == Page::time);
+    CHECK(page_for(L"ms-settings:regionformatting") == Page::time);
+    CHECK(page_for(L"language") == Page::time);
+}
+
+TEST_CASE("only the known jobs run with administrator rights") {
+    for (const ClockJob job : {ClockJob::auto_on, ClockJob::auto_off, ClockJob::zone_on, ClockJob::zone_off, ClockJob::sync}) {
+        CHECK(clock_job_from(L"--clock " + std::wstring(clock_job_name(job))) == job);
+    }
+    CHECK_FALSE(clock_job_from(L"--clock"));
+    CHECK_FALSE(clock_job_from(L"--clock "));
+    CHECK_FALSE(clock_job_from(L"--clock sync now"));
+    CHECK_FALSE(clock_job_from(L"sync"));
+}
+
+TEST_CASE("the clock is set from the internet unless the time service says no") {
+    CHECK(clock_is_automatic(L"NTP"));
+    CHECK(clock_is_automatic(L"NT5DS"));
+    CHECK_FALSE(clock_is_automatic(L"NoSync"));
+    CHECK_FALSE(clock_is_automatic(L"nosync"));
+    CHECK_FALSE(clock_is_automatic(L""));
+}
+
+TEST_CASE("nothing but names gets into a PowerShell line") {
+    CHECK(valid_tag(L"en-AU"));
+    CHECK(valid_tag(L"ca-ES-valencia"));
+    CHECK_FALSE(valid_tag(L""));
+    CHECK_FALSE(valid_tag(L"de-DE_phoneb"));
+    CHECK_FALSE(valid_tag(L"en'; exit; '"));
+    CHECK_FALSE(valid_tag(L"en\"AU"));
+    CHECK(valid_keyboard(L"0409:00000409"));
+    CHECK(valid_keyboard(L"0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}"));
+    CHECK_FALSE(valid_keyboard(L"0409:0000040"));
+    CHECK_FALSE(valid_keyboard(L"0409-00000409"));
+    CHECK_FALSE(valid_keyboard(L"0409:'000040'"));
+    CHECK_FALSE(valid_keyboard(L"0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}"));
+    CHECK(language_script(LanguageDeed::add, L"en'AU").empty());
+    CHECK(language_script(LanguageDeed::add_keyboard, L"en-AU").empty());
+    CHECK(format_script(L"'").empty());
+    CHECK(display_script(L"").empty());
+    const std::wstring script = language_script(LanguageDeed::add_keyboard, L"en-AU", L"0C09:00000409");
+    CHECK(script.find(L"'0C09:00000409'") != std::wstring::npos);
+    CHECK(script.find(L'"') == std::wstring::npos); // it goes to PowerShell between quotation marks
+}
+
+TEST_CASE("a long list is narrowed by the words typed") {
+    const std::vector<std::wstring> items = {L"French (France)", L"French (Canada)", L"T\u00FCrkiye"};
+    CHECK(wincpp::ui::matching(items, L"").size() == 3);
+    CHECK(wincpp::ui::matching(items, L"can fren") == std::vector<std::size_t>{1});
+    CHECK(wincpp::ui::matching(items, L"turk") == std::vector<std::size_t>{2});
+    CHECK(wincpp::ui::matching(items, L"xyz").empty());
 }

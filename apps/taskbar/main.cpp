@@ -1497,7 +1497,11 @@ void input_menu() {
     const UINT picked = choose(g.main, items, where.x, where.y);
     const HWND target = IsWindow(at.target) ? at.target : nullptr;
     if (picked == kSettings) {
-        ShellExecuteW(nullptr, L"open", L"ms-settings:regionlanguage", nullptr, nullptr, SW_SHOWNORMAL);
+        if (g.settings.empty()) {
+            ShellExecuteW(nullptr, L"open", L"ms-settings:regionlanguage", nullptr, nullptr, SW_SHOWNORMAL);
+        } else {
+            ShellExecuteW(nullptr, L"open", g.settings.c_str(), L"language", nullptr, SW_SHOWNORMAL); // its Time and language page
+        }
     } else if (picked == kNative || picked == kLatin) {
         tb::inputs::set_native(target, picked == kNative);
     } else if (picked >= 1 && picked <= methods.size()) {
@@ -1525,9 +1529,11 @@ void side_click(const tb::SideHit& at, bool right) {
         : at.side == tb::Side::clock ? L"ms-settings:dateandtime"
         : nullptr;
     if (page != nullptr) {
-        // our Settings reads Windows' addresses and has these pages; it has none for the date and time
-        if (!g.settings.empty() && at.side != tb::Side::clock) {
+        // our Settings reads Windows' addresses and has these pages
+        if (!g.settings.empty()) {
             ShellExecuteW(nullptr, L"open", g.settings.c_str(), page, nullptr, SW_SHOWNORMAL);
+        } else if (at.side == tb::Side::clock) { // Windows' Settings shows only its splash where Explorer is not the shell
+            ShellExecuteW(nullptr, L"open", L"control.exe", L"timedate.cpl", nullptr, SW_SHOWNORMAL);
         } else {
             ShellExecuteW(nullptr, L"open", page, nullptr, nullptr, SW_SHOWNORMAL);
         }

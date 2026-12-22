@@ -32,17 +32,20 @@ View g;
 constexpr int kMargin = 16;
 constexpr int kWidest = 1000; // rows do not stretch over a wide window: the value would stand far from its name
 
-/// Where the rows run, left to right, in a view `width` physical pixels wide.
-std::pair<int, int> span_of(int width) {
-    const bool fluent = is_fluent(current_style());
-    const int left = px(fluent ? 24 : kMargin);
-    return {left, std::max(std::min(width - left, left + px(kWidest)), left)};
-}
-
 /// Physical pixels back to logical ones.
 int logical(int physical) {
     const int one = px(1000);
     return one > 0 ? physical * 1000 / one : physical;
+}
+
+/// Where the rows run, left to right, in a view `width` physical pixels wide.
+std::pair<int, int> span_of(int width) {
+    if (is_fluent(current_style())) {
+        const auto [first, last] = cards_span(logical(width));
+        return {px(first), px(last)};
+    }
+    const int left = px(kMargin);
+    return {left, std::max(std::min(width - left, left + px(kWidest)), left)};
 }
 
 int view_height(HWND h) {
@@ -81,7 +84,7 @@ void bar_to(HWND h, int y) {
 RECT row_rect(HWND h, std::size_t index) {
     const int top = kMargin / 2 - g.scroll + row_top(g.rows, index);
     const auto [left, right] = span_of(static_cast<int>(client(h).cx));
-    return {left, px(top), right, px(top + row_height(g.rows[index].kind))};
+    return {left, px(top), right, px(top + row_height(g.rows[index]))};
 }
 
 /// Where a slider row's track runs, left to right.
@@ -144,12 +147,28 @@ void draw_switch(HDC dc, const RECT& r, bool on, bool enabled) {
     round_rect(dc, {x, r.top + px(3), x + d, r.top + px(3) + d}, d, on ? ink_on(p.accent) : p.bg);
 }
 
+/// A card, or its part when it is one with its neighbours: those share their edges, with a line between them.
+void draw_card(HDC dc, const RECT& r, const Row& row, int radius, Colour back, Colour border) {
+    if (!row.joins_above && !row.joins_below) {
+        round_rect(dc, r, radius, back, border);
+        return;
+    }
+    const int saved = SaveDC(dc);
+    IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
+    // drawn higher than it is: the corners at a shared edge fall outside
+    round_rect(dc, {r.left, r.top - (row.joins_above ? radius * 2 : 0), r.right, r.bottom + (row.joins_below ? radius * 2 : 0)}, radius, back, border);
+    RestoreDC(dc, saved);
+    if (row.joins_above) {
+        fill(dc, {r.left, r.top, r.right, r.top + 1}, border);
+    }
+}
+
 void paint(HWND h, HDC dc, const RECT& area) {
     const Palette& p = palette();
     fill(dc, area, p.bg);
     const bool fluent = is_fluent(current_style());
-    const wil::unique_hfont plain = make_font(font_face(current_style()), 10), strong = make_font(font_face(current_style()), fluent ? 10 : 11, FW_SEMIBOLD);
-    const wil::unique_hfont title = make_font(font_face(current_style()), 20, FW_SEMIBOLD);
+    const wil::unique_hfont plain = make_font(font_face(current_style()), 10), small = make_font(font_face(current_style()), 9), strong = make_font(font_face(current_style()), fluent ? 10 : 11, FW_SEMIBOLD);
+    const wil::unique_hfont title = make_font(font_face(current_style()), 21, FW_SEMIBOLD);
     const auto [span_left, span_right] = span_of(area.right - area.left);
     const int left = area.left + span_left, right = area.left + span_right;
     const int radius = px(card_radius(current_style()) * 2); // GDI counts the corner's whole width
@@ -157,7 +176,7 @@ void paint(HWND h, HDC dc, const RECT& area) {
     int top = kMargin / 2 - g.scroll; // logical
     for (std::size_t i = 0; i < g.rows.size(); ++i) {
         const Row& row = g.rows[i];
-        const int height = row_height(row.kind);
+        const int height = row_height(row);
         const RECT r = {left, px(top), right, px(top + height)};
         top += height + 4 + row.below;
         if (r.bottom < area.top || r.top > area.bottom) {
@@ -176,7 +195,7 @@ void paint(HWND h, HDC dc, const RECT& area) {
         const bool hot = clickable(row) && (g.hover == i || g.focus == i);
         const bool picked = g.focus == i && GetFocus() == h;
         if (fluent) {
-            round_rect(dc, r, radius, hot ? p.active : p.hover, picked ? p.accent : p.line);
+            draw_card(dc, r, row, radius, hot ? p.active : p.hover, picked ? p.accent : p.line);
         } else {
             round_rect(dc, r, radius, hot ? p.hover : mix(p.bg, p.hover, 0.45F), picked ? std::optional<Colour>(p.accent) : std::nullopt);
         }
@@ -189,13 +208,23 @@ void paint(HWND h, HDC dc, const RECT& area) {
             if (row.icon != nullptr) {
                 DrawIconEx(dc, r.left + side, y, static_cast<HICON>(row.icon), size, size, 0, nullptr, DI_NORMAL);
             } else {
-                glyph(dc, std::wstring_view(&row.picture, 1), {r.left + side, y, r.left + side + size, y + size}, p.dim, 11);
+                glyph(dc, std::wstring_view(&row.picture, 1), {r.left + side, y, r.left + side + size, y + size}, !fluent || !row.enabled ? p.dim : p.text, fluent ? 13 : 11);
             }
-            named.left += size + px(12);
+            named.left += size + px(fluent ? 16 : 12);
         }
+        const auto name_it = [&](int name_right) {
+            if (row.hint.empty()) {
+                label(dc, row.label, {named.left + side, r.top, name_right, r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+                return;
+            }
+            const int middle = (r.top + r.bottom) / 2;
+            label(dc, row.label, {named.left + side, middle - px(20), name_right, middle}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            const auto before = wil::SelectObject(dc, small.get());
+            label(dc, row.hint, {named.left + side, middle, name_right, middle + px(18)}, p.dim, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        };
         if (row.kind == RowKind::slider) {
             draw_slider(dc, r, row);
-            label(dc, row.label, {r.left + side, r.top, track_of(r).first - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            name_it(track_of(r).first - px(10));
             continue;
         }
         std::wstring_view value = row.value;
@@ -206,12 +235,20 @@ void paint(HWND h, HDC dc, const RECT& area) {
             if (fluent && value.empty()) {
                 value = t(row.on ? Text::ui_on : Text::ui_off); // Windows 11 says it in words beside the switch
             }
+        } else if (row.kind == RowKind::choice && row.combo) { // a box with an arrow: a list opens under the pointer
+            const int width = std::min(text_width(dc, value) + px(50), static_cast<int>(r.right - r.left) / 2), middle = (r.top + r.bottom) / 2;
+            const RECT box = {r.right - side - width, middle - px(16), r.right - side, middle + px(16)};
+            round_rect(dc, box, px(8), mix(p.hover, p.text, !row.enabled ? 0.02F : hot ? 0.1F : 0.06F), mix(p.hover, p.text, 0.12F));
+            label(dc, value, {box.left + px(12), box.top, box.right - px(34), box.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            glyph(dc, L"\xE70D", {box.right - px(32), box.top, box.right - px(8), box.bottom}, p.dim, 8);
+            name_it(box.left - px(12));
+            continue;
         } else if (row.kind == RowKind::choice) {
             glyph(dc, L"\xE76C", {r.right - side - px(16), r.top, r.right - side + px(4), r.bottom}, p.dim, 8); // a small arrow: more behind the click
             value_right = r.right - side - px(20);
         } else if (row.kind == RowKind::action && !row.verb.empty()) { // a button says what the click does
             const int width = text_width(dc, row.verb) + px(28), middle = (r.top + r.bottom) / 2;
-            const RECT button = {r.right - px(10) - width, middle - px(14), r.right - px(10), middle + px(14)};
+            const RECT button = {r.right - (fluent ? side : px(10)) - width, middle - px(fluent ? 16 : 14), r.right - (fluent ? side : px(10)), middle + px(fluent ? 16 : 14)};
             round_rect(dc, button, fluent ? px(8) : radius, mix(p.hover, p.text, !row.enabled ? 0.02F : hot ? 0.16F : 0.08F), mix(p.hover, p.text, row.enabled ? 0.2F : 0.08F));
             label(dc, row.verb, button, ink, DT_CENTER | DT_VCENTER);
             value_right = button.left - px(12);
@@ -226,7 +263,7 @@ void paint(HWND h, HDC dc, const RECT& area) {
         }
         const int value_width = std::min(text_width(dc, value) + px(4), static_cast<int>(r.right - r.left) * 6 / 10);
         label(dc, value, {value_right - value_width, r.top, value_right, r.bottom}, row.kind == RowKind::toggle && fluent ? ink : p.dim, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
-        label(dc, row.label, {named.left + side, r.top, value_right - value_width - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        name_it(value_right - value_width - px(10));
     }
     if (const Knob knob = bar_knob(h); knob.length > 0) { // thin until the pointer comes near
         const bool wide = g.bar_hot || g.bar_drag.has_value();
@@ -248,7 +285,7 @@ void click(HWND h, std::size_t index) {
 
 /// Scrolls so that the row picked with the keys is on screen.
 void reveal(HWND h, std::size_t index) {
-    const int top = row_top(g.rows, index), bottom = top + row_height(g.rows[index].kind);
+    const int top = row_top(g.rows, index), bottom = top + row_height(g.rows[index]);
     if (top < g.scroll) {
         g.scroll = top;
     } else if (bottom > g.scroll + view_height(h)) {

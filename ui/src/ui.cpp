@@ -176,6 +176,10 @@ void set_glyph(HWND button, wchar_t glyph) {
     SetPropW(button, L"wincpp-glyph", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(glyph)));
 }
 
+void set_glyph_colour(HWND button, Colour colour) {
+    SetPropW(button, L"wincpp-glyph-colour", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(colour | 0x1000000U))); // the bit tells black from none
+}
+
 int command_width(HWND button) {
     const std::wstring caption = text(button);
     const bool picture = GetPropW(button, L"wincpp-glyph") != nullptr;

@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <wincpp/history.h>
@@ -33,15 +34,20 @@ struct Row {
     wchar_t picture = 0;  // where there is no icon: a glyph of the icon font in its place
     std::optional<float> fill{}; // info: how full something is, 0..1, drawn as a bar
     bool title = false;   // header: the page's name, written large
-    int below = 0;        // room under it before the next row, logical pixels
+    int below = 0;        // room under it before the next row, logical pixels; less than nothing closes the gap
+    // set by as_cards(), for the Windows 11 styles
+    std::wstring hint{};  // a line of explanation under the name
+    bool combo = false;   // choice: the click opens a list, so the value is drawn as a drop-down box
+    int height = 0;       // logical pixels; 0: what its kind has
+    bool joins_above = false, joins_below = false; // one card with its neighbour, a line between them
 };
 
 inline bool clickable(const Row& row) noexcept {
     return row.enabled && row.id != 0 && (row.kind == RowKind::toggle || row.kind == RowKind::choice || row.kind == RowKind::action || row.kind == RowKind::slider);
 }
 
-enum class Page { display, sound, network, wifi, bluetooth, power, personalization, taskbar, menu, apps, startup, update, security, about };
-inline constexpr Page kPages[] = {Page::display, Page::sound, Page::network, Page::wifi, Page::bluetooth, Page::power, Page::personalization, Page::taskbar, Page::menu, Page::apps, Page::startup, Page::update, Page::security, Page::about};
+enum class Page { display, sound, network, wifi, bluetooth, power, personalization, taskbar, menu, apps, startup, time, update, security, about };
+inline constexpr Page kPages[] = {Page::display, Page::sound, Page::network, Page::wifi, Page::bluetooth, Page::power, Page::personalization, Page::taskbar, Page::menu, Page::apps, Page::startup, Page::time, Page::update, Page::security, Page::about};
 
 /// The page a command-line argument means: a page's name ("apps") or one of Windows' ms-settings: addresses.
 /// Anything unknown, and nothing at all, is the Personalization page.
@@ -101,7 +107,12 @@ bool temp_file_is_old(std::uint64_t written, std::uint64_t now) noexcept;
 
 // ---- layout, in logical pixels ----
 
-int row_height(RowKind kind) noexcept;
+int row_height(const Row& row) noexcept;
+/// The rows as Windows 11 lays them out: high cards with the detail of an action or a found place under its name,
+/// and facts that follow each other joined into one card.
+std::vector<Row> as_cards(std::vector<Row> rows);
+/// Where the cards run in a view that wide: at most 1000 wide, in its middle. Left edge and right edge.
+std::pair<int, int> cards_span(int width) noexcept;
 /// The height of all rows together.
 int content_height(std::span<const Row> rows) noexcept;
 /// The rows with the page's name as their first header, for the styles that write it large: put before the

@@ -128,6 +128,100 @@ std::vector<std::size_t> visible(std::span<const Entry> entries, bool show_hidde
     return out;
 }
 
+namespace {
+
+constexpr std::pair<View, std::string_view> kViewNames[] = {{View::huge, "huge"}, {View::large, "large"}, {View::medium, "medium"}, {View::small_icons, "small"}, {View::list, "list"}, {View::details, "details"}};
+constexpr std::pair<SortBy, std::string_view> kSortNames[] = {{SortBy::name, "name"}, {SortBy::date, "date"}, {SortBy::type, "type"}, {SortBy::size, "size"}};
+
+} // namespace
+
+std::string_view view_name(View view) noexcept {
+    for (const auto& [known, name] : kViewNames) {
+        if (known == view) {
+            return name;
+        }
+    }
+    return {};
+}
+
+View view_from(std::string_view name) noexcept {
+    for (const auto& [view, known] : kViewNames) {
+        if (known == name) {
+            return view;
+        }
+    }
+    return View::details;
+}
+
+int picture_size(View view) noexcept {
+    switch (view) {
+    case View::huge: return 256;
+    case View::large: return 96;
+    case View::medium: return 48;
+    default: return 16;
+    }
+}
+
+View stepped(View view, bool larger) noexcept {
+    const auto at = static_cast<std::size_t>(view);
+    return larger ? kViews[at == 0 ? 0 : at - 1] : kViews[std::min(at + 1, std::size(kViews) - 1)];
+}
+
+std::string_view sort_name(SortBy by) noexcept {
+    for (const auto& [known, name] : kSortNames) {
+        if (known == by) {
+            return name;
+        }
+    }
+    return {};
+}
+
+SortBy sort_from(std::string_view name) noexcept {
+    for (const auto& [by, known] : kSortNames) {
+        if (known == name) {
+            return by;
+        }
+    }
+    return SortBy::name;
+}
+
+std::vector<SortBy> columns_from(std::string_view names) {
+    std::vector<SortBy> out = {SortBy::name};
+    const std::string all = "," + std::string(names) + ",";
+    for (const auto& [by, known] : kSortNames) {
+        if (by != SortBy::name && all.find("," + std::string(known) + ",") != std::string::npos) {
+            out.push_back(by);
+        }
+    }
+    return out;
+}
+
+std::string column_names(std::span<const SortBy> columns) {
+    std::string out;
+    for (const SortBy by : columns) {
+        if (by != SortBy::name) {
+            out += (out.empty() ? "" : ",") + std::string(sort_name(by));
+        }
+    }
+    return out;
+}
+
+std::size_t icon_step(std::size_t from, std::ptrdiff_t by, std::size_t count) noexcept {
+    const auto to = static_cast<std::ptrdiff_t>(from) + by;
+    return to >= 0 && to < static_cast<std::ptrdiff_t>(count) ? static_cast<std::size_t>(to) : from;
+}
+
+std::optional<std::size_t> starts_with(std::span<const std::wstring_view> names, std::wstring_view typed, std::size_t from) {
+    const std::wstring wanted = lower(typed);
+    for (std::size_t i = 0; i < names.size() && !wanted.empty(); ++i) {
+        const std::size_t at = (from + i) % names.size();
+        if (lower(names[at].substr(0, wanted.size())) == wanted) {
+            return at;
+        }
+    }
+    return std::nullopt;
+}
+
 std::wstring extension_of(std::wstring_view name) {
     const std::size_t dot = name.rfind(L'.');
     if (dot == std::wstring_view::npos || dot == 0 || dot + 1 == name.size()) {

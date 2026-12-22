@@ -46,6 +46,9 @@ void set_hot(HWND list, int row) {
             SendMessageW(list, LVM_REDRAWITEMS, static_cast<WPARAM>(changed), static_cast<LPARAM>(changed));
         }
     }
+    if ((GetWindowLongPtrW(list, GWL_STYLE) & LVS_TYPEMASK) != LVS_REPORT) {
+        InvalidateRect(list, nullptr, FALSE); // the mark of an icon is larger than what the list takes for the icon
+    }
 }
 
 /// Under its last row the list draws a line at every column's end (the theme of Explorer does that). The room there
@@ -117,19 +120,7 @@ void draw_row(const DRAWITEMSTRUCT& d) {
     const Colour ground = back == CLR_NONE ? p.bg : back;
     const RECT row = d.rcItem;
     fill(d.hDC, row, ground);
-    const bool chosen = (d.itemState & ODS_SELECTED) != 0, focused = GetFocus() == list;
-    if (chosen) {
-        if (fluent) {
-            const RECT mark{row.left + px(4), row.top + 1, row.right - px(4), row.bottom - 1};
-            round_rect(d.hDC, mark, px(8), mix(ground, p.text, focused ? 0.1F : 0.06F));
-            const int middle = (row.top + row.bottom) / 2;
-            round_rect(d.hDC, RECT{mark.left, middle - px(8), mark.left + px(3), middle + px(8)}, px(3), p.accent);
-        } else {
-            fill(d.hDC, row, focused ? p.active : p.hover);
-        }
-    } else if (fluent && hot_row(list) == static_cast<int>(d.itemID)) {
-        round_rect(d.hDC, RECT{row.left + px(4), row.top + 1, row.right - px(4), row.bottom - 1}, px(8), mix(ground, p.text, 0.045F));
-    }
+    list_mark(d.hDC, list, static_cast<int>(d.itemID), fluent ? RECT{row.left + px(4), row.top + 1, row.right - px(4), row.bottom - 1} : row, (d.itemState & ODS_SELECTED) != 0, true);
     const auto text_colour = static_cast<Colour>(SendMessageW(list, LVM_GETTEXTCOLOR, 0, 0));
     const HGDIOBJ before = SelectObject(d.hDC, reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0)));
     const HWND header = reinterpret_cast<HWND>(SendMessageW(list, LVM_GETHEADER, 0, 0));
@@ -210,6 +201,24 @@ HWND make_list(HWND parent, UINT id, std::span<const Column> columns, DWORD extr
 }
 
 } // namespace
+
+void list_mark(HDC dc, HWND list, int item, const RECT& where, bool chosen, bool bar) {
+    const Palette& p = palette();
+    const bool fluent = is_fluent(current_style()), focused = GetFocus() == list;
+    const auto back = static_cast<Colour>(SendMessageW(list, LVM_GETBKCOLOR, 0, 0));
+    const Colour ground = back == CLR_NONE ? p.bg : back;
+    if (chosen && !fluent) {
+        fill(dc, where, focused ? p.active : p.hover);
+    } else if (chosen) {
+        round_rect(dc, where, px(8), mix(ground, p.text, focused ? 0.1F : 0.06F));
+        if (bar) {
+            const int middle = (where.top + where.bottom) / 2;
+            round_rect(dc, RECT{where.left, middle - px(8), where.left + px(3), middle + px(8)}, px(3), p.accent);
+        }
+    } else if (fluent && hot_row(list) == item) {
+        round_rect(dc, where, px(8), mix(ground, p.text, 0.045F));
+    }
+}
 
 HWND list(HWND parent, UINT id, std::span<const Column> columns) {
     return make_list(parent, id, columns, 0);

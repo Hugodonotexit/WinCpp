@@ -93,6 +93,8 @@ enum class Kind { normal = 0, tab = 1, flat = 2, flat_strip = 3, accent = 4, pag
 void set_kind(HWND button, Kind kind);
 /// A picture of the icon font before the button's text (nav buttons show it).
 void set_glyph(HWND button, wchar_t glyph);
+/// A colour of its own for that picture, on a nav button in the Windows 11 styles.
+void set_glyph_colour(HWND button, Colour colour);
 /// How wide a command button wants to be: its picture, its name and the room around them.
 int command_width(HWND button);
 /// A line of help that shows when the pointer rests on the control.
@@ -149,6 +151,9 @@ void set_row_count(HWND list, std::size_t rows);
 /// The sort arrow in the header of `column`; no arrow anywhere else.
 void show_sort(HWND list, int column, bool descending);
 void add_row(HWND list, std::span<const std::wstring> cells);
+/// The mark behind a row or an icon of a list: chosen, or under the pointer in the Windows 11 look. `bar` puts the
+/// short line of the accent colour at its start.
+void list_mark(HDC dc, HWND list, int item, const RECT& where, bool chosen, bool bar);
 void clear_list(HWND list);
 std::optional<std::size_t> selected_row(HWND list);
 void select_row(HWND list, std::size_t row);
@@ -171,6 +176,11 @@ std::optional<std::filesystem::path> open_file(HWND owner, std::wstring_view fil
 std::optional<std::filesystem::path> save_file(HWND owner, const std::filesystem::path& initial, std::wstring_view filter);
 /// A modal one-line input box. No value when cancelled.
 std::optional<std::wstring> prompt(HWND owner, std::wstring_view title, std::wstring_view initial);
+/// Which items hold every typed word, in any case and with or without accents, in their own order.
+std::vector<std::size_t> matching(std::span<const std::wstring> items, std::wstring_view typed);
+/// A list too long for pick(): a modal dialog with the list and a box that narrows it to what is typed. The value
+/// is the index picked, nothing when cancelled.
+std::optional<std::size_t> pick_from_list(HWND owner, std::wstring_view title, std::span<const std::wstring> items, std::optional<std::size_t> current);
 /// One line of a form.
 struct Field {
     enum class Kind { text, secret, choice } kind = Kind::text;
