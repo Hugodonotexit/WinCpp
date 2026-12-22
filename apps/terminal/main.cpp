@@ -30,12 +30,15 @@ constexpr wchar_t kClass[] = L"WinCppTerminal";
 constexpr UINT kOutput = WM_APP + 1;
 constexpr UINT kPowerShell = 100, kCmd = 101, kClear = 102;
 constexpr UINT kCopy = 103, kPaste = 104, kSelectAll = 105, kClearOutput = 106;
+constexpr UINT kFindNext = 108;
 constexpr UINT_PTR kInputSubclass = 1;
 constexpr int kStrip = 42, kInputHeight = 38, kStatus = 24;
 
 struct State {
     HWND main = nullptr, output_view = nullptr, input_view = nullptr, status = nullptr;
     HWND powershell = nullptr, cmd = nullptr, clear = nullptr;
+    HWND search_view = nullptr, find_next_button = nullptr;
+    bool search_visible = false;
     HPCON pseudo = nullptr;
     wil::unique_handle input, output, process, process_thread, job;
     std::jthread reader;
@@ -440,6 +443,42 @@ void persist_history() {
     MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
+void find_next() {
+    if (g.search_view == nullptr || g.output_view == nullptr) return;
+    const int length = GetWindowTextLengthW(g.search_view);
+    if (length <= 0) return;
+    std::wstring query(static_cast<std::size_t>(length) + 1, L'\0');
+    GetWindowTextW(g.search_view, query.data(), length + 1);
+    query.resize(static_cast<std::size_t>(length));
+    CHARRANGE selection{};
+    SendMessageW(g.output_view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    FINDTEXTEXW find{};
+    find.chrg.cpMin = selection.cpMax;
+    find.chrg.cpMax = -1;
+    find.lpstrText = query.data();
+    LRESULT result = SendMessageW(g.output_view, EM_FINDTEXTEXW, FR_DOWN, reinterpret_cast<LPARAM>(&find));
+    if (result < 0) {
+        find.chrg.cpMin = 0;
+        find.chrg.cpMax = selection.cpMin;
+        result = SendMessageW(g.output_view, EM_FINDTEXTEXW, FR_DOWN, reinterpret_cast<LPARAM>(&find));
+    }
+    if (result >= 0) {
+        SendMessageW(g.output_view, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&find.chrgText));
+        SendMessageW(g.output_view, EM_SCROLLCARET, 0, 0);
+        SetFocus(g.search_view);
+    } else SetWindowTextW(g.status, L"No matching text");
+}
+
+void show_find() {
+    if (g.search_view == nullptr) return;
+    g.search_visible = true;
+    ShowWindow(g.search_view, SW_SHOW);
+    ShowWindow(g.find_next_button, SW_SHOW);
+    layout();
+    SetFocus(g.search_view);
+    SendMessageW(g.search_view, EM_SETSEL, 0, -1);
+}
+
 void show_context_menu(HWND target, LPARAM position) {
     POINT point{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
     if (point.x == -1 && point.y == -1) {
@@ -509,6 +548,10 @@ LRESULT CALLBACK input_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR
             g.reverse_active = false;
             return 0;
         }
+        if (wp == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+            show_find();
+            return 0;
+        }
         if (wp == 'R' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
             reverse_search();
             return 0;
@@ -555,6 +598,12 @@ void layout() {
     place(g.powershell, px(10), px(6), px(116), strip - px(12));
     place(g.cmd, px(132), px(6), px(72), strip - px(12));
     place(g.clear, px(210), px(6), px(72), strip - px(12));
+    if (g.search_view != nullptr) {
+        place(g.search_view, px(300), px(7), px(210), strip - px(14));
+        place(g.find_next_button, px(516), px(6), px(76), strip - px(12));
+        ShowWindow(g.search_view, g.search_visible ? SW_SHOW : SW_HIDE);
+        ShowWindow(g.find_next_button, g.search_visible ? SW_SHOW : SW_HIDE);
+    }
     place(g.output_view, px(10), strip, size.cx - px(20), size.cy - strip - input - status - px(6));
     place(g.input_view, px(10), size.cy - input - status, size.cx - px(20), input - px(4));
     place(g.status, px(10), size.cy - status, size.cx - px(20), status);
@@ -565,12 +614,29 @@ void layout() {
     }
 }
 
+LRESULT CALLBACK search_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (message == WM_KEYDOWN && wp == VK_RETURN) { find_next(); return 0; }
+    if (message == WM_KEYDOWN && wp == VK_ESCAPE) {
+        g.search_visible = false;
+        ShowWindow(g.search_view, SW_HIDE);
+        ShowWindow(g.find_next_button, SW_HIDE);
+        layout();
+        SetFocus(g.input_view);
+        return 0;
+    }
+    return DefSubclassProc(h, message, wp, lp);
+}
+
 LRESULT CALLBACK output_proc(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (message == WM_CONTEXTMENU) {
         show_context_menu(h, lp);
         return 0;
     }
     if (message == WM_KEYDOWN) {
+        if (wp == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+            show_find();
+            return 0;
+        }
         if (wp == 'A' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
             SendMessageW(h, EM_SETSEL, 0, -1);
             return 0;
@@ -608,6 +674,8 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             start_shell(false);
         } else if (LOWORD(wp) == kCmd) {
             start_shell(true);
+        } else if (LOWORD(wp) == kFindNext) {
+            find_next();
         } else if (LOWORD(wp) == kClear || LOWORD(wp) == kClearOutput) {
             SendMessageW(g.output_view, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
             SetFocus(g.input_view);
@@ -635,6 +703,7 @@ LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         RemoveWindowSubclass(g.input_view, input_proc, kInputSubclass);
         RemoveWindowSubclass(g.output_view, output_proc, kInputSubclass);
+        RemoveWindowSubclass(g.search_view, search_proc, kInputSubclass);
         PostQuitMessage(0);
         return 0;
     default:
@@ -656,6 +725,8 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     g.powershell = ctl(g.main, L"BUTTON", t(Text::terminal_power_shell), WS_TABSTOP, 0, kPowerShell);
     g.cmd = ctl(g.main, L"BUTTON", t(Text::terminal_cmd), WS_TABSTOP, 0, kCmd);
     g.clear = ctl(g.main, L"BUTTON", t(Text::terminal_clear), WS_TABSTOP, 0, kClear);
+    g.search_view = ctl(g.main, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 4);
+    g.find_next_button = ctl(g.main, L"BUTTON", L"Find next", WS_TABSTOP, 0, kFindNext);
     if (g.output_view == nullptr || g.input_view == nullptr || g.status == nullptr) {
         return 1;
     }
@@ -684,6 +755,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR command_line,
     SendMessageW(g.output_view, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
     SetWindowSubclass(g.input_view, input_proc, kInputSubclass, 0);
     SetWindowSubclass(g.output_view, output_proc, kInputSubclass, 0);
+    SetWindowSubclass(g.search_view, search_proc, kInputSubclass, 0);
     load_history();
     layout();
     ShowWindow(g.main, SW_SHOW);
