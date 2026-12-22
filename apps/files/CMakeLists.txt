@@ -17,7 +17,7 @@ target_link_libraries(wincpp-files-ops PUBLIC wincpp-common PRIVATE wincpp-ui sh
 
 # The ZIP writer: files are compressed on every core at once.
 find_package(ZLIB REQUIRED)
-add_library(wincpp-files-zip STATIC zipfile.cpp)
+add_library(wincpp-files-zip STATIC zipfile.cpp zipextract.cpp)
 wincpp_target_defaults(wincpp-files-zip)
 target_include_directories(wincpp-files-zip PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(wincpp-files-zip PUBLIC wincpp-common PRIVATE ZLIB::ZLIB)
