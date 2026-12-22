@@ -688,8 +688,6 @@ set_sec_definitions = Virus definitions
 set_sec_ok = OK
 set_sec_attention = needs attention
 set_sec_unknown = unknown
-set_sec_on = on
-set_sec_off = off
 set_sec_none = none
 set_sec_actions = Actions
 set_sec_quick = Quick scan
@@ -1214,3 +1212,33 @@ fm_pick_title = Choose a program: open it to pick it
 # The installer: everything and the clean-up
 setup_all = Everything, with the Windows clean-up
 setup_all_about = Like the one above, and the two clean-up programs too. Installing them cleans nothing yet: wincpp-debloat turns telemetry, ads and background services off and back on, wincpp-purge removes bundled Store apps for good, each only when you run it.
+
+# Settings: search, startup apps, buttons, taskbar and WinCpp itself
+set_search = Find a setting
+set_found = Results
+set_found_none = Nothing found for '{0}'
+set_startup = Startup apps
+set_home_startup = What starts when you sign in
+set_startup_user = Your account
+set_startup_all = All users
+set_startup_none = Nothing starts by itself
+set_startup_admin = '{0}' starts for every user of this PC, so changing it needs administrator rights. Start Settings again as administrator?
+set_do_scan = Scan
+set_do_empty = Empty
+set_do_delete = Delete
+set_do_open = Open
+set_do_check = Check
+set_do_install = Install
+set_do_search = Search
+set_do_update = Update
+set_do_uninstall = Uninstall
+set_tb_left = Icons at the left edge (full-width bar)
+set_tb_aside = The floating dock hides when a window lies under it
+set_tb_seconds = Seconds in the clock
+set_tb_tint = Tint of the glass
+set_about_update = WinCpp updates
+set_about_newer = {0} is available
+
+# Settings: the names of the styles
+set_style_dark = Windows 11 (dark)
+set_style_light = Windows 11 (light)

@@ -684,8 +684,6 @@ set_sec_definitions = ウイルス定義
 set_sec_ok = OK
 set_sec_attention = 要確認
 set_sec_unknown = 不明
-set_sec_on = オン
-set_sec_off = オフ
 set_sec_none = なし
 set_sec_actions = 操作
 set_sec_quick = クイック スキャン
@@ -1210,3 +1208,33 @@ fm_pick_title = プログラムを選択: 開くと選ばれます
 # The installer: everything and the clean-up
 setup_all = すべて (Windows のクリーンアップを含む)
 setup_all_about = 上の選択肢に加えて、2 つのクリーンアップ プログラムもインストールします。インストールしただけでは何も整理されません: wincpp-debloat はテレメトリ、広告、バックグラウンド サービスをオフにし、元に戻すこともできます。wincpp-purge は同梱の Store アプリを完全に削除します。どちらも実行したときだけ動作します。
+
+# Settings: search, startup apps, buttons, taskbar and WinCpp itself
+set_search = 設定の検索
+set_found = 検索結果
+set_found_none = '{0}' に一致する設定はありません
+set_startup = スタートアップ アプリ
+set_home_startup = サインイン時に起動するもの
+set_startup_user = このアカウント
+set_startup_all = すべてのユーザー
+set_startup_none = 自動で起動するものはありません
+set_startup_admin = '{0}' はこの PC のすべてのユーザーで起動するため、変更には管理者権限が必要です。設定を管理者として起動し直しますか?
+set_do_scan = スキャン
+set_do_empty = 空にする
+set_do_delete = 削除
+set_do_open = 開く
+set_do_check = 確認
+set_do_install = インストール
+set_do_search = 検索
+set_do_update = 更新
+set_do_uninstall = アンインストール
+set_tb_left = アイコンを左端に置く (全幅のバー)
+set_tb_aside = ウィンドウが重なるとフローティング ドックを隠す
+set_tb_seconds = 時計に秒を表示
+set_tb_tint = ガラスの濃さ
+set_about_update = WinCpp の更新
+set_about_newer = {0} が利用できます
+
+# Settings: the names of the styles
+set_style_dark = Windows 11 (ダーク)
+set_style_light = Windows 11 (ライト)

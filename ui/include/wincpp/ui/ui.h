@@ -47,6 +47,7 @@ struct Key {
     bool ctrl;
     WORD vk;
     UINT command;
+    bool alt = false; // with Alt held, and without Ctrl
 };
 /// Themes and shows the window and pumps messages until it is closed. The value is the exit code.
 int run(HWND main, std::span<const Key> keys = {});

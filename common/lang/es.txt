@@ -684,8 +684,6 @@ set_sec_definitions = Definiciones de virus
 set_sec_ok = correcto
 set_sec_attention = requiere atención
 set_sec_unknown = desconocido
-set_sec_on = activado
-set_sec_off = desactivado
 set_sec_none = ninguno
 set_sec_actions = Acciones
 set_sec_quick = Examen rápido
@@ -1210,3 +1208,33 @@ fm_pick_title = Elija un programa: ábralo para elegirlo
 # The installer: everything and the clean-up
 setup_all = Todo, con la limpieza de Windows
 setup_all_about = Como la opción de arriba, y además los dos programas de limpieza. Instalarlos todavía no limpia nada: wincpp-debloat apaga y vuelve a encender la telemetría, los anuncios y los servicios en segundo plano, wincpp-purge quita para siempre las aplicaciones de la Store incluidas, cada uno solo cuando lo ejecuta.
+
+# Settings: search, startup apps, buttons, taskbar and WinCpp itself
+set_search = Buscar un ajuste
+set_found = Resultados
+set_found_none = No se encontró nada para '{0}'
+set_startup = Aplicaciones de inicio
+set_home_startup = Lo que se inicia al iniciar sesión
+set_startup_user = Su cuenta
+set_startup_all = Todos los usuarios
+set_startup_none = Nada se inicia solo
+set_startup_admin = '{0}' se inicia para todos los usuarios de este PC; cambiarlo requiere derechos de administrador. ¿Abrir Configuración de nuevo como administrador?
+set_do_scan = Analizar
+set_do_empty = Vaciar
+set_do_delete = Eliminar
+set_do_open = Abrir
+set_do_check = Comprobar
+set_do_install = Instalar
+set_do_search = Buscar
+set_do_update = Actualizar
+set_do_uninstall = Desinstalar
+set_tb_left = Iconos en el borde izquierdo (barra de ancho completo)
+set_tb_aside = El dock flotante se oculta cuando hay una ventana debajo
+set_tb_seconds = Segundos en el reloj
+set_tb_tint = Tinte del cristal
+set_about_update = Actualizaciones de WinCpp
+set_about_newer = {0} está disponible
+
+# Settings: the names of the styles
+set_style_dark = Windows 11 (oscuro)
+set_style_light = Windows 11 (claro)

@@ -24,4 +24,7 @@ HWND create_rows_view(HWND parent);
 /// Shows these rows. `keep_place` leaves the scroll position and the picked row (the same page, new values).
 void set_rows(HWND view, std::vector<Row> rows, bool keep_place);
 
+/// Picks the row of that name, as the arrow keys would, and brings it on screen.
+void pick_row(HWND view, std::wstring_view name);
+
 } // namespace wincpp::settings

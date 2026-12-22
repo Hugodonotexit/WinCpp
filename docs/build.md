@@ -81,7 +81,7 @@ For one process, without touching the settings file:
 | `apps/player/` | `wincpp-player`: audio and video with the codecs Windows has, playlists, `.srt` subtitles |
 | `apps/disks/` | `wincpp-disks`: disks, partitions and volumes; never changes the system drive, and asks for the letter to be typed before it destroys anything |
 | `apps/taskmgr/` | `wincpp-taskmgr`: task manager; so far the Processes, Performance, App history, Startup, Users, Details, Services, Rules, "What is slow", "Worth a look" and Boost pages, and a tray icon. Boost (administrator only): the Game and Work profiles stop services and close programs and start them again, the memory cache is dropped now or by a watch task, unneeded shell processes are kept from starting, and the tweak groups of `wincpp-debloat` are switched. Everything is put back by "Turn off" and by uninstalling |
-| `apps/settings/` | `wincpp-settings`: settings, twelve pages |
+| `apps/settings/` | `wincpp-settings`: settings, fourteen pages and a search over them |
 | `apps/launcher/` | `wincpp-launcher`: the Alt+Space search card (programs, sums, files, `text:` inside files, `>` Run mode, history) and the Lua mods (`mods/README.md`) |
 | `apps/search/` | `wincpp-search`: file search by name and, with `text:`, inside files (plain text, Office, PDF); `--serve X:` runs the index server of a drive (MFT scan, then the change journal) |
 | `apps/purge/` | `wincpp-purge`: removes bundled Store apps and telemetry tasks for good (no undo, by design) |

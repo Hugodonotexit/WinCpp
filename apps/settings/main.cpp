@@ -5,7 +5,7 @@
 // rights), Security (state, Defender scans and definition updates, threat history), Sound (volume and
 // mute of the default speakers and microphone), Power and storage (battery, power plan, screen-off and sleep times,
 // drives, Recycle Bin, temporary files), Personalization (the WinCpp style and language, Windows' dark mode and
-// transparency), Right-click menu (the extensions programs add to Explorer's menu, switched off and on), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
+// transparency), Startup apps (what starts at a sign-in, switched as the task manager does), Right-click menu (the extensions programs add to Explorer's menu, switched off and on), Apps (installed programs and their uninstallers) and About. `page` is a page's name or one of
 // Windows' ms-settings: addresses.
 // Changed are only: the WinCpp settings file, the three HKCU numbers of the Personalization page, the volume and
 // mute of the two default devices, the active power plan and its two times, Windows' saved Wi-Fi profiles (one is
@@ -14,6 +14,7 @@
 // only: a program's own uninstaller, after a question.
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -23,17 +24,22 @@
 #include <wincpp/config.h>
 #include <wincpp/files.h>
 #include <wincpp/livewall.h>
+#include <wincpp/processes.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
 #include <wincpp/ui/look.h>
 #include <wincpp/ui/ui.h>
 
+#include <commctrl.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
 
 #include <wil/com.h>
 
 #include "audio.h"
+#include "autostart.h"
 #include "homeview.h"
 #include "hotspot.h"
 #include "btaudio.h"
@@ -49,26 +55,29 @@
 #include "setapps.h"
 #include "setmodel.h"
 #include "sysinfo.h"
+#include "update.h"
 #include "updates.h"
 #include "wifi.h"
 
 using namespace wincpp;
 using namespace wincpp::ui;
 namespace st = wincpp::settings;
+namespace tmg = wincpp::taskmgr;
 
 namespace {
 
-constexpr UINT kNavFirst = 10, kHomeButton = 9, kAppSearch = 8;
+constexpr UINT kNavFirst = 10, kHomeButton = 9, kAppSearch = 8, kBackButton = 7, kForwardButton = 6, kSearch = 5;
+constexpr UINT kGoBack = 30000, kGoForward = 30001, kGoSearch = 30002; // from the keys
 enum RowId : unsigned {
     kStyle = 1, kLanguage, kDarkApps, kDarkSystem, kTransparency,
-    kOutVolume, kOutMute, kInVolume, kInMute, kPlan, kScreenOff, kSleepAfter, kRecycle, kTemp,
+    kOutDevice, kOutVolume, kOutMute, kInDevice, kInVolume, kInMute, kPlan, kScreenOff, kSleepAfter, kRecycle, kTemp,
     kMonitor, kResolution, kRate, kOrientation, kScale, kHdr, kWifiScan,
     kWifiSwitch, kBtSwitch, kAirplane, kBtScan,
     kProxyOn, kProxyAddress, kProxyScript, kHotspotOn, kHotspotName, kHotspotPassword, kNight,
     kVideo, kVideoFit, kVideoPause, kVideoSpeed,
-    kTbDock, kTbGlass, kTbTray,
-    kUpdCheck, kUpdInstall, kUpdInstallPicked, kQuickScan, kFullScan, kDefinitions, kWindowsSecurity,
-    kMenuFirst = 200, kMenuLast = 299, kUpdOptionalFirst = 300, kUpdOptionalLast = 399,
+    kTbDock, kTbGlass, kTbTint, kTbLeft, kTbAside, kTbSeconds, kTbTray,
+    kUpdCheck, kUpdInstall, kUpdInstallPicked, kQuickScan, kFullScan, kDefinitions, kWindowsSecurity, kAboutCheck, kAboutGet,
+    kMenuFirst = 200, kMenuLast = 299, kUpdOptionalFirst = 300, kUpdOptionalLast = 399, kStartupFirst = 400, kStartupLast = 499,
     kWifiFirst = 500, kWifiLast = 899, kBtPairedFirst = 900, kBtPairedLast = 949, kBtNearFirst = 950, kBtNearLast = 999,
     kVpnFirst = 100, kVpnLast = 149,
     kAppFirst = 1000
@@ -78,6 +87,7 @@ constexpr UINT kHotspotDone = WM_APP + 35, kVpnDone = WM_APP + 36; // from their
 constexpr UINT kRadioDone = WM_APP + 32; // from the radio worker: the state was read again
 constexpr UINT kWifiEvent = WM_APP + 31; // see wifi_watch
 constexpr UINT kTempDone = WM_APP + 30; // from the worker: wParam says whether it deleted
+constexpr UINT kIconsDone = WM_APP + 37, kAboutDone = WM_APP + 38; // from their workers
 constexpr UINT_PTR kSoundTimer = 1, kRevertTimer = 2;
 constexpr UINT kRevertAfter = 15000; // ms: a mode that shows nothing must go away by itself
 constexpr UINT kStyleFirst = 2001, kLanguageFirst = 2101; // menu commands
@@ -116,17 +126,30 @@ struct TileInfo {
 };
 constexpr TileInfo kTileInfo[] = {{L"\xE7F4", Text::set_home_display}, {L"\xE767", Text::set_home_sound}, {L"\xE774", Text::set_home_network}, {L"\xE701", Text::set_home_wifi},
     {L"\xE702", Text::set_home_bluetooth}, {L"\xE7E8", Text::set_home_power}, {L"\xE771", Text::set_home_personalization}, {L"\xE90E", Text::set_home_taskbar}, {L"\xE8FD", Text::set_home_menu},
-    {L"\xE71D", Text::set_home_apps}, {L"\xE895", Text::set_home_update}, {L"\xEA18", Text::set_home_security}, {L"\xE946", Text::set_home_about}};
-constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::taskbar, Text::set_taskbar}, {st::Page::menu, Text::set_menu}, {st::Page::apps, Text::set_apps}, {st::Page::update, Text::set_update}, {st::Page::security, Text::set_security}, {st::Page::about, Text::set_about}};
+    {L"\xE71D", Text::set_home_apps}, {L"\xE768", Text::set_home_startup}, {L"\xE895", Text::set_home_update}, {L"\xEA18", Text::set_home_security}, {L"\xE946", Text::set_home_about}};
+constexpr PageInfo kPageInfo[] = {{st::Page::display, Text::set_display}, {st::Page::sound, Text::set_sound}, {st::Page::network, Text::set_network}, {st::Page::wifi, Text::set_wifi}, {st::Page::bluetooth, Text::set_bluetooth}, {st::Page::power, Text::set_power}, {st::Page::personalization, Text::set_personalization}, {st::Page::taskbar, Text::set_taskbar}, {st::Page::menu, Text::set_menu}, {st::Page::apps, Text::set_apps}, {st::Page::startup, Text::set_startup}, {st::Page::update, Text::set_update}, {st::Page::security, Text::set_security}, {st::Page::about, Text::set_about}};
 
 struct State {
     HWND main = nullptr, rows = nullptr;
     HWND nav[std::size(kPageInfo)] = {};
     HWND home_button = nullptr, home = nullptr; // the way back to the grid, and the grid
+    HWND back = nullptr, forward = nullptr;     // over both
+    st::History history;
     HWND app_search = nullptr;                  // over the rows of the Apps page
+    HWND search = nullptr;                      // finds a setting on any page
+    bool finding = false;                       // the rows are what it found
+    std::vector<st::Setting> found;             // in the order of those rows
     bool at_home = false;
     st::Page page = st::Page::personalization;
     std::vector<st::App> apps; // of the Apps page, in the order of its rows
+    std::vector<tmg::StartupItem> startup; // of the Startup page, in the order of its rows
+    std::map<std::wstring, wil::unique_hicon> icons; // by where they lie; null: there is none
+    std::vector<std::pair<std::wstring, wil::unique_hicon>> icons_result; // under `lock`
+    bool icons_busy = false;
+    std::jthread icon_worker;
+    bool about_busy = false;
+    std::wstring about_note, about_result; // how the look for a newer WinCpp ended; the second under `lock`
+    bool about_newer = false, about_newer_result = false;
     HMENU styles = nullptr, languages = nullptr;
     wchar_t point = L'.';
     std::vector<st::Network> wifi; // of the Wi-Fi page, in the order of its rows
@@ -186,6 +209,51 @@ void start_temp(bool clean) {
     });
 }
 
+/// Reads the pictures that are not there yet off the window's thread, a few at a time: a disk that sleeps or a
+/// program of hundreds of megabytes takes its time.
+void want_icons(std::vector<std::wstring> places) {
+    std::erase_if(places, [](const std::wstring& place) { return place.empty() || g.icons.contains(place); });
+    if (g.icons_busy || places.empty()) {
+        return;
+    }
+    g.icons_busy = true;
+    g.icon_worker = std::jthread([main = g.main, size = px(20), places = std::move(places)](std::stop_token stop) {
+        const auto com = wil::CoInitializeEx_failfast(COINIT_APARTMENTTHREADED); // a shortcut is asked through the shell
+        std::size_t since = 0;
+        for (const std::wstring& place : places) {
+            if (stop.stop_requested()) {
+                return;
+            }
+            wil::unique_hicon icon;
+            if (const auto at = st::split_icon(place)) {
+                wchar_t file[MAX_PATH] = {};
+                const DWORD n = ExpandEnvironmentStringsW(at->file.c_str(), file, MAX_PATH);
+                if (n != 0 && n <= MAX_PATH) {
+                    if (SHDefExtractIconW(file, at->index, 0, &icon, nullptr, static_cast<UINT>(size)) != S_OK) {
+                        icon.reset();
+                    }
+                    SHFILEINFOW info = {};
+                    if (!icon && GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES && SHGetFileInfoW(file, 0, &info, sizeof(info), SHGFI_ICON | SHGFI_SMALLICON) != 0) {
+                        icon.reset(info.hIcon);
+                    }
+                }
+            }
+            const std::lock_guard guard(g.lock);
+            g.icons_result.emplace_back(place, std::move(icon));
+            if (++since == 40) {
+                since = 0;
+                PostMessageW(main, kIconsDone, 0, 0);
+            }
+        }
+        PostMessageW(main, kIconsDone, 1, 0);
+    });
+}
+
+HICON icon_of(const std::wstring& place) {
+    const auto found = g.icons.find(place);
+    return found != g.icons.end() ? found->second.get() : nullptr;
+}
+
 std::wstring duration_text(std::uint32_t seconds) {
     const st::Duration d = st::duration_of(seconds);
     if (d.count == 0) {
@@ -201,7 +269,7 @@ void endpoint_rows(std::vector<st::Row>& rows, bool microphone) {
         rows.push_back({st::RowKind::info, std::wstring(t(Text::set_audio_device)), std::wstring(t(Text::set_no_device)), false, false, 0});
         return;
     }
-    rows.push_back({st::RowKind::info, std::wstring(t(Text::set_audio_device)), device->name, false, true, 0});
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_audio_device)), device->name, false, true, microphone ? kInDevice : kOutDevice});
     rows.push_back({st::RowKind::slider, std::wstring(t(Text::set_volume)), L"", false, true, microphone ? kInVolume : kOutVolume, device->volume});
     rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_mute)), L"", device->muted, true, microphone ? kInMute : kOutMute});
 }
@@ -230,12 +298,15 @@ std::vector<st::Row> power_rows() {
     for (const st::Drive& drive : st::drives()) {
         rows.push_back({st::RowKind::info, tf<Text::set_drive>(std::wstring(1, drive.letter)),
             tf<Text::set_drive_free>(st::format_size(drive.free_bytes, g.point), st::format_size(drive.total, g.point)), false, true, 0});
+        if (drive.total != 0) {
+            rows.back().fill = 1.0F - static_cast<float>(static_cast<double>(drive.free_bytes) / static_cast<double>(drive.total));
+        }
     }
     const auto bin = st::recycle_bin_bytes();
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_recycle_bin)), bin ? st::format_size(*bin, g.point) : L"?", false, bin.value_or(1) != 0, kRecycle});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_recycle_bin)), bin ? st::format_size(*bin, g.point) : L"?", false, bin.value_or(1) != 0, kRecycle, 0, std::wstring(t(Text::set_do_empty))});
     rows.push_back({st::RowKind::action, std::wstring(t(Text::set_temp)),
         g.temp ? tf<Text::set_temp_value>(std::to_wstring(g.temp->files), st::format_size(g.temp->bytes, g.point)) : std::wstring(t(Text::set_measuring)), false,
-        g.temp && g.temp->files != 0, kTemp});
+        g.temp && g.temp->files != 0, kTemp, 0, std::wstring(t(Text::set_do_delete))});
     return rows;
 }
 
@@ -609,7 +680,8 @@ std::vector<st::Row> menu_rows() {
     rows.push_back({st::RowKind::header, std::wstring(t(Text::set_menu)), L"", false, true, 0});
     rows.push_back({st::RowKind::info, std::wstring(t(g.menu.empty() ? Text::set_menu_none : Text::set_menu_hint)), L"", false, true, 0});
     for (std::size_t i = 0; i < g.menu.size(); ++i) {
-        rows.push_back({st::RowKind::toggle, g.menu[i].name, L"", g.menu[i].on, true, kMenuFirst + static_cast<unsigned>(i)});
+        const std::size_t from = g.menu[i].name.find_first_not_of(L' '); // some programs sort themselves first with spaces
+        rows.push_back({st::RowKind::toggle, from == std::wstring::npos ? g.menu[i].name : g.menu[i].name.substr(from), L"", g.menu[i].on, true, kMenuFirst + static_cast<unsigned>(i)});
     }
     return rows;
 }
@@ -630,7 +702,7 @@ std::vector<st::Row> update_rows() {
     rows.push_back({st::RowKind::header, std::wstring(t(Text::set_update)), L"", false, true, 0});
     const std::wstring state = g.update_busy ? std::wstring(t(g.update_doing)) : !g.update_note.empty() ? g.update_note : std::wstring(t(Text::set_upd_not_checked));
     rows.push_back({st::RowKind::info, state, L"", false, true, 0});
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_check)), L"", false, !g.update_busy, kUpdCheck});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_check)), L"", false, !g.update_busy, kUpdCheck, 0, std::wstring(t(Text::set_do_check))});
     if (!g.updates) {
         return rows;
     }
@@ -642,7 +714,7 @@ std::vector<st::Row> update_rows() {
                 rows.push_back({st::RowKind::info, u.title, L"", false, true, 0});
             }
         }
-        rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_install)), L"", false, !g.update_busy, kUpdInstall});
+        rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_install)), L"", false, !g.update_busy, kUpdInstall, 0, std::wstring(t(Text::set_do_install))});
     }
     if (count != g.updates->size()) {
         rows.push_back({st::RowKind::header, tf<Text::set_upd_optional>(std::to_wstring(g.updates->size() - count)), L"", false, true, 0});
@@ -653,7 +725,7 @@ std::vector<st::Row> update_rows() {
                 rows.push_back({st::RowKind::toggle, u.title, L"", picked, !g.update_busy, id++});
             }
         }
-        rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_install_picked)), L"", false, !g.update_busy && !g.update_picks.empty(), kUpdInstallPicked});
+        rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_install_picked)), L"", false, !g.update_busy && !g.update_picks.empty(), kUpdInstallPicked, 0, std::wstring(t(Text::set_do_install))});
     }
     return rows;
 }
@@ -740,7 +812,7 @@ void read_threat_history() {
 std::vector<st::Row> security_rows() {
     std::vector<st::Row> rows;
     const auto fact = [&rows](std::wstring label, std::wstring value) { rows.push_back({st::RowKind::info, std::move(label), std::move(value), false, true, 0}); };
-    const auto on = [](bool is) { return std::wstring(t(is ? Text::set_sec_on : Text::set_sec_off)); };
+    const auto on = [](bool is) { return std::wstring(t(is ? Text::ui_on : Text::ui_off)); };
     const st::Protection p = st::protection();
     rows.push_back({st::RowKind::header, std::wstring(t(Text::set_sec_protection)), L"", false, true, 0});
     fact(std::wstring(t(Text::set_sec_antivirus)), health_text(p.antivirus));
@@ -749,10 +821,10 @@ std::vector<st::Row> security_rows() {
     fact(std::wstring(t(Text::set_sec_definitions)), p.definitions.empty() ? std::wstring(t(Text::set_sec_unknown)) : p.definitions);
     rows.push_back({st::RowKind::header, std::wstring(t(Text::set_sec_actions)), L"", false, true, 0});
     const std::wstring working = g.defender_busy ? std::wstring(t(Text::set_sec_working)) : L"";
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_quick)), working, false, !g.defender_busy, kQuickScan});
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_full)), g.defender_busy ? working : std::wstring(t(Text::set_sec_hours)), false, !g.defender_busy, kFullScan});
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_update)), working, false, !g.defender_busy, kDefinitions});
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_windows)), std::wstring(t(Text::set_sec_windows_hint)), false, true, kWindowsSecurity});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_quick)), working, false, !g.defender_busy, kQuickScan, 0, std::wstring(t(Text::set_do_scan))});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_full)), g.defender_busy ? working : std::wstring(t(Text::set_sec_hours)), false, !g.defender_busy, kFullScan, 0, std::wstring(t(Text::set_do_scan))});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_update)), working, false, !g.defender_busy, kDefinitions, 0, std::wstring(t(Text::set_do_update))});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_sec_windows)), std::wstring(t(Text::set_sec_windows_hint)), false, true, kWindowsSecurity, 0, std::wstring(t(Text::set_do_open))});
     rows.push_back({st::RowKind::header, std::wstring(t(Text::set_sec_device)), L"", false, true, 0});
     fact(L"SmartScreen", on(p.smartscreen));
     fact(std::wstring(t(Text::set_sec_memory)), on(p.memory_integrity));
@@ -860,10 +932,10 @@ std::vector<st::Row> bluetooth_rows() {
         rows.push_back({st::RowKind::info, std::wstring(t(Text::set_bt_no_devices)), L"", false, false, 0});
     }
     rows.push_back({st::RowKind::header, std::wstring(t(Text::set_bt_nearby)), L"", false, true, 0});
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_bt_search)), g.bt_searching ? std::wstring(t(Text::set_bt_searching)) : L"", false, !g.radio_busy, kBtScan});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_bt_search)), g.bt_searching ? std::wstring(t(Text::set_bt_searching)) : L"", false, !g.radio_busy, kBtScan, 0, std::wstring(t(Text::set_do_search))});
     const std::size_t close_by = std::min<std::size_t>(g.nearby.size(), kBtNearLast - kBtNearFirst + 1);
     for (std::size_t i = 0; i < close_by; ++i) {
-        rows.push_back({st::RowKind::action, g.nearby[i].name, std::wstring(t(Text::set_bt_pair)), false, !g.radio_busy, kBtNearFirst + static_cast<unsigned>(i)});
+        rows.push_back({st::RowKind::action, g.nearby[i].name, L"", false, !g.radio_busy, kBtNearFirst + static_cast<unsigned>(i), 0, std::wstring(t(Text::set_bt_pair))});
     }
     return rows;
 }
@@ -975,7 +1047,7 @@ std::vector<st::Row> wifi_rows() {
     if (list.denied) {
         rows.push_back({st::RowKind::info, std::wstring(t(Text::set_wifi_denied)), L"", false, true, 0});
     }
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_wifi_scan)), L"", false, true, kWifiScan});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_wifi_scan)), L"", false, true, kWifiScan, 0, std::wstring(t(Text::set_do_search))});
     rows.push_back({st::RowKind::header, tf<Text::set_wifi_count>(std::to_wstring(list.networks.size())), L"", false, true, 0});
     g.wifi = std::move(list.networks);
     if (g.wifi.size() > kWifiLast - kWifiFirst + 1) {
@@ -1179,10 +1251,26 @@ void video_clicked(unsigned id, POINT at) {
     set_video_choice(choice);
 }
 
+/// A style's name as it is shown; the settings file has its own (style_name).
+std::wstring style_title(Style style) {
+    switch (style) {
+    case Style::win11_dark: return std::wstring(t(Text::set_style_dark));
+    case Style::win11_light: return std::wstring(t(Text::set_style_light));
+    case Style::win98: return L"Windows 98";
+    case Style::win7: return L"Windows 7";
+    default: break;
+    }
+    std::wstring name = to_wide(style_name(style));
+    if (!name.empty()) {
+        name.front() = static_cast<wchar_t>(towupper(name.front()));
+    }
+    return name;
+}
+
 std::vector<st::Row> personalization_rows() {
     std::vector<st::Row> rows;
     rows.push_back({st::RowKind::header, L"WinCpp", L"", false, true, 0});
-    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_style)), to_wide(style_name(current_style())), false, true, kStyle});
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_style)), style_title(current_style()), false, true, kStyle});
     const std::string code = language_code();
     std::wstring language;
     for (const Language& l : kLanguages) {
@@ -1206,12 +1294,21 @@ std::vector<st::Row> personalization_rows() {
     return rows;
 }
 
-/// Whether the taskbar keeps the tray icons in a menu behind an arrow ([taskbar] tray = menu, the default) or shows
-/// them all on the bar (bar).
-bool tray_in_menu() {
+/// The switches of [taskbar] in the settings file (apps/taskbar/main.cpp reads them): what the file holds when a
+/// switch is on, and when it is off. A missing value is `fallback`.
+struct BarSwitch {
+    RowId id;
+    Text label;
+    const char *key, *on, *off;
+    bool fallback;
+};
+constexpr BarSwitch kBarSwitches[] = {{kTbLeft, Text::set_tb_left, "align", "left", "centre", false}, {kTbAside, Text::set_tb_aside, "hide", "on", "off", true},
+    {kTbSeconds, Text::set_tb_seconds, "seconds", "on", "off", false}, {kTbTray, Text::set_tb_tray, "tray", "menu", "bar", true}};
+
+bool bar_switch(const BarSwitch& which) {
     const auto config = load_config(config_path());
-    const auto value = config ? config.value().get("taskbar", "tray") : std::nullopt;
-    return !value || *value != "bar";
+    const auto value = config ? config.value().get("taskbar", which.key) : std::nullopt;
+    return !value ? which.fallback : which.fallback ? *value != which.off : *value == which.on;
 }
 
 std::vector<st::Row> taskbar_rows() {
@@ -1220,23 +1317,46 @@ std::vector<st::Row> taskbar_rows() {
     rows.push_back({st::RowKind::header, L"WinCpp", L"", false, true, 0});
     rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tb_dock)), L"", dock_on(look, current_style()), true, kTbDock});
     rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tb_glass)), L"", glass_on(look, current_style()), true, kTbGlass});
-    rows.push_back({st::RowKind::toggle, std::wstring(t(Text::set_tb_tray)), L"", tray_in_menu(), true, kTbTray});
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_tb_tint)), std::to_wstring(look.tint) + L"%", false, glass_on(look, current_style()), kTbTint});
+    for (const BarSwitch& s : kBarSwitches) {
+        rows.push_back({st::RowKind::toggle, std::wstring(t(s.label)), L"", bar_switch(s), true, s.id});
+    }
     return rows;
 }
 
-void taskbar_clicked(unsigned id) {
+void taskbar_clicked(unsigned id, POINT at) {
     Look look = current_look();
     if (id == kTbDock) {
         look.dock = dock_on(look, current_style()) ? Choice::off : Choice::on;
     } else if (id == kTbGlass) {
         look.glass = glass_on(look, current_style()) ? Choice::off : Choice::on;
+    } else if (id == kTbTint) {
+        std::vector<int> tints;
+        std::vector<std::wstring> names;
+        std::optional<std::size_t> current;
+        for (int tint = kMinTint; tint <= kMaxTint; tint += tint < 90 ? 10 : 5) {
+            if (tint == look.tint) {
+                current = tints.size();
+            }
+            tints.push_back(tint);
+            names.push_back(std::to_wstring(tint) + L"%");
+        }
+        const auto picked = pick(g.main, names, current, at.x, at.y);
+        if (!picked) {
+            return;
+        }
+        look.tint = tints[*picked];
     } else {
         auto config = load_config(config_path());
         if (!config) {
             info(g.main, config.error().message); // a settings file of another version is not written over
             return;
         }
-        config.value().set("taskbar", "tray", tray_in_menu() ? "bar" : "menu");
+        for (const BarSwitch& s : kBarSwitches) {
+            if (s.id == id) {
+                config.value().set("taskbar", s.key, bar_switch(s) ? s.off : s.on);
+            }
+        }
         if (const auto saved = save_config(config_path(), config.value()); !saved) {
             info(g.main, saved.error().message);
             return;
@@ -1252,11 +1372,101 @@ std::vector<st::Row> apps_rows() {
     for (std::size_t i = 0; i < g.apps.size(); ++i) {
         // a row keeps the program's place in g.apps as its number, whatever the search leaves out
         if (typed.empty() || StrStrIW(g.apps[i].name.c_str(), typed.c_str()) != nullptr || StrStrIW(g.apps[i].publisher.c_str(), typed.c_str()) != nullptr) {
-            rows.push_back({st::RowKind::action, g.apps[i].name, st::app_details(g.apps[i], g.point), false, true, kAppFirst + static_cast<unsigned>(i)});
+            rows.push_back({st::RowKind::action, g.apps[i].name, st::app_details(g.apps[i], g.point), false, true, kAppFirst + static_cast<unsigned>(i), 0, std::wstring(t(Text::set_do_uninstall)),
+                icon_of(g.apps[i].icon), L'\xE71D'});
         }
     }
+    std::vector<std::wstring> places;
+    for (const st::App& app : g.apps) {
+        places.push_back(app.icon);
+    }
+    want_icons(std::move(places));
     rows.insert(rows.begin(), {st::RowKind::header, tf<Text::set_apps_count>(std::to_wstring(rows.size())), L"", false, true, 0});
     return rows;
+}
+
+// ---- startup apps ----
+
+/// Where a startup entry's picture lies: its program, or the file of the Startup folder itself.
+std::wstring startup_icon(const tmg::StartupItem& item) {
+    if (item.source == tmg::Source::folder_user || item.source == tmg::Source::folder_machine) {
+        return item.command;
+    }
+    const auto command = st::split_command(item.command);
+    return command ? command->exe : std::wstring();
+}
+
+std::vector<st::Row> startup_rows() {
+    g.startup = tmg::startup_items();
+    // this user's entries first, then everybody's; by name
+    std::sort(g.startup.begin(), g.startup.end(), [](const tmg::StartupItem& a, const tmg::StartupItem& b) {
+        const bool all_a = tmg::needs_admin(a.source), all_b = tmg::needs_admin(b.source);
+        return all_a != all_b ? all_b : StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0;
+    });
+    if (g.startup.size() > kStartupLast - kStartupFirst + 1) {
+        g.startup.resize(kStartupLast - kStartupFirst + 1);
+    }
+    std::vector<st::Row> rows;
+    std::vector<std::wstring> places;
+    std::optional<bool> group;
+    for (std::size_t i = 0; i < g.startup.size(); ++i) {
+        const tmg::StartupItem& item = g.startup[i];
+        if (const bool all = tmg::needs_admin(item.source); group != all) {
+            group = all;
+            rows.push_back({st::RowKind::header, std::wstring(t(all ? Text::set_startup_all : Text::set_startup_user)), L"", false, true, 0});
+        }
+        std::wstring name = item.name;
+        if (name.size() > 4 && iequals(std::wstring_view(name).substr(name.size() - 4), L".lnk")) {
+            name.resize(name.size() - 4);
+        }
+        places.push_back(startup_icon(item));
+        rows.push_back({st::RowKind::toggle, std::move(name), L"", item.enabled, true, kStartupFirst + static_cast<unsigned>(i), 0, {}, icon_of(places.back()), L'\xE71D'});
+    }
+    if (rows.empty()) {
+        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_startup_none)), L"", false, true, 0});
+    }
+    want_icons(std::move(places));
+    return rows;
+}
+
+void startup_clicked(std::size_t index) {
+    if (index >= g.startup.size()) {
+        return;
+    }
+    const tmg::StartupItem item = g.startup[index];
+    const unsigned long code = tmg::set_startup_enabled(item, !item.enabled);
+    if (code == ERROR_ACCESS_DENIED && tmg::needs_admin(item.source)) {
+        if (confirm(g.main, tf<Text::set_startup_admin>(item.name)) && relaunch_elevated(L"startup")) {
+            DestroyWindow(g.main);
+        }
+    } else if (code != ERROR_SUCCESS) {
+        os_error(g.main, item.name, code);
+    }
+}
+
+// ---- about ----
+
+/// Asks the release address for a newer WinCpp; installs nothing.
+void look_for_wincpp() {
+    background(g.about_busy, kAboutDone, [] {
+        const auto found = update::run(update::built_in(), install_root(), true);
+        std::wstring note = !found ? found.error().message : found.value().up_to_date ? std::wstring(t(Text::set_upd_none)) : tf<Text::set_about_newer>(to_wide(found.value().version));
+        const std::lock_guard guard(g.lock);
+        g.about_result = std::move(note);
+        g.about_newer_result = found && !found.value().up_to_date;
+    });
+}
+
+/// The page of the newest release, which the files of an update lie under.
+void open_release() {
+    std::wstring address = update::built_in().base_url;
+    constexpr std::wstring_view kFiles = L"/download";
+    if (address.ends_with(kFiles)) {
+        address.resize(address.size() - kFiles.size());
+    }
+    if (address.starts_with(L"https://")) {
+        ShellExecuteW(g.main, L"open", address.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
 }
 
 std::vector<st::Row> about_rows() {
@@ -1271,11 +1481,90 @@ std::vector<st::Row> about_rows() {
             }
         }
     }
+    rows.push_back({st::RowKind::header, L"WinCpp", L"", false, true, 0});
+    rows.push_back({st::RowKind::info, std::wstring(t(Text::set_version)), to_wide(update::own_version()), false, true, 0});
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_about_update)), g.about_busy ? std::wstring(t(Text::set_upd_checking)) : g.about_newer ? std::wstring() : g.about_note, false,
+        !g.about_busy, kAboutCheck, 0, std::wstring(t(Text::set_do_check))});
+    if (g.about_newer) {
+        rows.push_back({st::RowKind::action, g.about_note, L"", false, true, kAboutGet, 0, std::wstring(t(Text::set_do_open))});
+    }
     return rows;
+}
+
+// ---- the search box ----
+
+std::wstring_view page_title(st::Page page) {
+    for (const PageInfo& info : kPageInfo) {
+        if (info.page == page) {
+            return t(info.title);
+        }
+    }
+    return {};
+}
+
+/// Everything the search box finds: the pages, and the settings on them by the names their rows have.
+std::vector<st::Setting> all_settings() {
+    using enum st::Page;
+    static constexpr std::pair<Text, st::Page> kNamed[] = {{Text::set_resolution, display}, {Text::set_rate, display}, {Text::set_orientation, display}, {Text::set_scale, display},
+        {Text::set_night, display}, {Text::set_audio_device, sound}, {Text::set_volume, sound}, {Text::set_mute, sound}, {Text::set_proxy_use, network}, {Text::set_proxy_address, network}, {Text::set_proxy_script, network},
+        {Text::set_hotspot_share, network}, {Text::set_hotspot_name, network}, {Text::set_hotspot_password, network}, {Text::set_wifi_scan, wifi}, {Text::set_airplane, bluetooth},
+        {Text::set_bt_search, bluetooth}, {Text::set_plan, power}, {Text::set_screen_off, power}, {Text::set_sleep_after, power}, {Text::set_recycle_bin, power}, {Text::set_temp, power},
+        {Text::set_style, personalization}, {Text::set_language, personalization}, {Text::set_video, personalization}, {Text::set_video_fit, personalization},
+        {Text::set_video_pause, personalization}, {Text::set_video_speed, personalization}, {Text::set_dark_apps, personalization}, {Text::set_dark_system, personalization},
+        {Text::set_transparency, personalization}, {Text::set_tb_dock, taskbar}, {Text::set_tb_glass, taskbar}, {Text::set_tb_tint, taskbar}, {Text::set_tb_left, taskbar},
+        {Text::set_tb_aside, taskbar}, {Text::set_tb_seconds, taskbar}, {Text::set_tb_tray, taskbar}, {Text::set_upd_check, st::Page::update}, {Text::set_sec_quick, security},
+        {Text::set_sec_full, security}, {Text::set_sec_update, security}, {Text::set_sec_windows, security}, {Text::set_sec_firewall, security}, {Text::set_sec_realtime, security},
+        {Text::set_sec_memory, security}, {Text::set_sec_boot, security}, {Text::set_sec_history, security}, {Text::set_edition, about}, {Text::set_build, about},
+        {Text::set_processor, about}, {Text::set_memory, about}, {Text::set_about_update, about}};
+    std::vector<st::Setting> all;
+    for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
+        all.push_back({std::wstring(t(kPageInfo[i].title)), std::wstring(t(kTileInfo[i].hint)), kPageInfo[i].page});
+    }
+    for (const auto& [name, page] : kNamed) {
+        all.push_back({std::wstring(t(name)), std::wstring(page_title(page)), page});
+    }
+    for (const auto& [name, page] : {std::pair{L"HDR", display}, std::pair{L"VPN", network}, std::pair{L"SmartScreen", security}, std::pair{L"TPM", security}}) { // the same in every language
+        all.push_back({name, std::wstring(page_title(page)), page});
+    }
+    return all;
+}
+
+std::vector<st::Row> found_rows() {
+    const std::wstring typed = text(g.search);
+    const std::vector<st::Setting> all = all_settings();
+    g.found.clear();
+    std::vector<st::Row> rows;
+    rows.push_back({st::RowKind::header, std::wstring(t(Text::set_found)), L"", false, true, 0});
+    for (const std::size_t i : st::find_settings(all, typed)) {
+        g.found.push_back(all[i]);
+        rows.push_back({st::RowKind::choice, all[i].name, all[i].place, false, true, static_cast<unsigned>(g.found.size())});
+        for (std::size_t page = 0; page < std::size(kPageInfo); ++page) {
+            if (kPageInfo[page].page == all[i].page) {
+                rows.back().picture = kTileInfo[page].glyph[0];
+            }
+        }
+    }
+    if (g.found.empty()) {
+        rows.push_back({st::RowKind::info, tf<Text::set_found_none>(typed), L"", false, false, 0});
+    }
+    return rows;
+}
+
+/// The Apps page has a search box under its title: the title is the window's own there, and the rows start below.
+bool apps_head() {
+    return g.page == st::Page::apps && !g.at_home && !g.finding;
 }
 
 void show(bool keep_place) {
     std::vector<st::Row> rows;
+    if (g.finding) {
+        rows = found_rows();
+        if (is_fluent(current_style())) {
+            rows = st::with_title(std::move(rows), t(Text::set_found));
+        }
+        st::set_rows(g.rows, std::move(rows), keep_place);
+        return;
+    }
     switch (g.page) {
     case st::Page::display: rows = display_rows(); break;
     case st::Page::network: rows = network_rows(); break;
@@ -1289,14 +1578,11 @@ void show(bool keep_place) {
     case st::Page::personalization: rows = personalization_rows(); break;
     case st::Page::taskbar: rows = taskbar_rows(); break;
     case st::Page::apps: rows = apps_rows(); break;
+    case st::Page::startup: rows = startup_rows(); break;
     case st::Page::about: rows = about_rows(); break;
     }
-    if (is_fluent(current_style())) { // Windows 11 writes the page's name large over its rows
-        for (const PageInfo& info : kPageInfo) {
-            if (info.page == g.page) {
-                rows = st::with_title(std::move(rows), t(info.title));
-            }
-        }
+    if (is_fluent(current_style()) && g.page != st::Page::apps) { // Windows 11 writes the page's name large over its rows
+        rows = st::with_title(std::move(rows), page_title(g.page));
     }
     st::set_rows(g.rows, std::move(rows), keep_place);
 }
@@ -1318,7 +1604,8 @@ void show_home_grid(bool on) {
     }
     ShowWindow(g.home_button, pages);
     ShowWindow(g.rows, pages);
-    ShowWindow(g.app_search, !on && g.page == st::Page::apps ? SW_SHOW : SW_HIDE);
+    ShowWindow(g.app_search, apps_head() ? SW_SHOW : SW_HIDE);
+    SendMessageW(g.main, WM_SIZE, 0, 0); // the search box is wider over the grid
     st::show_home(g.home, on);
     if (on) {
         KillTimer(g.main, kSoundTimer);
@@ -1334,8 +1621,9 @@ void open_page(st::Page page) {
     for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
         set_active(g.nav[i], kPageInfo[i].page == page);
     }
-    ShowWindow(g.app_search, page == st::Page::apps ? SW_SHOW : SW_HIDE);
+    ShowWindow(g.app_search, apps_head() ? SW_SHOW : SW_HIDE);
     SendMessageW(g.main, WM_SIZE, 0, 0); // the Apps page has its search box over the rows
+    InvalidateRect(g.main, nullptr, TRUE);
     if (page == st::Page::sound) {
         SetTimer(g.main, kSoundTimer, 1000, nullptr); // the volume keys and other programs change it too
     } else {
@@ -1366,8 +1654,10 @@ void retitle() {
         set_text(g.nav[i], t(kPageInfo[i].title));
     }
     set_text(g.home_button, t(Text::set_home));
+    SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::set_search).data()));
     fill_home();
     show(true);
+    InvalidateRect(g.main, nullptr, TRUE);
 }
 
 void set_language(const char* code) {
@@ -1398,9 +1688,19 @@ void uninstall(std::size_t index) {
     }
 }
 
+void go_to(st::Place place);
+
 void row_clicked(unsigned id) {
     POINT at = {};
     GetCursorPos(&at);
+    if (g.finding) { // a result: its page, and the setting's row on it
+        if (id != 0 && id <= g.found.size()) {
+            const st::Setting hit = g.found[id - 1];
+            go_to(hit.page);
+            st::pick_row(g.rows, hit.name);
+        }
+        return;
+    }
     if (id == kStyle) {
         popup(g.styles, g.main, at.x, at.y);
     } else if (id == kLanguage) {
@@ -1420,6 +1720,16 @@ void row_clicked(unsigned id) {
             security_clicked(id);
             show(true);
         }
+    } else if (id >= kStartupFirst && id <= kStartupLast) {
+        if (g.page == st::Page::startup) {
+            startup_clicked(id - kStartupFirst);
+            show(true);
+        }
+    } else if (id == kAboutCheck) {
+        look_for_wincpp();
+        show(true);
+    } else if (id == kAboutGet) {
+        open_release();
     } else if (id == kWifiSwitch) {
         if (const auto radio = st::wifi_radio(); g.page == st::Page::wifi && radio && radio->hardware_on) {
             if (!radio_job([on = !radio->software_on] { st::set_radio(st::RadioKind::wifi, on); })) {
@@ -1443,7 +1753,7 @@ void row_clicked(unsigned id) {
         }
     } else if (id >= kTbDock && id <= kTbTray) {
         if (g.page == st::Page::taskbar) {
-            taskbar_clicked(id);
+            taskbar_clicked(id, at);
         }
         show(true);
     } else if (id >= kVideo && id <= kVideoSpeed) {
@@ -1477,6 +1787,22 @@ void row_clicked(unsigned id) {
     } else if (id == kOutMute || id == kInMute) {
         if (const auto device = st::endpoint(id == kInMute)) {
             st::set_muted(id == kInMute, !device->muted);
+        }
+        show(true);
+    } else if (id == kOutDevice || id == kInDevice) {
+        const std::vector<st::AudioDevice> devices = st::audio_devices(id == kInDevice);
+        std::vector<std::wstring> names;
+        std::optional<std::size_t> current;
+        for (const st::AudioDevice& one : devices) {
+            if (one.chosen) {
+                current = names.size();
+            }
+            names.push_back(one.name);
+        }
+        if (const auto picked = pick(g.main, names, current, at.x, at.y); picked && picked != current) {
+            if (const long code = st::choose_audio_device(id == kInDevice, devices[*picked].id); code != 0) {
+                os_error(g.main, names[*picked], static_cast<unsigned long>(code));
+            }
         }
         show(true);
     } else if (id == kPlan) {
@@ -1513,6 +1839,73 @@ void row_clicked(unsigned id) {
     }
 }
 
+/// Shows a place without writing it into the history.
+void show_place(st::Place place) {
+    if (g.finding) {
+        g.finding = false; // before the box is emptied: that tells of a change too
+        set_text(g.search, L"");
+    }
+    if (place) {
+        open_page(*place);
+        SetFocus(g.rows);
+    } else {
+        show_home_grid(true);
+    }
+    EnableWindow(g.back, g.history.can_back());
+    EnableWindow(g.forward, g.history.can_forward());
+}
+
+/// A place the user picked: from here Back leads to where the window was.
+void go_to(st::Place place) {
+    g.history.go(place);
+    show_place(place);
+}
+
+void go_back(bool forward) {
+    if (forward ? g.history.forward() : g.history.back()) {
+        show_place(g.history.current());
+    }
+}
+
+/// The search box was typed in.
+void find_typed() {
+    if (!text(g.search).empty()) {
+        g.finding = true;
+        if (g.at_home) {
+            show_home_grid(false);
+        }
+        ShowWindow(g.app_search, SW_HIDE);
+        for (const HWND nav : g.nav) {
+            set_active(nav, false);
+        }
+        SendMessageW(g.main, WM_SIZE, 0, 0);
+        InvalidateRect(g.main, nullptr, TRUE);
+        show(false);
+    } else if (g.finding) { // emptied: back to where the window was, and more may be typed
+        show_place(g.history.current());
+        SetFocus(g.search);
+    }
+}
+
+/// Enter opens the first result, the down arrow goes into the list, Esc ends the search.
+LRESULT CALLBACK search_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_KEYDOWN && (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_DOWN)) {
+        if (wp == VK_ESCAPE) {
+            set_text(h, L"");
+        } else if (g.finding && wp == VK_RETURN) {
+            row_clicked(1);
+        } else if (g.finding) {
+            SetFocus(g.rows);
+            SendMessageW(g.rows, WM_KEYDOWN, VK_DOWN, 0);
+        }
+        return 0;
+    }
+    if (msg == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE)) {
+        return 0; // no beep
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 void create(HWND h) {
     g.main = h;
     wchar_t point[8] = {};
@@ -1525,6 +1918,17 @@ void create(HWND h) {
         set_kind(g.nav[i], Kind::nav);
         set_glyph(g.nav[i], kTileInfo[i].glyph[0]);
     }
+    g.back = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, kBackButton);
+    g.forward = ctl(h, L"BUTTON", L"", WS_TABSTOP, 0, kForwardButton);
+    for (const HWND arrow : {g.back, g.forward}) {
+        set_kind(arrow, Kind::nav);
+        set_glyph(arrow, arrow == g.back ? L'\xE72B' : L'\xE72A');
+        set_tip(arrow, t(arrow == g.back ? Text::fm_m_back : Text::fm_m_forward));
+        EnableWindow(arrow, FALSE);
+    }
+    g.search = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kSearch);
+    SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::set_search).data()));
+    SetWindowSubclass(g.search, search_proc, 1, 0);
     g.home_button = ctl(h, L"BUTTON", t(Text::set_home), WS_TABSTOP, 0, kHomeButton);
     set_kind(g.home_button, Kind::nav);
     set_glyph(g.home_button, L'\xE80F');
@@ -1536,7 +1940,7 @@ void create(HWND h) {
     fill_home();
     std::vector<MenuItem> styles, languages;
     for (std::size_t i = 0; i < all_styles().size(); ++i) {
-        styles.push_back({kStyleFirst + static_cast<UINT>(i), to_wide(style_name(all_styles()[i]))});
+        styles.push_back({kStyleFirst + static_cast<UINT>(i), style_title(all_styles()[i])});
     }
     for (std::size_t i = 0; i < std::size(kLanguages); ++i) {
         languages.push_back({kLanguageFirst + static_cast<UINT>(i), kLanguages[i].name});
@@ -1548,16 +1952,26 @@ void create(HWND h) {
 
 void command(UINT id, UINT code, bool from_control) {
     if (from_control) {
-        if (id == kAppSearch) {
+        if (id == kSearch) {
+            if (code == EN_CHANGE) {
+                find_typed();
+            }
+        } else if (id == kAppSearch) {
             if (code == EN_CHANGE && g.page == st::Page::apps) {
                 show(false);
             }
         } else if (id == kHomeButton && code == BN_CLICKED) {
-            show_home_grid(true);
+            go_to({});
+        } else if ((id == kBackButton || id == kForwardButton) && code == BN_CLICKED) {
+            go_back(id == kForwardButton);
         } else if (id >= kNavFirst && id < kNavFirst + std::size(kPageInfo) && code == BN_CLICKED) {
-            open_page(kPageInfo[id - kNavFirst].page);
-            SetFocus(g.rows);
+            go_to(kPageInfo[id - kNavFirst].page);
         }
+    } else if (id == kGoSearch) {
+        SetFocus(g.search);
+        SendMessageW(g.search, EM_SETSEL, 0, -1);
+    } else if (id == kGoBack || id == kGoForward) {
+        go_back(id == kGoForward);
     } else if (id >= kStyleFirst && id < kStyleFirst + all_styles().size()) {
         set_style(all_styles()[id - kStyleFirst]);
         show(true);
@@ -1573,19 +1987,34 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SIZE: {
         const SIZE c = client(h);
-        const int nav = px(260), line = px(40);
-        place(g.home_button, px(8), px(8), nav - px(16), line - px(4));
+        const int nav = px(260), line = px(40), top = px(8) + line; // the arrows have the first line, in both views
+        place(g.back, px(8), px(8), px(44), line - px(4));
+        place(g.forward, px(8) + px(48), px(8), px(44), line - px(4));
+        place(g.search, px(112), px(12), g.at_home ? px(320) : nav - px(124), px(28));
+        place(g.home_button, px(8), top, nav - px(16), line - px(4));
         for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
-            place(g.nav[i], px(8), px(8) + static_cast<int>(i + 1) * line, nav - px(16), line - px(4));
+            place(g.nav[i], px(8), top + static_cast<int>(i + 1) * line, nav - px(16), line - px(4));
         }
-        place(g.home, 0, 0, static_cast<int>(c.cx), static_cast<int>(c.cy));
-        const int search = g.page == st::Page::apps && !g.at_home ? px(48) : 0;
-        place(g.app_search, nav + px(24), px(11), std::clamp(static_cast<int>(c.cx) - nav - px(48), px(40), px(420)), px(26));
+        place(g.home, 0, top - px(8), static_cast<int>(c.cx), std::max(static_cast<int>(c.cy) - (top - px(8)), 0));
+        const bool titled = is_fluent(current_style());
+        const int search = apps_head() ? px(titled ? 92 : 48) : 0;
+        place(g.app_search, nav + px(24), px(titled ? 56 : 11), std::clamp(static_cast<int>(c.cx) - nav - px(48), px(40), px(420)), px(26));
         place(g.rows, nav, search, std::max(static_cast<int>(c.cx) - nav, 0), std::max(static_cast<int>(c.cy) - search, 0));
         return 0;
     }
+    case WM_PAINT: {
+        PAINTSTRUCT ps = {};
+        const HDC dc = BeginPaint(h, &ps);
+        if (apps_head() && is_fluent(current_style())) { // as rowsview.cpp writes the other pages' names
+            const wil::unique_hfont title = make_font(font_face(current_style()), 20, FW_SEMIBOLD);
+            const auto old = wil::SelectObject(dc, title.get());
+            label(dc, page_title(g.page), {px(260 + 24), px(8), client(h).cx - px(24), px(48)}, palette().text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOCLIP);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
     case WM_SETFOCUS:
-        SetFocus(g.rows);
+        SetFocus(g.at_home ? g.home : g.rows);
         return 0;
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE && g.rows != nullptr && g.page != st::Page::apps && g.page != st::Page::wifi && !st::sliding()) {
@@ -1597,10 +2026,15 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case st::kTilePicked: // a tile of the home grid: its page opens
         if (wp < std::size(kPageInfo)) {
-            open_page(kPageInfo[wp].page);
-            SetFocus(g.rows);
+            go_to(kPageInfo[wp].page);
         }
         return 0;
+    case WM_APPCOMMAND: // a mouse's thumb buttons and a keyboard's browser keys, wherever the pointer or the focus is
+        if (const UINT asked = GET_APPCOMMAND_LPARAM(lp); asked == APPCOMMAND_BROWSER_BACKWARD || asked == APPCOMMAND_BROWSER_FORWARD) {
+            go_back(asked == APPCOMMAND_BROWSER_FORWARD);
+            return TRUE;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
     case st::kRowSlid:
         if (g.page == st::Page::sound && (wp == kOutVolume || wp == kInVolume)) {
             st::set_volume(wp == kInVolume, static_cast<float>(lp) / 1000.0F);
@@ -1618,6 +2052,32 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             show(true);
         }
         return DefWindowProcW(h, msg, wp, lp);
+    case kIconsDone: {
+        {
+            const std::lock_guard guard(g.lock);
+            for (auto& [place, icon] : g.icons_result) {
+                g.icons.insert_or_assign(place, std::move(icon));
+            }
+            g.icons_result.clear();
+        }
+        g.icons_busy = g.icons_busy && wp == 0;
+        if (!g.finding && !g.at_home && (g.page == st::Page::apps || g.page == st::Page::startup)) {
+            show(true);
+        }
+        return 0;
+    }
+    case kAboutDone: {
+        {
+            const std::lock_guard guard(g.lock);
+            g.about_note = g.about_result;
+            g.about_newer = g.about_newer_result;
+        }
+        g.about_busy = false;
+        if (g.page == st::Page::about) {
+            show(true);
+        }
+        return 0;
+    }
     case kRadioDone:
         radio_done();
         return 0;
@@ -1659,6 +2119,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         KillTimer(h, kSoundTimer);
+        g.icon_worker.request_stop();
         g.worker.request_stop(); // a walk through the temporary folder must not hold up the exit
         PostQuitMessage(0);
         return 0;
@@ -1675,7 +2136,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     }
     apply_configured_language();
     const auto com = wil::CoInitializeEx_failfast(COINIT_APARTMENTTHREADED); // the Sound page talks to Core Audio
-    const HWND main = window(L"WinCppSettings", t(Text::set_title), 900, 640, window_proc);
+    const HWND main = window(L"WinCppSettings", t(Text::set_title), 900, 720, window_proc);
     if (main == nullptr) {
         return 1;
     }
@@ -1685,14 +2146,20 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         show(false);
         show_home_grid(true);
     } else {
+        g.history = st::History(st::Place(st::page_for(wanted)));
         open_page(st::page_for(wanted));
     }
-    const int code = run(main);
+    static constexpr Key kKeys[] = {{false, VK_LEFT, kGoBack, true}, {false, VK_RIGHT, kGoForward, true}, {true, L'F', kGoSearch}};
+    const int code = run(main, kKeys);
     g.worker.request_stop();
     if (g.worker.joinable()) {
         g.worker.join();
     }
-    if (g.radio_busy || g.update_busy || g.threats_busy || g.defender_busy || g.hotspot_busy || g.vpn_busy) {
+    if (g.icon_worker.joinable()) {
+        g.icon_worker.request_stop();
+        g.icon_worker.join();
+    }
+    if (g.about_busy || g.radio_busy || g.update_busy || g.threats_busy || g.defender_busy || g.hotspot_busy || g.vpn_busy) {
         // a worker still waits for Windows (a Bluetooth search, a search for updates, a scan) and reads `g` when
         // it is done: the process ends here, before the globals are taken apart under it
         ExitProcess(static_cast<UINT>(code));

@@ -12,6 +12,7 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 
+#include <wincpp/files.h>
 #include <wincpp/utf16.h>
 
 namespace wincpp::photo {
@@ -21,6 +22,9 @@ namespace {
 constexpr std::wstring_view kExtensions[] = {L".jpg", L".jpeg", L".jfif", L".png", L".bmp", L".gif", L".tif", L".tiff", L".webp", L".heic", L".avif"};
 
 Error failed(HRESULT hr) {
+    if (std::wstring why = system_text(static_cast<unsigned long>(hr)); !why.empty()) {
+        return Error{std::move(why)};
+    }
     wchar_t code[16] = {};
     swprintf_s(code, L"0x%08X", static_cast<unsigned>(hr));
     return Error{code};

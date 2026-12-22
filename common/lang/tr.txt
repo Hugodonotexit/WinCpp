@@ -684,8 +684,6 @@ set_sec_definitions = Virüs tanımları
 set_sec_ok = sorun yok
 set_sec_attention = dikkat gerekiyor
 set_sec_unknown = bilinmiyor
-set_sec_on = açık
-set_sec_off = kapalı
 set_sec_none = yok
 set_sec_actions = İşlemler
 set_sec_quick = Hızlı tarama
@@ -1210,3 +1208,33 @@ fm_pick_title = Bir program seçin: seçmek için açın
 # The installer: everything and the clean-up
 setup_all = Her şey, Windows temizliğiyle birlikte
 setup_all_about = Üstteki seçenek gibi, ayrıca iki temizlik programı da yüklenir. Yüklemek henüz hiçbir şeyi temizlemez: wincpp-debloat telemetriyi, reklamları ve arka plan hizmetlerini kapatır ve geri açar, wincpp-purge Windows'la gelen Store uygulamalarını kalıcı olarak kaldırır; her biri yalnızca çalıştırdığınızda.
+
+# Settings: search, startup apps, buttons, taskbar and WinCpp itself
+set_search = Ayar bul
+set_found = Sonuçlar
+set_found_none = '{0}' için sonuç yok
+set_startup = Başlangıç uygulamaları
+set_home_startup = Oturum açınca başlayanlar
+set_startup_user = Hesabınız
+set_startup_all = Tüm kullanıcılar
+set_startup_none = Kendiliğinden başlayan yok
+set_startup_admin = '{0}' bu bilgisayarın tüm kullanıcıları için başlar; değiştirmek yönetici hakları gerektirir. Ayarlar yönetici olarak yeniden başlatılsın mı?
+set_do_scan = Tara
+set_do_empty = Boşalt
+set_do_delete = Sil
+set_do_open = Aç
+set_do_check = Denetle
+set_do_install = Yükle
+set_do_search = Ara
+set_do_update = Güncelle
+set_do_uninstall = Kaldır
+set_tb_left = Simgeler sol kenarda (tam genişlikte çubuk)
+set_tb_aside = Altında pencere varken yüzen dock gizlenir
+set_tb_seconds = Saatte saniyeler
+set_tb_tint = Camın tonu
+set_about_update = WinCpp güncellemeleri
+set_about_newer = {0} kullanılabilir
+
+# Settings: the names of the styles
+set_style_dark = Windows 11 (koyu)
+set_style_light = Windows 11 (açık)

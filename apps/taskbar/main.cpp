@@ -130,10 +130,28 @@ std::vector<Bar> g_bars;
 std::vector<HWND> g_over_bars; // windows that lay over a bar's glass when they were last heard of
 std::wstring g_clock;          // time and date as the bars show them
 
+/// [taskbar] in the settings file.
+struct Wishes {
+    bool tray_menu = true;   // tray = menu | bar: the tray icons wait in a menu behind an arrow, or stand on the bar
+    bool centred = true;     // align = centre | left: where the buttons of the bar of the Windows 11 styles stand
+    bool step_aside = true;  // hide = on | off: the floating dock is out of the way where a window lies under it
+    bool seconds = false;    // seconds = off | on: the clock shows them
+};
+Wishes g_wishes;
+
+Wishes read_wishes() {
+    const auto config = load_config(config_path());
+    const auto is = [&config](const char* key, const char* value) {
+        const auto found = config ? config.value().get("taskbar", key) : std::nullopt;
+        return found && *found == value;
+    };
+    return {!is("tray", "bar"), !is("align", "left"), !is("hide", "off"), is("seconds", "on")};
+}
+
 /// Time and date as the clock writes them: the bars are drawn again when this is another text.
 std::wstring clock_now() {
     wchar_t time[32] = {}, date[32] = {};
-    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, time, static_cast<int>(std::size(time)));
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, g_wishes.seconds ? 0 : TIME_NOSECONDS, nullptr, nullptr, time, static_cast<int>(std::size(time)));
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, date, static_cast<int>(std::size(date)), nullptr);
     return std::wstring(time) + L'\n' + date;
 }
@@ -502,19 +520,10 @@ void load_widgets() {
     }
 }
 
-bool g_tray_menu = true; // the tray icons wait in a menu behind an arrow; false: all of them stand on the bar
-
-/// [taskbar] tray = menu (the default) or bar, in the settings file.
-bool tray_menu_wanted() {
-    const auto config = load_config(config_path());
-    const auto value = config ? config.value().get("taskbar", "tray") : std::nullopt;
-    return !value || *value != "bar";
-}
-
 /// How many places the tray takes on the bar: one for the arrow, or one an icon.
 int tray_cells() {
     const std::size_t icons = tray_shown().size();
-    return g_tray_menu ? (icons != 0 ? 1 : 0) : static_cast<int>(icons);
+    return g_wishes.tray_menu ? (icons != 0 ? 1 : 0) : static_cast<int>(icons);
 }
 
 /// The input language has its place once a window told which one it types with.
@@ -528,7 +537,7 @@ int side_now() {
 
 tb::Layout layout_now() {
     const SIZE c = client(g.main);
-    if (is_fluent(current_style()) && !g_dock) { // Windows 11: icons without names, in the middle of the bar
+    if (is_fluent(current_style()) && !g_dock && g_wishes.centred) { // Windows 11: icons without names, in the middle of the bar
         return tb::centred(tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMinButton)), c.cx, px(kGap));
     }
     return tb::lay_out(c.cx, static_cast<int>(g.items.size()), px(kStart), side_now(), px(kGap), px(kMinButton), px(kMinButton));
@@ -622,7 +631,7 @@ std::wstring tip_now() {
     }
     switch (g.side.side) {
     case tb::Side::tray: {
-        if (g_tray_menu) {
+        if (g_wishes.tray_menu) {
             return std::wstring(t(Text::tb_tip_tray));
         }
         const auto shown = tray_shown();
@@ -995,7 +1004,7 @@ void refresh(bool redraw) {
                 full = tb::fills({window.left, window.top, window.right, window.bottom}, {s.left, s.top, s.right, s.bottom});
             }
             RECT dock{};
-            if (g_dock && GetWindowRect(g.main, &dock)) {
+            if (g_dock && g_wishes.step_aside && GetWindowRect(g.main, &dock)) {
                 // the dock floats over the windows; where one lies under it, it is out of the way until the mouse
                 // touches the screen's lower edge
                 for (const Entry& e : g.windows) {
@@ -1107,7 +1116,7 @@ void paint(Surface& s, const RECT& r, bool background) {
     }
 
     wchar_t time[32] = {}, date[32] = {};
-    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, time, static_cast<int>(std::size(time)));
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, g_wishes.seconds ? 0 : TIME_NOSECONDS, nullptr, nullptr, time, static_cast<int>(std::size(time)));
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, date, static_cast<int>(std::size(date)), nullptr);
     // the right side: tray icons, network, volume, battery, clock
     int x = r.right - px(kGap) - side_now();
@@ -1117,7 +1126,7 @@ void paint(Surface& s, const RECT& r, bool background) {
     }
     const auto hovered_side = [&](tb::Side side, int tray = 0) { return g.hover.part == tb::Part::clock && g.side == tb::SideHit{side, tray}; };
     int number = 0;
-    if (g_tray_menu && tray_cells() != 0) { // the arrow the icons wait behind
+    if (g_wishes.tray_menu && tray_cells() != 0) { // the arrow the icons wait behind
         const RECT cell{x, top, x + px(kTrayIcon), bottom};
         if (hovered_side(tb::Side::tray, 0)) {
             s.round(cell, px(6), p.hover);
@@ -1125,7 +1134,7 @@ void paint(Surface& s, const RECT& r, bool background) {
         s.glyph(L"\xE70E", cell, p.text, 8);
         x += px(kTrayIcon);
     }
-    for (const tb::TrayIcon* icon : g_tray_menu ? std::vector<const tb::TrayIcon*>() : tray_shown()) {
+    for (const tb::TrayIcon* icon : g_wishes.tray_menu ? std::vector<const tb::TrayIcon*>() : tray_shown()) {
         const RECT cell{x, top, x + px(kTrayIcon), bottom};
         if (hovered_side(tb::Side::tray, number)) {
             s.round(cell, px(6), p.hover);
@@ -1525,7 +1534,7 @@ void side_click(const tb::SideHit& at, bool right) {
         return;
     }
     const std::vector<const tb::TrayIcon*> shown = tray_shown();
-    if (at.side == tb::Side::tray && g_tray_menu) {
+    if (at.side == tb::Side::tray && g_wishes.tray_menu) {
         toggle_tray_menu();
         return;
     }
@@ -2198,7 +2207,7 @@ void paint_gpu(Bar& bar) {
 
 /// The look from the settings, for every bar: glass or solid, a dock or a bar from edge to edge.
 void apply_look() {
-    g_tray_menu = tray_menu_wanted();
+    g_wishes = read_wishes();
     const Look look = current_look();
     const Style style = current_style();
     const bool glass = glass_on(look, style), dock = dock_on(look, style), moved = dock != g_dock;
@@ -2597,7 +2606,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     paints_itself(g.main);
     g_bars.push_back({g.main, MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), {}, {}, false, false, false, nullptr, nullptr, true});
     g_dock = dock_on(current_look(), current_style()); // before the bar takes its place: the dock's strip is higher
-    g_tray_menu = tray_menu_wanted();
+    g_wishes = read_wishes();
     g.clock_font = make_font(font_face(current_style()), 8);
     if (g.replace) {
         if (!hide_windows_taskbar()) {

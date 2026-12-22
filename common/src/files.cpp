@@ -81,7 +81,21 @@ std::filesystem::path config_path() {
 }
 
 Error io_error(std::wstring_view what, unsigned long code) {
-    return Error{tf<Text::io_failed>(what, code)};
+    std::wstring message = tf<Text::io_failed>(what, code);
+    if (const std::wstring why = system_text(code); !why.empty()) {
+        message += L" (" + why + L")";
+    }
+    return Error{std::move(message)};
+}
+
+std::wstring system_text(unsigned long code) {
+    wchar_t buffer[512] = {};
+    const DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK, nullptr, code, 0, buffer, static_cast<DWORD>(std::size(buffer)), nullptr);
+    std::wstring out(buffer, n);
+    while (!out.empty() && (out.back() == L' ' || out.back() == L'.' || out.back() == L'\u3002')) {
+        out.pop_back();
+    }
+    return out;
 }
 
 Result<std::optional<std::string>> read_file(const std::filesystem::path& path) {

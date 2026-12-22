@@ -136,7 +136,8 @@ void open(HWND hwnd, const std::filesystem::path& file) {
     App& a = app();
     a.files.clear();
     std::error_code ec;
-    for (std::filesystem::directory_iterator it(file.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+    const bool folder = std::filesystem::is_directory(file, ec); // its pictures, from the first
+    for (std::filesystem::directory_iterator it(folder ? file : file.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
         if (photo::is_picture(it->path())) {
             a.files.push_back(it->path());
         }
@@ -144,7 +145,9 @@ void open(HWND hwnd, const std::filesystem::path& file) {
     // as Explorer sorts: "2.jpg" before "10.jpg"
     std::sort(a.files.begin(), a.files.end(), [](const auto& x, const auto& y) { return StrCmpLogicalW(x.filename().c_str(), y.filename().c_str()) < 0; });
     const auto at = std::find_if(a.files.begin(), a.files.end(), [&](const auto& other) { return iequals(other.native(), file.native()); });
-    if (at == a.files.end()) {
+    if (folder) {
+        a.index = 0; // without a picture in it the window shows its hint
+    } else if (at == a.files.end()) {
         a.files.insert(a.files.begin(), file); // not a known extension, or the folder cannot be listed: still try it
         a.index = 0;
     } else {

@@ -10,7 +10,6 @@ namespace wincpp::files {
 
 namespace {
 
-constexpr std::size_t kMaxHistory = 100;
 
 std::wstring lower(std::wstring_view s) {
     return to_wide(index::lower(to_utf8(s)));
@@ -298,38 +297,6 @@ std::wstring free_name(std::wstring_view wanted, const std::function<bool(const 
 
 std::wstring size_text(const Entry& entry) {
     return entry.folder ? std::wstring() : mft::human_size(entry.size);
-}
-
-void History::go(std::wstring path) {
-    if (path == now_) {
-        return;
-    }
-    back_.push_back(std::move(now_));
-    if (back_.size() > kMaxHistory) {
-        back_.erase(back_.begin());
-    }
-    forward_.clear();
-    now_ = std::move(path);
-}
-
-bool History::back() {
-    if (back_.empty()) {
-        return false;
-    }
-    forward_.push_back(std::move(now_));
-    now_ = std::move(back_.back());
-    back_.pop_back();
-    return true;
-}
-
-bool History::forward() {
-    if (forward_.empty()) {
-        return false;
-    }
-    back_.push_back(std::move(now_));
-    now_ = std::move(forward_.back());
-    forward_.pop_back();
-    return true;
 }
 
 } // namespace wincpp::files

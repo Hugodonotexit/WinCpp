@@ -4,6 +4,8 @@
 
 #include <wincodec.h>
 
+#include <wincpp/files.h>
+
 #include "helpers.h"
 #include "image.h"
 
@@ -86,7 +88,7 @@ TEST_CASE("what is no picture is an error, not a crash", "[photo][system]") {
     CHECK_FALSE(photo::decode(dir.path / L"bad.png", {0, 0, 0}));
     const auto missing = photo::decode(dir.path / L"missing.jpg", {0, 0, 0});
     REQUIRE_FALSE(missing);
-    CHECK(missing.error().message.starts_with(L"0x"));
+    CHECK(missing.error().message == system_text(ERROR_FILE_NOT_FOUND)); // in words, not a number
 }
 
 TEST_CASE("shrinking keeps the colour and the size", "[photo][system]") {

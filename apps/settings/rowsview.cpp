@@ -159,12 +159,12 @@ void paint(HWND h, HDC dc, const RECT& area) {
         const Row& row = g.rows[i];
         const int height = row_height(row.kind);
         const RECT r = {left, px(top), right, px(top + height)};
-        top += height + 4;
+        top += height + 4 + row.below;
         if (r.bottom < area.top || r.top > area.bottom) {
             continue;
         }
         if (row.kind == RowKind::header) {
-            if (fluent && i == 0) { // the page's name, as large as Windows 11 writes it
+            if (fluent && row.title) { // the page's name, as large as Windows 11 writes it
                 const auto old = wil::SelectObject(dc, title.get());
                 label(dc, row.label, {r.left, r.top, r.right, r.bottom}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOCLIP);
                 continue;
@@ -183,6 +183,16 @@ void paint(HWND h, HDC dc, const RECT& area) {
         const auto old = wil::SelectObject(dc, plain.get());
         const Colour ink = row.enabled ? p.text : p.dim;
         int value_right = r.right - side;
+        RECT named = r; // the row without its icon
+        if (row.icon != nullptr || row.picture != 0) {
+            const int size = px(20), y = (r.top + r.bottom - size) / 2;
+            if (row.icon != nullptr) {
+                DrawIconEx(dc, r.left + side, y, static_cast<HICON>(row.icon), size, size, 0, nullptr, DI_NORMAL);
+            } else {
+                glyph(dc, std::wstring_view(&row.picture, 1), {r.left + side, y, r.left + side + size, y + size}, p.dim, 11);
+            }
+            named.left += size + px(12);
+        }
         if (row.kind == RowKind::slider) {
             draw_slider(dc, r, row);
             label(dc, row.label, {r.left + side, r.top, track_of(r).first - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
@@ -199,10 +209,24 @@ void paint(HWND h, HDC dc, const RECT& area) {
         } else if (row.kind == RowKind::choice) {
             glyph(dc, L"\xE76C", {r.right - side - px(16), r.top, r.right - side + px(4), r.bottom}, p.dim, 8); // a small arrow: more behind the click
             value_right = r.right - side - px(20);
+        } else if (row.kind == RowKind::action && !row.verb.empty()) { // a button says what the click does
+            const int width = text_width(dc, row.verb) + px(28), middle = (r.top + r.bottom) / 2;
+            const RECT button = {r.right - px(10) - width, middle - px(14), r.right - px(10), middle + px(14)};
+            round_rect(dc, button, fluent ? px(8) : radius, mix(p.hover, p.text, !row.enabled ? 0.02F : hot ? 0.16F : 0.08F), mix(p.hover, p.text, row.enabled ? 0.2F : 0.08F));
+            label(dc, row.verb, button, ink, DT_CENTER | DT_VCENTER);
+            value_right = button.left - px(12);
+        } else if (row.fill) { // how full a drive is; red when little is left
+            const float full = std::clamp(*row.fill, 0.0F, 1.0F);
+            const int right_end = value_right - px(190), left_end = std::max(right_end - px(200), static_cast<int>(r.left + r.right) / 3), middle = (r.top + r.bottom) / 2;
+            if (right_end - left_end > px(40)) {
+                round_rect(dc, {left_end, middle - px(3), right_end, middle + px(3)}, px(6), mix(p.hover, p.text, 0.16F));
+                round_rect(dc, {left_end, middle - px(3), left_end + std::max(static_cast<int>(static_cast<float>(right_end - left_end) * full), px(6)), middle + px(3)}, px(6),
+                    full > 0.9F ? rgb(224, 72, 62) : p.accent);
+            }
         }
         const int value_width = std::min(text_width(dc, value) + px(4), static_cast<int>(r.right - r.left) * 6 / 10);
         label(dc, value, {value_right - value_width, r.top, value_right, r.bottom}, row.kind == RowKind::toggle && fluent ? ink : p.dim, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
-        label(dc, row.label, {r.left + side, r.top, value_right - value_width - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        label(dc, row.label, {named.left + side, r.top, value_right - value_width - px(10), r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
     }
     if (const Knob knob = bar_knob(h); knob.length > 0) { // thin until the pointer comes near
         const bool wide = g.bar_hot || g.bar_drag.has_value();
@@ -367,6 +391,17 @@ HWND create_rows_view(HWND parent) {
     wc.lpszClassName = kClass;
     RegisterClassW(&wc);
     return CreateWindowExW(0, kClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS, 0, 0, 0, 0, parent, nullptr, wc.hInstance, nullptr);
+}
+
+void pick_row(HWND view, std::wstring_view name) {
+    for (std::size_t i = 0; i < g.rows.size(); ++i) {
+        if (g.rows[i].label == name && clickable(g.rows[i])) {
+            g.focus = i;
+            reveal(view, i);
+            InvalidateRect(view, nullptr, FALSE);
+            return;
+        }
+    }
 }
 
 void set_rows(HWND view, std::vector<Row> rows, bool keep_place) {

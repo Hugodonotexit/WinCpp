@@ -109,6 +109,9 @@ void show() {
         g.rows.push_back(i);
     }
     SendMessageW(g.list, WM_SETREDRAW, TRUE, 0);
+    if (!g.rows.empty()) {
+        ListView_SetItemState(g.list, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED); // the newest: its text shows below
+    }
 }
 
 std::wstring render_xml(EVT_HANDLE event) {

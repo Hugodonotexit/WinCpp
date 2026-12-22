@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 
+#include <wil/resource.h>
 #include <wincpp/journal.h>
+#include <wincpp/processes.h>
 #include <wincpp/registry.h>
 #include <wincpp/utf16.h>
 
@@ -76,6 +78,44 @@ TEST_CASE("an update replaces the program and still uninstalls cleanly", "[insta
     CHECK(test::read_text(layout.target(du())) == "MZ v2");
     REQUIRE(uninstall(du(), layout));
     CHECK_FALSE(std::filesystem::exists(layout.root));
+}
+
+TEST_CASE("a program that runs is replaced beside itself", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& shell = *find_component(L"shell");
+    // a copy of a real program, started and held before its first instruction: Windows holds its file
+    wchar_t system[MAX_PATH] = {};
+    REQUIRE(GetSystemDirectoryW(system, MAX_PATH) != 0);
+    std::filesystem::copy_file(std::filesystem::path(system) / L"where.exe", layout.source / shell.exe, std::filesystem::copy_options::overwrite_existing);
+    REQUIRE(install(shell, layout));
+    const std::filesystem::path target = layout.target(shell);
+    const std::wstring brief = shell_command(target); // as Windows starts it: "WINCPP~1.EXE" where short names exist
+    STARTUPINFOW startup = {sizeof(startup)};
+    wil::unique_process_information running;
+    REQUIRE(CreateProcessW(brief.c_str(), nullptr, nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, system, &startup, &running));
+    const auto end = wil::scope_exit([&] {
+        TerminateProcess(running.hProcess, 1);
+        WaitForSingleObject(running.hProcess, 5000);
+    });
+    bool listed = false;
+    for (const ProcessInfo& process : list_processes()) {
+        listed = listed || (process.pid == running.dwProcessId && process.exe == shell.exe);
+    }
+    CHECK(listed); // by its whole name
+
+    test::write_text(layout.source / shell.exe, "MZ v2");
+    REQUIRE(install(shell, layout));
+    CHECK(test::read_text(target) == "MZ v2");
+    CHECK(std::filesystem::exists(target.native() + L".old")); // the running one
+    test::write_text(layout.source / shell.exe, "MZ v3");
+    REQUIRE(install(shell, layout));
+    CHECK(test::read_text(target) == "MZ v3");
+
+    TerminateProcess(running.hProcess, 1);
+    WaitForSingleObject(running.hProcess, 5000);
+    REQUIRE(uninstall(shell, layout));
+    CHECK_FALSE(std::filesystem::exists(layout.root)); // the old file went too
 }
 
 TEST_CASE("two components share the root and leave one by one", "[install][system]") {

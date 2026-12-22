@@ -131,11 +131,11 @@ int run(HWND main, std::span<const Key> keys) {
     ShowWindow(main, SW_SHOW);
     MSG m = {};
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        if (m.message == WM_KEYDOWN && GetAncestor(m.hwnd, GA_ROOT) == main) {
-            const bool ctrl = GetKeyState(VK_CONTROL) < 0;
+        if ((m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) && GetAncestor(m.hwnd, GA_ROOT) == main) {
+            const bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = m.message == WM_SYSKEYDOWN && GetKeyState(VK_MENU) < 0;
             bool sent = false;
             for (const Key& k : keys) {
-                if (k.ctrl == ctrl && k.vk == m.wParam) {
+                if (k.alt == alt && (k.alt ? !ctrl : k.ctrl == ctrl) && k.vk == m.wParam) {
                     SendMessageW(main, WM_COMMAND, k.command, 0);
                     sent = true;
                     break;

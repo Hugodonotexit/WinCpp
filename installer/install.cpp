@@ -279,8 +279,10 @@ bool stop_running(const Component& c, const Layout& layout, bool leaving) {
         }
     }
     if (c.id == L"shell") {
-        // both copies go first, or one would be ended in the middle of bringing Explorer back. Before an update
-        // that is all: the taskbar and the desktop stay, and the new copy finds them. On uninstall the exe is
+        if (!leaving) {
+            return false; // it guards the session: its file is moved aside and the new one runs from the next sign-in
+        }
+        // both copies go first, or one would be ended in the middle of bringing Explorer back. Then the exe is
         // asked to start Explorer if no shell runs, after Explorer is named as the shell again: started while
         // another program is, it may open a folder window and nothing else. The journal then writes the value
         // that was there before the install.
@@ -290,7 +292,7 @@ bool stop_running(const Component& c, const Layout& layout, bool leaving) {
             Sleep(100);
         }
         std::error_code ec;
-        if (leaving && std::filesystem::exists(exe, ec)) {
+        if (std::filesystem::exists(exe, ec)) {
             (void)reg_write(layout.winlogon_key, L"Shell", reg_sz(L"explorer.exe"));
             // as the user at the desktop: an Explorer started by this elevated process would run as administrator,
             // and so would every program opened from it
@@ -492,6 +494,35 @@ bool is_installed(const Component& c, const Layout& layout) {
     return std::filesystem::exists(layout.journal(c), ec);
 }
 
+/// A program that still runs holds its file against writing, but not against another name: "<exe>.old", as an update
+/// names it (update.cpp), whose clean-up takes it later. The value is where the file went; nothing when it was free.
+std::optional<std::filesystem::path> move_held_file(const std::filesystem::path& target) {
+    const wil::unique_hfile open(CreateFileW(target.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+    if (open || GetLastError() != ERROR_SHARING_VIOLATION) {
+        return std::nullopt;
+    }
+    std::filesystem::path old = target.native() + L".old";
+    if (!DeleteFileW(old.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) {
+        old += std::to_wstring(GetTickCount64()); // that one runs too
+    }
+    return MoveFileExW(target.c_str(), old.c_str(), 0) ? std::optional(old) : std::nullopt;
+}
+
+/// The files updates moved aside go with the program, or they would keep its folder.
+void remove_old_files(const std::filesystem::path& target) {
+    const std::wstring start = target.filename().native() + L".old";
+    std::error_code ec;
+    std::vector<std::filesystem::path> gone;
+    for (std::filesystem::directory_iterator it(target.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().filename().native().starts_with(start)) {
+            gone.push_back(it->path());
+        }
+    }
+    for (const std::filesystem::path& path : gone) {
+        std::filesystem::remove(path, ec);
+    }
+}
+
 Result<void> install(const Component& c, const Layout& layout) {
     const std::filesystem::path source = layout.source / c.exe;
     std::error_code ec;
@@ -504,7 +535,11 @@ Result<void> install(const Component& c, const Layout& layout) {
         return journal.error();
     }
     const bool waited = stop_running(c, layout, false);
+    const auto aside = move_held_file(layout.target(c));
     const auto done = apply(journal.value(), c, layout);
+    if (!done && aside && !std::filesystem::exists(layout.target(c), ec)) {
+        std::filesystem::rename(*aside, layout.target(c), ec); // the new file did not come: the old one stays
+    }
     if (waited) {
         start_together(layout); // also after a failure: the others were ended with this one
     }
@@ -564,6 +599,7 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
         return journal.error();
     }
     const bool waited = stop_running(c, layout, true);
+    remove_old_files(layout.target(c));
     const auto undone = journal.value().undo();
     if (waited) {
         start_together(layout);

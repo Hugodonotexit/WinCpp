@@ -684,8 +684,6 @@ set_sec_definitions = 病毒定義
 set_sec_ok = 正常
 set_sec_attention = 需要注意
 set_sec_unknown = 未知
-set_sec_on = 開啟
-set_sec_off = 關閉
 set_sec_none = 無
 set_sec_actions = 動作
 set_sec_quick = 快速掃描
@@ -1210,3 +1208,33 @@ fm_pick_title = 選擇程式：開啟它即可選定
 # The installer: everything and the clean-up
 setup_all = 全部,包含 Windows 清理
 setup_all_about = 與上一項相同,另外安裝兩個清理程式。安裝它們還不會清理任何東西:wincpp-debloat 關閉遙測、廣告和背景服務,也能還原;wincpp-purge 永久移除預先安裝的 Store 應用程式。兩者都只在您執行時才動作。
+
+# Settings: search, startup apps, buttons, taskbar and WinCpp itself
+set_search = 尋找設定
+set_found = 結果
+set_found_none = 找不到「{0}」
+set_startup = 啟動應用程式
+set_home_startup = 登入時啟動的程式
+set_startup_user = 您的帳戶
+set_startup_all = 所有使用者
+set_startup_none = 沒有自動啟動的程式
+set_startup_admin = 「{0}」會為此電腦的所有使用者啟動,變更需要系統管理員權限。要以系統管理員身分重新開啟設定嗎?
+set_do_scan = 掃描
+set_do_empty = 清空
+set_do_delete = 刪除
+set_do_open = 開啟
+set_do_check = 檢查
+set_do_install = 安裝
+set_do_search = 搜尋
+set_do_update = 更新
+set_do_uninstall = 解除安裝
+set_tb_left = 圖示靠左(全寬工作列)
+set_tb_aside = 有視窗位於下方時隱藏浮動 Dock
+set_tb_seconds = 時鐘顯示秒數
+set_tb_tint = 玻璃色調
+set_about_update = WinCpp 更新
+set_about_newer = {0} 可用
+
+# Settings: the names of the styles
+set_style_dark = Windows 11 (深色)
+set_style_light = Windows 11 (淺色)

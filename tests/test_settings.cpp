@@ -32,6 +32,51 @@ TEST_CASE("a page is found by its name or by Windows' address", "[settings]") {
     CHECK(page_for(L"C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe") == Page::personalization);
 }
 
+TEST_CASE("a setting is found by the words of its name and its page", "[settings]") {
+    const std::vector<Setting> all = {{L"Real-time protection", L"Security", Page::security}, {L"Scale", L"Display", Page::display}, {L"Night light", L"Display", Page::display},
+        {L"Protection", L"Security", Page::security}, {L"\u00C9cran", L"Affichage", Page::display}};
+    CHECK(find_settings(all, L"").empty());
+    CHECK(find_settings(all, L"   ").empty());
+    CHECK(find_settings(all, L"nothing like it").empty());
+    CHECK(find_settings(all, L"LIGHT night") == std::vector<std::size_t>{2}); // any order, any case
+    CHECK(find_settings(all, L"protection") == std::vector<std::size_t>{3, 0}); // the name that begins with it first
+    CHECK(find_settings(all, L"display scale") == std::vector<std::size_t>{1}); // one word of the page
+    CHECK(find_settings(all, L"display") == std::vector<std::size_t>{1, 2});
+    CHECK(find_settings(all, L"ecran") == std::vector<std::size_t>{4}); // without its accent
+    CHECK(page_for(L"ms-settings:startupapps") == Page::startup);
+}
+
+TEST_CASE("where a program's icon lies", "[settings]") {
+    CHECK(split_icon(L"C:\\a b\\x.exe,3") == IconPlace{L"C:\\a b\\x.exe", 3});
+    CHECK(split_icon(L"\"C:\\a\\x.exe\",-101") == IconPlace{L"C:\\a\\x.exe", -101});
+    CHECK(split_icon(L" C:\\a\\x.ico ") == IconPlace{L"C:\\a\\x.ico", 0});
+    CHECK(split_icon(L"C:\\a, b\\x.ico") == IconPlace{L"C:\\a, b\\x.ico", 0}); // a comma of the name
+    CHECK_FALSE(split_icon(L""));
+    CHECK_FALSE(split_icon(L",0"));
+    CHECK_FALSE(split_icon(L"\\\\server\\share\\x.exe,0"));
+}
+
+TEST_CASE("back and forward go through the places a window was at", "[settings]") {
+    History h{Place{}}; // opened on the home grid
+    CHECK((!h.can_back() && !h.can_forward()));
+    CHECK((!h.back() && !h.forward()));
+    h.go(Page::sound);
+    h.go(Page::sound); // where it is already: nothing to go back to twice
+    h.go(Page::about);
+    CHECK(h.current() == Place(Page::about));
+    REQUIRE(h.back());
+    CHECK(h.current() == Place(Page::sound));
+    REQUIRE(h.back());
+    CHECK(h.current() == Place{});
+    CHECK(!h.can_back());
+    REQUIRE(h.forward());
+    CHECK(h.current() == Place(Page::sound));
+    h.go(Place{}); // somewhere new: the way forward to About is forgotten
+    CHECK(!h.can_forward());
+    REQUIRE(h.back());
+    CHECK(h.current() == Place(Page::sound));
+}
+
 TEST_CASE("a switch is a number with a meaning", "[settings]") {
     // AppsUseLightTheme: dark mode is on when the number is 0; without the value Windows is light
     CHECK(toggle_on(0U, 0, 1));
@@ -57,6 +102,11 @@ TEST_CASE("rows are found where they are drawn", "[settings]") {
     CHECK(named.front().label == L"A page of its own");
     CHECK(with_title(named, L"A page of its own").size() == before + 1);
     CHECK(with_title({}, L"Empty").size() == 1);
+    CHECK(named.front().below == 0); // a header follows
+    const std::vector<Row> close = with_title({{RowKind::info, L"C", L"x", false, true, 0}}, L"P");
+    CHECK(row_top(close, 1) == 44 + close.front().below);
+    CHECK(row_at(close, row_top(close, 1)) == 1U);
+    CHECK_FALSE(row_at(close, row_top(close, 1) - 1));
     CHECK(row_top(rows, 0) == 0);
     CHECK(row_top(rows, 1) == 44);
     CHECK(row_top(rows, 2) == 96);

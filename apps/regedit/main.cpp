@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <wincpp/config.h>
+#include <wincpp/history.h>
 #include <wincpp/processes.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
@@ -23,11 +24,11 @@ namespace re = wincpp::regedit;
 namespace {
 
 // control ids
-constexpr UINT kPathId = 1, kTreeId = 2, kListId = 3;
+constexpr UINT kPathId = 1, kTreeId = 2, kListId = 3, kBackId = 4, kForwardId = 5;
 // commands
 enum Command : UINT {
     kElevate = 1001, kRefresh, kImport, kExport, kModify, kDelete, kRename, kPermissions, kFind, kFindNext, kStop,
-    kNewKey, kNewString, kNewDword, kNewQword, kNewMulti, kNewExpand, kNewBinary,
+    kNewKey, kNewString, kNewDword, kNewQword, kNewMulti, kNewExpand, kNewBinary, kBack, kForward,
 };
 constexpr UINT kFound = WM_APP + 1; // the search thread is done; lParam owns a Found
 
@@ -37,7 +38,9 @@ struct Found {
 };
 
 struct State {
-    HWND main = nullptr, tree = nullptr, list = nullptr, path = nullptr;
+    HWND main = nullptr, tree = nullptr, list = nullptr, path = nullptr, back = nullptr, forward = nullptr;
+    History<std::wstring> history; // the keys that were selected
+    bool stepping = false;         // on the way to one of them: not a new place
     std::vector<re::Value> shown; // the rows of the list
     std::optional<re::Search> search;
     std::wstring needle;
@@ -163,6 +166,11 @@ void find(bool ask) {
     }).detach();
 }
 
+void show_steps() {
+    EnableWindow(g.back, g.history.can_back());
+    EnableWindow(g.forward, g.history.can_forward());
+}
+
 /// Opens the tree down to `path` and selects the value in the list.
 void go_to(std::wstring_view path, const std::optional<std::wstring>& value) {
     HTREEITEM item = nullptr;
@@ -195,6 +203,16 @@ void go_to(std::wstring_view path, const std::optional<std::wstring>& value) {
         }
     }
     SetFocus(g.tree);
+}
+
+/// To the key selected before, or after. A key deleted meanwhile leads to the nearest one above it.
+void step(bool forward) {
+    if (forward ? g.history.forward() : g.history.back()) {
+        g.stepping = true;
+        go_to(g.history.current(), std::nullopt);
+        g.stepping = false;
+        show_steps();
+    }
 }
 
 void search_done(Found* raw) {
@@ -478,6 +496,8 @@ void command(UINT id) {
     case kNewMulti: new_value(REG_MULTI_SZ); break;
     case kNewExpand: new_value(REG_EXPAND_SZ); break;
     case kNewBinary: new_value(REG_BINARY); break;
+    case kBack: step(false); break;
+    case kForward: step(true); break;
     default: break;
     }
 }
@@ -485,6 +505,13 @@ void command(UINT id) {
 void create(HWND h) {
     g.main = h;
     g.path = ctl(h, L"EDIT", L"", ES_READONLY | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kPathId);
+    g.back = ctl(h, L"BUTTON", L"\x2190", WS_TABSTOP, 0, kBackId);
+    g.forward = ctl(h, L"BUTTON", L"\x2192", WS_TABSTOP, 0, kForwardId);
+    set_kind(g.back, Kind::flat);
+    set_kind(g.forward, Kind::flat);
+    set_tip(g.back, t(Text::fm_m_back));
+    set_tip(g.forward, t(Text::fm_m_forward));
+    show_steps();
     g.tree = tree(h, kTreeId);
     const Column columns[] = {{std::wstring(t(Text::re_col_name)), 200}, {std::wstring(t(Text::re_col_type)), 130}, {std::wstring(t(Text::re_col_data)), 420}};
     g.list = list(h, kListId, columns);
@@ -496,7 +523,8 @@ void create(HWND h) {
         {std::wstring(t(Text::re_file)), {item(kElevate, Text::re_elevate), item(kRefresh, Text::re_refresh, L"\tF5"), {0, L""}, item(kImport, Text::re_import),
             item(kExport, Text::re_export)}},
         {std::wstring(t(Text::re_edit)), {item(kModify, Text::re_modify, L"\tEnter"), item(kDelete, Text::re_delete, L"\tDel"), item(kRename, Text::re_rename, L"\tF2"),
-            item(kPermissions, Text::re_permissions), {0, L""}, item(kFind, Text::re_find, L"\tCtrl+F"), item(kFindNext, Text::re_find_next, L"\tF3")}},
+            item(kPermissions, Text::re_permissions), {0, L""}, item(kFind, Text::re_find, L"\tCtrl+F"), item(kFindNext, Text::re_find_next, L"\tF3"), {0, L""},
+            item(kBack, Text::fm_m_back, L"\tAlt+Left"), item(kForward, Text::fm_m_forward, L"\tAlt+Right")}},
         {std::wstring(t(Text::re_new)), {item(kNewKey, Text::re_new_key), {0, L""}, item(kNewString, Text::re_new_string), item(kNewDword, Text::re_new_dword),
             item(kNewQword, Text::re_new_qword), item(kNewMulti, Text::re_new_multi), item(kNewExpand, Text::re_new_expand), item(kNewBinary, Text::re_new_binary)}},
     };
@@ -509,6 +537,13 @@ LRESULT notify(const NMHDR* n, LPARAM lp) {
     }
     if (n->idFrom == kTreeId && n->code == TVN_SELCHANGEDW) {
         show_values();
+        if (!g.stepping && current_item() != nullptr) {
+            if (g.history.current().empty()) {
+                g.history = History<std::wstring>(path_of(current_item())); // the first key: nothing lies before it
+            }
+            g.history.go(path_of(current_item()));
+            show_steps();
+        }
     } else if (n->idFrom == kTreeId && n->code == TVN_ITEMEXPANDINGW) {
         const auto* change = reinterpret_cast<const NMTREEVIEWW*>(lp);
         if (change->action == TVE_EXPAND) {
@@ -536,8 +571,10 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SIZE: {
         const SIZE c = client(h);
-        const int top = px(26), left = c.cx / 3;
-        place(g.path, 0, 0, c.cx, top);
+        const int top = px(32), left = c.cx / 3, button = px(36);
+        place(g.back, px(2), px(2), button, top - px(4));
+        place(g.forward, px(2) + button, px(2), button, top - px(4));
+        place(g.path, px(8) + 2 * button, px(3), std::max(static_cast<int>(c.cx) - px(12) - 2 * button, px(40)), top - px(6));
         place(g.tree, 0, top, left, c.cy - top);
         place(g.list, left, top, c.cx - left, c.cy - top);
         return 0;
@@ -548,11 +585,19 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NOTIFY:
         return notify(reinterpret_cast<const NMHDR*>(lp), lp);
     case WM_COMMAND:
-        // menu and keys only: a control (the path field) sends WM_COMMAND too
+        // menu and keys, and the two arrows: the path field sends WM_COMMAND too
         if (lp == 0) {
             command(LOWORD(wp));
+        } else if ((LOWORD(wp) == kBackId || LOWORD(wp) == kForwardId) && HIWORD(wp) == BN_CLICKED) {
+            command(LOWORD(wp) == kBackId ? kBack : kForward);
         }
         return 0;
+    case WM_APPCOMMAND: // a mouse's thumb buttons and a keyboard's browser keys
+        if (const UINT asked = GET_APPCOMMAND_LPARAM(lp); asked == APPCOMMAND_BROWSER_BACKWARD || asked == APPCOMMAND_BROWSER_FORWARD) {
+            command(asked == APPCOMMAND_BROWSER_BACKWARD ? kBack : kForward);
+            return TRUE;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
     case kFound:
         search_done(reinterpret_cast<Found*>(lp));
         return 0;
@@ -570,6 +615,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     apply_configured_language();
     const HWND main = window(L"WinCppRegedit", t(Text::re_title), 960, 600, window_proc);
-    const Key keys[] = {{false, VK_F5, kRefresh}, {true, 'F', kFind}, {false, VK_F3, kFindNext}, {false, VK_ESCAPE, kStop}, {false, VK_F2, kRename}};
+    const Key keys[] = {{false, VK_F5, kRefresh}, {true, 'F', kFind}, {false, VK_F3, kFindNext}, {false, VK_ESCAPE, kStop}, {false, VK_F2, kRename},
+        {false, VK_LEFT, kBack, true}, {false, VK_RIGHT, kForward, true}};
     return run(main, keys);
 }

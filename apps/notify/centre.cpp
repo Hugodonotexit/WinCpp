@@ -63,7 +63,7 @@ void paint(HWND h, HDC dc, const RECT& r) {
     if (g.hot == Hot::clear) {
         round_rect(dc, c.clear, px(12), p.hover);
     }
-    label(dc, t(Text::nt_clear), c.clear, p.text, DT_CENTER);
+    label(dc, t(Text::nt_clear), c.clear, g.entries.empty() ? mix(p.dim, p.bg, 0.4F) : p.text, DT_CENTER);
     if (g.entries.empty()) {
         const int mid = (px(kHead) + r.bottom) / 2;
         glyph(dc, L"\uEA8F", {r.left, mid - px(90), r.right, mid - px(20)}, mix(p.dim, p.bg, 0.3F), 32);
@@ -168,7 +168,7 @@ void clear_all(HWND h) {
 
 void mouse_move(HWND h, POINT at) {
     const Controls c = controls(h);
-    const Hot hot = inside(c.area, at) ? Hot::quiet_switch : inside(c.clear, at) ? Hot::clear : Hot::none;
+    const Hot hot = inside(c.area, at) ? Hot::quiet_switch : !g.entries.empty() && inside(c.clear, at) ? Hot::clear : Hot::none;
     if (hot != Hot::none) {
         SetCursor(LoadCursorW(nullptr, IDC_HAND));
     }

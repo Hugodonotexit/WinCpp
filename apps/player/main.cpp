@@ -91,7 +91,7 @@ void layout() {
     int x = px(4);
     const std::pair<HWND, int> row[] = {{g.open, 80}, {g.previous, 40}, {g.play, 40}, {g.next, 40}, {g.volume, 130}, {g.time, 130}};
     for (const auto& [control, wide] : row) {
-        place(control, x, bar + px(32) + (control == g.time ? px(6) : 0), px(wide), px(28));
+        place(control, x, bar + px(32) + (control == g.time ? px(6) : control == g.volume ? px(2) : 0), px(wide), px(28));
         x += px(wide + 4);
     }
     if (g.player) {

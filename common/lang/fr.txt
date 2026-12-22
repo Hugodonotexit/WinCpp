@@ -684,8 +684,6 @@ set_sec_definitions = Définitions de virus
 set_sec_ok = OK
 set_sec_attention = attention requise
 set_sec_unknown = inconnu
-set_sec_on = activé
-set_sec_off = désactivé
 set_sec_none = aucun
 set_sec_actions = Actions
 set_sec_quick = Analyse rapide
@@ -1210,3 +1208,33 @@ fm_pick_title = Choisissez un programme : ouvrez-le pour le choisir
 # The installer: everything and the clean-up
 setup_all = Tout, avec le nettoyage de Windows
 setup_all_about = Comme le choix ci-dessus, avec en plus les deux programmes de nettoyage. Les installer ne nettoie encore rien : wincpp-debloat coupe et rétablit la télémétrie, les publicités et les services d'arrière-plan, wincpp-purge retire pour de bon les applications du Store fournies, chacun seulement quand vous le lancez.
+
+# Settings: search, startup apps, buttons, taskbar and WinCpp itself
+set_search = Rechercher un paramètre
+set_found = Résultats
+set_found_none = Aucun résultat pour '{0}'
+set_startup = Applications au démarrage
+set_home_startup = Ce qui démarre à l'ouverture de session
+set_startup_user = Votre compte
+set_startup_all = Tous les utilisateurs
+set_startup_none = Rien ne démarre tout seul
+set_startup_admin = '{0}' démarre pour tous les utilisateurs de ce PC ; le modifier demande des droits d'administrateur. Relancer Paramètres en tant qu'administrateur ?
+set_do_scan = Analyser
+set_do_empty = Vider
+set_do_delete = Supprimer
+set_do_open = Ouvrir
+set_do_check = Vérifier
+set_do_install = Installer
+set_do_search = Rechercher
+set_do_update = Mettre à jour
+set_do_uninstall = Désinstaller
+set_tb_left = Icônes au bord gauche (barre pleine largeur)
+set_tb_aside = Le dock flottant se cache quand une fenêtre est dessous
+set_tb_seconds = Secondes dans l'horloge
+set_tb_tint = Teinte du verre
+set_about_update = Mises à jour de WinCpp
+set_about_newer = {0} est disponible
+
+# Settings: the names of the styles
+set_style_dark = Windows 11 (sombre)
+set_style_light = Windows 11 (clair)

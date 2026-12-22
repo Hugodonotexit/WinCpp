@@ -1,6 +1,8 @@
 // The file manager without Windows: the rows of a folder and their order, where a path leads up to, the pieces of
 // the address bar, what may be a file's name, and the back/forward history of a window.
 #pragma once
+#include <wincpp/history.h>
+
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -119,20 +121,6 @@ std::wstring zip_stem(std::span<const std::wstring> names, std::wstring_view fol
 /// One argument of a command line, quoted the way Windows programs read it.
 std::wstring quoted(std::wstring_view argument);
 
-class History {
-  public:
-    explicit History(std::wstring start) : now_(std::move(start)) {}
-    const std::wstring& current() const noexcept { return now_; }
-    /// Going somewhere new forgets the way forward. Going to where the window already is does nothing.
-    void go(std::wstring path);
-    bool can_back() const noexcept { return !back_.empty(); }
-    bool can_forward() const noexcept { return !forward_.empty(); }
-    bool back();
-    bool forward();
-
-  private:
-    std::wstring now_;
-    std::vector<std::wstring> back_, forward_;
-};
+using History = wincpp::History<std::wstring>;
 
 } // namespace wincpp::files

@@ -684,8 +684,6 @@ set_sec_definitions = Definice virů
 set_sec_ok = V pořádku
 set_sec_attention = vyžaduje pozornost
 set_sec_unknown = neznámé
-set_sec_on = zapnuto
-set_sec_off = vypnuto
 set_sec_none = žádný
 set_sec_actions = Akce
 set_sec_quick = Rychlá kontrola
@@ -1210,3 +1208,33 @@ fm_pick_title = Vyberte program: otevřením jej zvolíte
 # The installer: everything and the clean-up
 setup_all = Vše, včetně úklidu Windows
 setup_all_about = Jako volba výše a k tomu oba úklidové programy. Jejich instalace zatím nic neuklidí: wincpp-debloat vypíná a zase zapíná telemetrii, reklamy a služby na pozadí, wincpp-purge natrvalo odebírá předinstalované aplikace ze Storu, každý až po spuštění.
+
+# Settings: search, startup apps, buttons, taskbar and WinCpp itself
+set_search = Najít nastavení
+set_found = Výsledky
+set_found_none = Pro '{0}' nebylo nic nalezeno
+set_startup = Aplikace po spuštění
+set_home_startup = Co se spustí po přihlášení
+set_startup_user = Váš účet
+set_startup_all = Všichni uživatelé
+set_startup_none = Nic se nespouští samo
+set_startup_admin = '{0}' se spouští všem uživatelům tohoto počítače, změna proto vyžaduje práva správce. Spustit Nastavení znovu jako správce?
+set_do_scan = Prohledat
+set_do_empty = Vysypat
+set_do_delete = Odstranit
+set_do_open = Otevřít
+set_do_check = Zkontrolovat
+set_do_install = Nainstalovat
+set_do_search = Hledat
+set_do_update = Aktualizovat
+set_do_uninstall = Odinstalovat
+set_tb_left = Ikony u levého okraje (panel přes celou šířku)
+set_tb_aside = Plovoucí dok se skryje, když je pod ním okno
+set_tb_seconds = Sekundy v hodinách
+set_tb_tint = Tónování skla
+set_about_update = Aktualizace WinCpp
+set_about_newer = {0} je k dispozici
+
+# Settings: the names of the styles
+set_style_dark = Windows 11 (tmavý)
+set_style_light = Windows 11 (světlý)

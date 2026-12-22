@@ -2392,6 +2392,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case kPlaces:
         take_places();
         return 0;
+    case WM_APPCOMMAND: // the thumb buttons over anything but the list, and a keyboard's browser keys
+        if (const UINT asked = GET_APPCOMMAND_LPARAM(lp); asked == APPCOMMAND_BROWSER_BACKWARD || asked == APPCOMMAND_BROWSER_FORWARD) {
+            command(asked == APPCOMMAND_BROWSER_BACKWARD ? kBack : kForward);
+            return TRUE;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
     case WM_DEVICECHANGE:
         ask_disks(); // a stick went in or out
         return TRUE;
@@ -2497,7 +2503,8 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     reload();
     take_places();
     SetTimer(main, kLateTimer, USER_TIMER_MINIMUM, nullptr); // timers come after the drawing
-    const Key keys[] = {{false, VK_F5, kRefresh}, {true, L'T', kNewTab}, {true, L'W', kCloseTab}, {true, VK_TAB, kNextTab}};
+    const Key keys[] = {{false, VK_F5, kRefresh}, {true, L'T', kNewTab}, {true, L'W', kCloseTab}, {true, VK_TAB, kNextTab},
+        {false, VK_LEFT, kBack, true}, {false, VK_RIGHT, kForward, true}, {false, VK_UP, kUp, true}};
     const int code = run(main, keys);
     g.reader = {};
     g.side = {};

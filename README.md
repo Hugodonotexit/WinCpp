@@ -10,6 +10,32 @@ uninstall that first.
 > Early software that can replace your taskbar and desktop. Read [docs/install.md](docs/install.md) before you
 > install the `taskbar`, `desktop`, `shell`, `purge` or `debloat` components, and try it in a virtual machine first.
 
+## Install
+
+1. Download `WinCpp.exe` from the [latest release](https://github.com/Hugodonotexit/WinCpp/releases/latest) and
+   start it. Windows asks for administrator rights.
+2. Pick **WinCpp in place of Windows** and press **Install**: everything but the Windows clean-up
+   (**Everything, with the Windows clean-up** installs the two clean-up programs too). Or
+   **Programs only**, which replaces and removes nothing in Windows, or **Choose yourself**: the list has four
+   groups and is ticked as your PC is.
+3. The last page shows how each component went. The WinCpp taskbar, desktop and search card start at once, and
+   at every sign-in from then on.
+
+To go back, start `WinCpp.exe` again and press **Remove WinCpp**: every component goes, what they changed in
+Windows is put back, and the Windows taskbar and desktop return. One component alone: **Choose yourself**, take
+its tick away, **Apply**.
+
+The same from a terminal opened as administrator, with `wincpp-setup.exe` from the same release:
+
+```powershell
+.\wincpp-setup.exe list                                # the components and whether they are installed
+.\wincpp-setup.exe install files taskmgr --dry-run     # what would change; changes nothing
+.\wincpp-setup.exe install files taskmgr notepad calc updates
+.\wincpp-setup.exe uninstall files
+```
+
+[docs/install.md](docs/install.md) has the details: what each component changes, how to go back, and how to get Explorer back if the taskbar fails.
+
 ## What is in it
 
 | Component | Program | What it is |
@@ -80,32 +106,6 @@ Every run and how it was made: [docs/benchmark.md](docs/benchmark.md).
 The file manager writes ZIP files itself on all cores since 0.2.1; with `tar.exe`, as before, the ZIP row was
 0.89 s. In 0.2.0 the search took 33 ms, the folder window 66 ms and the shell had 78 MB in use. What changed, and
 what the figures do not show, is in the same document.
-
-## Install
-
-1. Download `WinCpp.exe` from the [latest release](https://github.com/Hugodonotexit/WinCpp/releases/latest) and
-   start it. Windows asks for administrator rights.
-2. Pick **WinCpp in place of Windows** and press **Install**: everything but the Windows clean-up
-   (**Everything, with the Windows clean-up** installs the two clean-up programs too). Or
-   **Programs only**, which replaces and removes nothing in Windows, or **Choose yourself**: the list has four
-   groups and is ticked as your PC is.
-3. The last page shows how each component went. The WinCpp taskbar, desktop and search card start at once, and
-   at every sign-in from then on.
-
-To go back, start `WinCpp.exe` again and press **Remove WinCpp**: every component goes, what they changed in
-Windows is put back, and the Windows taskbar and desktop return. One component alone: **Choose yourself**, take
-its tick away, **Apply**.
-
-The same from a terminal opened as administrator, with `wincpp-setup.exe` from the same release:
-
-```powershell
-.\wincpp-setup.exe list                                # the components and whether they are installed
-.\wincpp-setup.exe install files taskmgr --dry-run     # what would change; changes nothing
-.\wincpp-setup.exe install files taskmgr notepad calc updates
-.\wincpp-setup.exe uninstall files
-```
-
-[docs/install.md](docs/install.md) has the details: what each component changes, how to go back, and how to get Explorer back if the taskbar fails.
 
 ## Build it yourself
 

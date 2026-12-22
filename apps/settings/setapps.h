@@ -15,12 +15,14 @@ struct RawApp {
     std::wstring name, publisher, version, uninstall, parent;
     std::uint32_t size_kb = 0;
     bool system_component = false, per_user = false;
+    std::wstring icon{};
 };
 
 struct App {
     std::wstring name, publisher, version, uninstall;
     std::uint32_t size_kb = 0;
     bool per_user = false;
+    std::wstring icon{}; // DisplayIcon: a file, perhaps quoted, perhaps with ",number" after it
     bool operator==(const App&) const = default;
 };
 
@@ -30,6 +32,15 @@ std::vector<App> installed_apps(std::vector<RawApp> raw);
 
 /// "1.2.3 · Publisher · 45 MB", leaving out what is not known.
 std::wstring app_details(const App& app, wchar_t point);
+
+struct IconPlace {
+    std::wstring file;
+    int index = 0;
+    bool operator==(const IconPlace&) const = default;
+};
+/// Where a DisplayIcon points. Nothing for an empty one, and for one on another computer: a program that is
+/// switched off there would hold up the window.
+std::optional<IconPlace> split_icon(std::wstring_view text);
 
 struct Command {
     std::wstring exe, arguments;

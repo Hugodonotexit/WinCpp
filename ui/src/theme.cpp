@@ -354,6 +354,8 @@ BOOL CALLBACK style_child(HWND h, LPARAM) {
         SendMessageW(h, LVM_SETTEXTCOLOR, 0, static_cast<LPARAM>(p.text));
         SetWindowSubclass(h, header_proc, 2, 0);
     } else if (cls == L"systreeview32") {
+        // drawn beside the window and shown at once: text drawn straight into it after draw_tree's smooth mark got lost
+        SendMessageW(h, TVM_SETEXTENDEDSTYLE, TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
         SendMessageW(h, TVM_SETBKCOLOR, 0, static_cast<LPARAM>(p.bg));
         SendMessageW(h, TVM_SETTEXTCOLOR, 0, static_cast<LPARAM>(p.text));
         SendMessageW(h, TVM_SETITEMHEIGHT, static_cast<WPARAM>(is_fluent(current_style()) ? px(26) & ~1 : -1), 0);
@@ -510,12 +512,15 @@ void draw_fluent_button(const NMCUSTOMDRAW& c, HWND h, Kind kind, bool pressed, 
             const int middle = (rc.top + rc.bottom) / 2;
             round_rect(c.hdc, RECT{rc.left, middle - px(8), rc.left + px(3), middle + px(8)}, px(3), p.accent);
         }
+        const Colour ink = IsWindowEnabled(h) != FALSE ? p.text : mix(p.bg, p.text, 0.38f); // an arrow with nowhere to go
         int left = rc.left + px(14);
         if (const auto picture = static_cast<wchar_t>(reinterpret_cast<INT_PTR>(GetPropW(h, L"wincpp-glyph"))); picture != 0) {
-            glyph(c.hdc, std::wstring_view(&picture, 1), RECT{left, rc.top, left + px(20), rc.bottom}, p.text, 11);
+            // a button of a picture alone has it in its middle
+            const RECT box = caption.empty() ? rc : RECT{left, rc.top, left + px(20), rc.bottom};
+            glyph(c.hdc, std::wstring_view(&picture, 1), box, ink, 11);
             left += px(32);
         }
-        label(c.hdc, caption, RECT{left, rc.top, rc.right - px(8), rc.bottom}, p.text, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+        label(c.hdc, caption, RECT{left, rc.top, rc.right - px(8), rc.bottom}, ink, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
         break;
     }
     case Kind::page:
@@ -606,7 +611,10 @@ std::optional<LRESULT> draw_button(const NMCUSTOMDRAW& c) {
         } else if (level > 0.0f) {
             round_rect(c.hdc, RECT{rc.left, rc.top, rc.right, rc.bottom - px(4)}, radius, mix(strip, p.bg, level * 0.8f));
         }
-        const Colour ink = active ? p.text : mix(p.dim, p.text, level);
+        const Colour ink = IsWindowEnabled(h) == FALSE ? mix(strip, p.dim, 0.45f) : active ? p.text : mix(p.dim, p.text, level);
+        if (const auto picture = static_cast<wchar_t>(reinterpret_cast<INT_PTR>(GetPropW(h, L"wincpp-glyph"))); caption.empty() && picture != 0) {
+            glyph(c.hdc, std::wstring_view(&picture, 1), rc, ink, 11); // a button of a picture alone, as the arrows of Settings
+        }
         label(c.hdc, caption, RECT{rc.left + px(12), rc.top, rc.right - (kind == Kind::tab ? px(30) : px(12)), rc.bottom}, ink, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
         if (kind == Kind::tab && (active || level > 0.0f)) {
             glyph(c.hdc, L"\uE8BB", RECT{rc.right - px(30), rc.top, rc.right - px(8), rc.bottom}, p.dim, 7);

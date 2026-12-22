@@ -98,5 +98,7 @@ TEST_CASE("the folders WinCpp uses are known", "[files][system]") {
     CHECK(install_root().filename() == L"WinCpp");
     CHECK(install_root().is_absolute());
     CHECK(config_path().filename() == L"config.ini");
+    CHECK(io_error(L"a.txt", 5).message.starts_with(L"a.txt: error 5 (")); // then what Windows says, in its language
+    CHECK(system_text(0x2FFFFFFF).empty());
     CHECK(std::filesystem::exists(exe_path()));
 }

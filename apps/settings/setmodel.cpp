@@ -5,6 +5,8 @@
 #include <iterator>
 #include <utility>
 
+#include <windows.h> // comparing texts as the user's language does
+
 namespace wincpp::settings {
 
 namespace {
@@ -39,6 +41,8 @@ std::vector<Row> with_title(std::vector<Row> rows, std::wstring_view title) {
         head.label = std::wstring(title);
         rows.insert(rows.begin(), std::move(head));
     }
+    rows.front().title = true;
+    rows.front().below = rows.size() > 1 && rows[1].kind != RowKind::header ? 12 : 0; // a header brings its own room
     return rows;
 }
 
@@ -96,7 +100,7 @@ Page page_for(std::wstring_view argument) {
     // the start of the name decides: Windows has dozens of addresses per area ("personalization-colors", "appsfeatures-app")
     static constexpr std::pair<std::wstring_view, Page> kNames[] = {{L"taskbar", Page::taskbar}, {L"personalization-taskbar", Page::taskbar}, {L"menu", Page::menu}, {L"contextmenu", Page::menu}, {L"windowsupdate", Page::update}, {L"update", Page::update}, {L"windowsdefender", Page::security}, {L"security", Page::security}, {L"display", Page::display}, {L"screenrotation", Page::display}, {L"bluetooth", Page::bluetooth}, {L"connecteddevices", Page::bluetooth}, {L"network-airplanemode", Page::bluetooth}, {L"network-wifi", Page::wifi}, {L"wifi", Page::wifi}, {L"wi-fi", Page::wifi}, {L"network", Page::network}, {L"sound", Page::sound}, {L"apps-volume", Page::sound}, {L"audio", Page::sound},
         {L"power", Page::power}, {L"battery", Page::power}, {L"storage", Page::power}, {L"disksandvolumes", Page::power}, {L"personalization", Page::personalization}, {L"colors", Page::personalization},
-        {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::apps},
+        {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"startup", Page::startup}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::apps},
         {L"about", Page::about}, {L"system", Page::about}};
     for (const auto& [name, page] : kNames) {
         if (a.starts_with(name)) {
@@ -104,6 +108,38 @@ Page page_for(std::wstring_view argument) {
         }
     }
     return Page::personalization;
+}
+
+std::vector<std::size_t> find_settings(std::span<const Setting> all, std::wstring_view typed) {
+    const auto place_in = [](std::wstring_view text, std::wstring_view word, DWORD how) {
+        return !text.empty() && FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, how | LINGUISTIC_IGNORECASE | LINGUISTIC_IGNOREDIACRITIC, text.data(), static_cast<int>(text.size()),
+                                    word.data(), static_cast<int>(word.size()), nullptr, nullptr, nullptr, 0) >= 0;
+    };
+    std::vector<std::wstring_view> words;
+    for (std::size_t at = 0; (at = typed.find_first_not_of(L" \t", at)) != std::wstring_view::npos;) {
+        const std::size_t end = std::min(typed.find_first_of(L" \t", at), typed.size());
+        words.push_back(typed.substr(at, end - at));
+        at = end;
+    }
+    std::vector<std::size_t> ranks[3];
+    if (words.empty()) {
+        return {};
+    }
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const auto in_name = [&](std::wstring_view word) { return place_in(all[i].name, word, FIND_FROMSTART); };
+        if (place_in(all[i].name, words.front(), FIND_STARTSWITH) && std::all_of(words.begin(), words.end(), in_name)) {
+            ranks[0].push_back(i);
+        } else if (std::all_of(words.begin(), words.end(), in_name)) {
+            ranks[1].push_back(i);
+        } else if (std::all_of(words.begin(), words.end(), [&](std::wstring_view word) { return in_name(word) || place_in(all[i].place, word, FIND_FROMSTART); })) {
+            ranks[2].push_back(i);
+        }
+    }
+    std::vector<std::size_t> out;
+    for (const std::vector<std::size_t>& rank : ranks) {
+        out.insert(out.end(), rank.begin(), rank.end());
+    }
+    return out;
 }
 
 float slider_level(int x, int left, int right) noexcept {
@@ -172,7 +208,7 @@ int row_height(RowKind kind) noexcept {
 int content_height(std::span<const Row> rows) noexcept {
     int height = 0;
     for (const Row& row : rows) {
-        height += row_height(row.kind) + kGap;
+        height += row_height(row.kind) + kGap + row.below;
     }
     return height;
 }
@@ -184,7 +220,7 @@ int clamp_scroll(int scroll, int content, int view) noexcept {
 int row_top(std::span<const Row> rows, std::size_t index) noexcept {
     int top = 0;
     for (std::size_t i = 0; i < index && i < rows.size(); ++i) {
-        top += row_height(rows[i].kind) + kGap;
+        top += row_height(rows[i].kind) + kGap + rows[i].below;
     }
     return top;
 }
@@ -196,7 +232,7 @@ std::optional<std::size_t> row_at(std::span<const Row> rows, int y) noexcept {
         if (y < top + height) {
             return i;
         }
-        top += height + kGap;
+        top += height + kGap + rows[i].below;
     }
     return std::nullopt;
 }

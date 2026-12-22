@@ -13,7 +13,7 @@ namespace wincpp {
 struct ProcessInfo {
     unsigned long pid = 0;
     unsigned long parent = 0;
-    std::wstring exe; // file name only, as Toolhelp reports it
+    std::wstring exe; // file name only, the long one also when it was started by its short path
 };
 
 std::vector<ProcessInfo> list_processes();

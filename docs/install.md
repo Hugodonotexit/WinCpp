@@ -143,5 +143,6 @@ A build you made yourself updates from the address and key in `update-source.cma
 
 ## The look
 
-Settings, Personalization chooses the style, the language, glass and the dock. The same choices are in
+Settings, Personalization chooses the style and the language; Settings, Taskbar chooses the dock, glass and its tint,
+where the icons stand, whether the dock hides under a window, and seconds in the clock. The same choices are in
 `%APPDATA%\WinCpp`'s settings file. Mods for the search card are described in `mods/README.md`.

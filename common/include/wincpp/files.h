@@ -29,6 +29,8 @@ Result<void> write_file_in_place(const std::filesystem::path& path, std::string_
 
 /// A Win32 error as "{what}: error {code}".
 Error io_error(std::wstring_view what, unsigned long code);
+/// What Windows says about an error code or an HRESULT, in one line without the full stop; empty when it knows none.
+std::wstring system_text(unsigned long code);
 
 /// To the console as UTF-16, or as UTF-8 when the output is a file or a pipe.
 void write_out(std::wstring_view text);

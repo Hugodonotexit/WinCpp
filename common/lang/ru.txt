@@ -676,8 +676,6 @@ set_sec_definitions = Версия вирусных баз
 set_sec_ok = в порядке
 set_sec_attention = требует внимания
 set_sec_unknown = неизвестно
-set_sec_on = включена
-set_sec_off = выключена
 set_sec_none = нет
 set_sec_actions = Действия
 set_sec_quick = Быстрая проверка
@@ -1202,3 +1200,33 @@ fm_pick_title = Выберите программу: откройте её, чт
 # The installer: everything and the clean-up
 setup_all = Всё, включая очистку Windows
 setup_all_about = Как вариант выше, и ещё две программы очистки. Их установка пока ничего не очищает: wincpp-debloat выключает и снова включает телеметрию, рекламу и фоновые службы, wincpp-purge навсегда удаляет предустановленные приложения Store, каждая только при запуске.
+
+# Settings: search, startup apps, buttons, taskbar and WinCpp itself
+set_search = Найти параметр
+set_found = Результаты
+set_found_none = По запросу '{0}' ничего не найдено
+set_startup = Автозагрузка
+set_home_startup = Что запускается при входе
+set_startup_user = Ваша учётная запись
+set_startup_all = Все пользователи
+set_startup_none = Ничего не запускается само
+set_startup_admin = '{0}' запускается у всех пользователей этого ПК, для изменения нужны права администратора. Запустить Параметры заново от имени администратора?
+set_do_scan = Проверить
+set_do_empty = Очистить
+set_do_delete = Удалить
+set_do_open = Открыть
+set_do_check = Проверить
+set_do_install = Установить
+set_do_search = Искать
+set_do_update = Обновить
+set_do_uninstall = Удалить
+set_tb_left = Значки у левого края (панель во всю ширину)
+set_tb_aside = Плавающий док скрывается, когда под ним окно
+set_tb_seconds = Секунды на часах
+set_tb_tint = Затемнение стекла
+set_about_update = Обновления WinCpp
+set_about_newer = Доступна версия {0}
+
+# Settings: the names of the styles
+set_style_dark = Windows 11 (тёмная)
+set_style_light = Windows 11 (светлая)

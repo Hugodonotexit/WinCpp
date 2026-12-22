@@ -49,6 +49,7 @@ void read_uninstall(HKEY root, REGSAM view, bool per_user, std::vector<RawApp>& 
         app.version = text_value(entry.get(), L"DisplayVersion");
         app.uninstall = text_value(entry.get(), L"UninstallString");
         app.parent = text_value(entry.get(), L"ParentKeyName");
+        app.icon = text_value(entry.get(), L"DisplayIcon");
         app.size_kb = number_value(entry.get(), L"EstimatedSize").value_or(0);
         app.system_component = number_value(entry.get(), L"SystemComponent").value_or(0) == 1;
         app.per_user = per_user;

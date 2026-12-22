@@ -14,6 +14,26 @@
 
 namespace wincpp {
 
+namespace {
+
+/// Windows names a process as it was started: the shell runs by its short path (shell_command in
+/// installer/install.cpp), so it is listed as "WINCPP~1.EXE". The file's own name for such a one.
+std::wstring long_name(unsigned long pid, std::wstring listed) {
+    if (listed.find(L'~') == std::wstring::npos) {
+        return listed;
+    }
+    const wil::unique_process_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    wchar_t image[MAX_PATH] = {}, whole[MAX_PATH] = {};
+    DWORD size = MAX_PATH;
+    if (!process || !QueryFullProcessImageNameW(process.get(), 0, image, &size)) {
+        return listed;
+    }
+    const DWORD n = GetLongPathNameW(image, whole, MAX_PATH);
+    return n > 0 && n < MAX_PATH ? std::filesystem::path(whole).filename().native() : listed;
+}
+
+} // namespace
+
 std::vector<ProcessInfo> list_processes() {
     std::vector<ProcessInfo> out;
     const wil::unique_tool_help_snapshot snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
@@ -23,7 +43,7 @@ std::vector<ProcessInfo> list_processes() {
     PROCESSENTRY32W entry = {};
     entry.dwSize = sizeof(entry);
     for (BOOL more = Process32FirstW(snapshot.get(), &entry); more; more = Process32NextW(snapshot.get(), &entry)) {
-        out.push_back(ProcessInfo{entry.th32ProcessID, entry.th32ParentProcessID, entry.szExeFile});
+        out.push_back(ProcessInfo{entry.th32ProcessID, entry.th32ParentProcessID, long_name(entry.th32ProcessID, entry.szExeFile)});
     }
     return out;
 }

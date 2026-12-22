@@ -30,6 +30,17 @@ constexpr UINT kEquals = 8, kClear = 9, kModeFirst = 10; // commands, also from 
 constexpr UINT kKey0 = 100; // kBase, then kMemory
 constexpr UINT kExtra0 = 200; // kScientific or kProgrammer
 
+/// What a key's button says: the signs of a calculator where the expression has a word or a keyboard's sign.
+std::wstring_view face(std::wstring_view key) {
+    static constexpr std::pair<std::wstring_view, std::wstring_view> kFaces[] = {{L"sqrt", L"\u221A"}, {L"/", L"\u00F7"}, {L"*", L"\u00D7"}, {L"-", L"\u2212"}};
+    for (const auto& [from, to] : kFaces) {
+        if (key == from) {
+            return to;
+        }
+    }
+    return key;
+}
+
 struct State {
     HWND main = nullptr;
     Mode mode = Mode::standard;
@@ -69,6 +80,13 @@ void equals() {
         const std::wstring line = s + L" = " + r;
         SendMessageW(item(kHistory), LB_INSERTSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
         g.results.insert(g.results.begin(), r);
+        // the bar under the list comes with the first line that is too long for it
+        const wil::unique_hdc_window dc(GetDC(item(kHistory)));
+        const auto old = wil::SelectObject(dc.get(), reinterpret_cast<HFONT>(SendMessageW(item(kHistory), WM_GETFONT, 0, 0)));
+        const LRESULT wide = text_width(dc.get(), line) + px(12);
+        if (wide > SendMessageW(item(kHistory), LB_GETHORIZONTALEXTENT, 0, 0)) {
+            SendMessageW(item(kHistory), LB_SETHORIZONTALEXTENT, static_cast<WPARAM>(wide), 0);
+        }
     }
     put(r);
 }
@@ -208,13 +226,12 @@ void create(HWND h) {
     const HWND field = ctl(h, L"EDIT", L"", WS_TABSTOP | ES_RIGHT | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, kField);
     SendMessageW(field, WM_SETFONT, reinterpret_cast<WPARAM>(g.big.get()), TRUE);
     SendMessageW(field, EM_SETLIMITTEXT, 1000, 0);
-    const HWND history = ctl(h, L"LISTBOX", L"", WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE, kHistory);
-    SendMessageW(history, LB_SETHORIZONTALEXTENT, static_cast<WPARAM>(px(600)), 0);
+    ctl(h, L"LISTBOX", L"", WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE, kHistory);
     const HWND bases = ctl(h, L"EDIT", L"", ES_MULTILINE | ES_READONLY, 0, kBases);
     SendMessageW(bases, WM_SETFONT, reinterpret_cast<WPARAM>(g.mono.get()), TRUE);
     for (UINT i = 0; i < kBaseCount + kMemoryCount; ++i) {
         const std::wstring_view key = i < kBaseCount ? kBase[i] : kMemory[i - kBaseCount];
-        const HWND button = ctl(h, L"BUTTON", key, WS_TABSTOP, 0, kKey0 + i);
+        const HWND button = ctl(h, L"BUTTON", face(key), WS_TABSTOP, 0, kKey0 + i);
         set_kind(button, key == L"=" ? Kind::accent : i >= kBaseCount ? Kind::flat : Kind::normal);
     }
     for (UINT i = 0; i < kExtraCount; ++i) {

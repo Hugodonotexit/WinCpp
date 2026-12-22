@@ -51,7 +51,7 @@ std::vector<App> installed_apps(std::vector<RawApp> raw) {
         if (!seen.emplace(lower_ascii(name), lower_ascii(trim(r.version))).second) {
             continue;
         }
-        out.push_back({name, clean(r.publisher), clean(r.version), std::wstring(trim(r.uninstall)), r.size_kb, r.per_user});
+        out.push_back({name, clean(r.publisher), clean(r.version), std::wstring(trim(r.uninstall)), r.size_kb, r.per_user, std::wstring(trim(r.icon))});
     }
     std::stable_sort(out.begin(), out.end(), [](const App& a, const App& b) { return lower_ascii(a.name) < lower_ascii(b.name); });
     return out;
@@ -78,6 +78,28 @@ std::wstring app_details(const App& app, wchar_t point) {
         std::replace(size.begin(), size.end(), L'.', point);
         add(size);
     }
+    return out;
+}
+
+std::optional<IconPlace> split_icon(std::wstring_view text) {
+    text = trim(text);
+    IconPlace out;
+    if (const std::size_t comma = text.rfind(L','); comma != std::wstring_view::npos) {
+        const std::wstring number(trim(text.substr(comma + 1)));
+        wchar_t* end = nullptr;
+        const long index = std::wcstol(number.c_str(), &end, 10);
+        if (!number.empty() && *end == L'\0') { // else the comma is part of the file's name
+            out.index = static_cast<int>(index);
+            text = trim(text.substr(0, comma));
+        }
+    }
+    if (text.size() >= 2 && text.front() == L'"' && text.back() == L'"') {
+        text = text.substr(1, text.size() - 2);
+    }
+    if (text.empty() || text.starts_with(L"\\\\")) {
+        return std::nullopt;
+    }
+    out.file = std::wstring(text);
     return out;
 }
 
