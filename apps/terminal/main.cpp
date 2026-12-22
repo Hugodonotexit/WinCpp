@@ -392,25 +392,43 @@ bool start_shell(bool use_cmd) {
     const HANDLE output = g.output.get();
     g.reader = std::jthread([target, output](std::stop_token stop) {
         char bytes[8192];
-        while (!stop.stop_requested()) {
-            DWORD read = 0;
-            if (!ReadFile(output, bytes, sizeof(bytes), &read, nullptr) || read == 0) {
-                break;
-            }
-            const int count = MultiByteToWideChar(CP_UTF8, 0, bytes, static_cast<int>(read), nullptr, 0);
-            if (count <= 0) {
-                continue;
-            }
+        std::string pending;
+        const auto publish = [target](std::string_view chunk) {
+            if (chunk.empty()) return true;
+            const int count = MultiByteToWideChar(CP_UTF8, 0, chunk.data(), static_cast<int>(chunk.size()), nullptr, 0);
+            if (count <= 0) return true;
             auto* text = new (std::nothrow) std::wstring(static_cast<std::size_t>(count), L'\0');
-            if (text == nullptr) {
-                break;
-            }
-            MultiByteToWideChar(CP_UTF8, 0, bytes, static_cast<int>(read), text->data(), count);
+            if (text == nullptr) return false;
+            MultiByteToWideChar(CP_UTF8, 0, chunk.data(), static_cast<int>(chunk.size()), text->data(), count);
             if (!PostMessageW(target, kOutput, 0, reinterpret_cast<LPARAM>(text))) {
                 delete text;
-                break;
+                return false;
+            }
+            return true;
+        };
+        while (!stop.stop_requested()) {
+            DWORD read = 0;
+            if (!ReadFile(output, bytes, sizeof(bytes), &read, nullptr) || read == 0) break;
+            pending.append(bytes, read);
+
+            // Keep an incomplete UTF-8 code point for the next pipe read instead of
+            // decoding it as a replacement character at every buffer boundary.
+            std::size_t complete = 0;
+            while (complete < pending.size()) {
+                const unsigned char lead = static_cast<unsigned char>(pending[complete]);
+                const std::size_t width = lead < 0x80 ? 1 :
+                    (lead >= 0xc2 && lead <= 0xdf) ? 2 :
+                    (lead >= 0xe0 && lead <= 0xef) ? 3 :
+                    (lead >= 0xf0 && lead <= 0xf4) ? 4 : 1;
+                if (complete + width > pending.size()) break;
+                complete += width;
+            }
+            if (complete != 0) {
+                if (!publish(std::string_view(pending).substr(0, complete))) break;
+                pending.erase(0, complete);
             }
         }
+        if (!pending.empty()) publish(pending);
     });
     SetFocus(g.input_view);
     return true;
