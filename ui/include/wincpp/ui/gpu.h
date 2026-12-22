@@ -39,6 +39,8 @@ Shared open_shared(HANDLE texture);
 
 /// True when there is a graphics card to draw with (and WINCPP_GPU is not "off"). A window that wants a
 /// see-through canvas must know before it is made: such a window has WS_EX_NOREDIRECTIONBITMAP.
+/// True only when WINCPP_GPU=on explicitly opts into GPU drawing for always-on UI.
+bool asked_for();
 bool available();
 
 /// Whether a see-through canvas can be made here: tried once, on a window nobody sees. A window is made with

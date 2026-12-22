@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <d3d11.h>
+#include <dxgi1_3.h>
 #include <dcomp.h>
 #include <dwrite.h>
 
@@ -118,6 +119,12 @@ ID2D1DeviceContext* maker() {
 
 } // namespace detail
 
+bool asked_for() {
+    wchar_t value[8] = {};
+    const DWORD n = GetEnvironmentVariableW(L"WINCPP_GPU", value, 8);
+    return n > 0 && n < 8 && std::wstring_view(value) == L"on";
+}
+
 bool available() {
     return core() != nullptr;
 }
@@ -208,6 +215,16 @@ Shared open_shared(HANDLE texture) {
     }
     out.lock = opened.try_query<IDXGIKeyedMutex>();
     return out;
+}
+
+void rest() {
+    if (!g_core) {
+        return;
+    }
+    g_core->device2d->ClearResources(0);
+    if (const auto as_dxgi = g_core->device.try_query<IDXGIDevice3>()) {
+        as_dxgi->Trim();
+    }
 }
 
 void forget() {

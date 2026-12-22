@@ -977,7 +977,7 @@ void toggle(HWND bar) {
     const tb::Box at = tb::menu_place({bar_rect.left, bar_rect.top, bar_rect.right, bar_rect.bottom},
         {screen.rcMonitor.left, screen.rcMonitor.top, screen.rcMonitor.right, screen.rcMonitor.bottom}, px(wanted_width), px(wanted_height),
         wide ? std::optional<long>((bar_rect.left + bar_rect.right) / 2) : std::nullopt);
-    g.gpu = gpu::see_through_works(); // such a window is made as one, or not, from the start
+    g.gpu = gpu::asked_for() && gpu::see_through_works(); // such a window is made as one, or not, from the start
     const HWND made = window(kClass, t(Text::tb_start_title), wanted_width, wanted_height, proc, WS_POPUP | (wide || g.gpu ? 0U : WS_BORDER),
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (g.gpu ? WS_EX_NOREDIRECTIONBITMAP : 0U));
     if (made == nullptr) {

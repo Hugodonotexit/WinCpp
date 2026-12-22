@@ -44,7 +44,8 @@ For one process, without touching the settings file:
 | `WINCPP_STYLE` | the style, e.g. `win11-dark`, `win11-light`, `terminal` |
 | `WINCPP_LANG` | the language, e.g. `ja` |
 | `WINCPP_GLASS`, `WINCPP_DOCK` | `on` or `off`: glass, and the taskbar as a floating dock |
-| `WINCPP_GPU=off` | draw with GDI where the graphics card would be used |
+| `WINCPP_GPU=on` | opt the taskbar, Start menu and desktop into GPU drawing; video wallpapers opt in automatically |
+| `WINCPP_GPU=off` | use GDI even where the graphics card would otherwise be used |
 | `WINCPP_MICA=off` | title bars in one colour |
 | `WINCPP_SCROLL=windows` | Windows' scroll bars |
 | `WINCPP_TASKBAR_START=1` | the preview strip opens its Start menu at once |
