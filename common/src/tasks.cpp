@@ -287,7 +287,7 @@ Result<void> create_user_logon(const AtLogon& spec) {
     wil::com_ptr_nothrow<IAction> action;
     wil::com_ptr_nothrow<IExecAction> exec;
     wil::com_ptr_nothrow<IRegisteredTask> registered;
-    const wil::unique_bstr no_limit = bstr(L"PT0S"), again_after = bstr(L"PT1M"), exe = bstr(spec.exe), arguments = bstr(spec.arguments);
+    const wil::unique_bstr no_limit = bstr(L"PT0S"), again_after = bstr(L"PT1M"), exe = bstr(spec.exe), arguments = bstr(spec.arguments), account = bstr(user);
     const wil::unique_bstr parent = bstr(slash == 0 ? std::wstring_view(L"\\") : std::wstring_view(spec.path).substr(0, slash));
     const wil::unique_bstr name = bstr(std::wstring_view(spec.path).substr(slash + 1));
     const wil::unique_variant none, user_v = variant(user), sddl = variant(L"");
@@ -302,7 +302,7 @@ Result<void> create_user_logon(const AtLogon& spec) {
         folder = root;
     }
     const bool ok = SUCCEEDED(hr) && SUCCEEDED(hr = service->NewTask(0, &definition)) &&
-        SUCCEEDED(hr = definition->get_Principal(&principal)) && SUCCEEDED(hr = principal->put_UserId(user_v.bstrVal)) &&
+        SUCCEEDED(hr = definition->get_Principal(&principal)) && SUCCEEDED(hr = principal->put_UserId(account.get())) &&
         SUCCEEDED(hr = principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN)) && SUCCEEDED(hr = principal->put_RunLevel(TASK_RUNLEVEL_LUA)) &&
         SUCCEEDED(hr = definition->get_Settings(&settings)) && SUCCEEDED(hr = settings->put_ExecutionTimeLimit(no_limit.get())) &&
         SUCCEEDED(hr = settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE)) && SUCCEEDED(hr = settings->put_StopIfGoingOnBatteries(VARIANT_FALSE)) &&
