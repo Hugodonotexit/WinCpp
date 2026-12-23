@@ -1,6 +1,7 @@
 #include "filecore.h"
 
 #include <algorithm>
+#include <iterator>
 
 #include <wincpp/index.h>
 #include <wincpp/mft.h>
@@ -165,6 +166,41 @@ int picture_size(View view) noexcept {
 View stepped(View view, bool larger) noexcept {
     const auto at = static_cast<std::size_t>(view);
     return larger ? kViews[at == 0 ? 0 : at - 1] : kViews[std::min(at + 1, std::size(kViews) - 1)];
+}
+
+std::vector<std::size_t> rows_in(const Area& box, std::size_t count, bool sideways, const std::function<Area(std::size_t)>& place) {
+    const auto first = [&](auto&& reached) { // the first row for which it is true: it is for all after it
+        std::size_t low = 0, high = count;
+        while (low < high) {
+            const std::size_t middle = low + (high - low) / 2;
+            if (reached(place(middle))) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        return low;
+    };
+    const std::size_t from = first([&](const Area& a) { return sideways ? a.right > box.left : a.bottom > box.top; });
+    const std::size_t to = first([&](const Area& a) { return sideways ? a.left >= box.right : a.top >= box.bottom; });
+    std::vector<std::size_t> out;
+    for (std::size_t row = from; row < to; ++row) {
+        const Area a = place(row);
+        if (a.left < box.right && a.right > box.left && a.top < box.bottom && a.bottom > box.top) {
+            out.push_back(row);
+        }
+    }
+    return out;
+}
+
+std::vector<std::size_t> boxed(std::span<const std::size_t> before, std::span<const std::size_t> inside, bool turn) {
+    std::vector<std::size_t> out;
+    if (turn) {
+        std::set_symmetric_difference(before.begin(), before.end(), inside.begin(), inside.end(), std::back_inserter(out));
+    } else {
+        std::set_union(before.begin(), before.end(), inside.begin(), inside.end(), std::back_inserter(out));
+    }
+    return out;
 }
 
 std::string_view sort_name(SortBy by) noexcept {

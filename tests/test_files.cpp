@@ -403,6 +403,31 @@ TEST_CASE("the view, the order and the columns keep their names in the settings 
     CHECK(fm::column_names(fm::columns_from("date,type,size")) == "date,type,size");
 }
 
+TEST_CASE("a box drawn over the list takes the rows it touches", "[files]") {
+    using Rows = std::vector<std::size_t>;
+    const auto table = [](std::size_t row) { const int y = static_cast<int>(row) * 20; return fm::Area{0, y, 300, y + 20}; };
+    CHECK(fm::rows_in({10, 25, 50, 61}, 10, false, table) == Rows{1, 2, 3});
+    CHECK(fm::rows_in({10, 20, 50, 40}, 10, false, table) == Rows{1}); // an edge that only meets the next row does not take it
+    CHECK(fm::rows_in({310, 0, 350, 100}, 10, false, table).empty());
+    CHECK(fm::rows_in({10, 190, 50, 900}, 10, false, table) == Rows{9});
+    CHECK(fm::rows_in({10, 500, 50, 900}, 10, false, table).empty());
+    CHECK(fm::rows_in({0, 0, 50, 50}, 0, false, table).empty());
+    const auto icons = [](std::size_t row) { const int x = static_cast<int>(row % 4) * 100 + 5, y = static_cast<int>(row / 4) * 100 + 5; return fm::Area{x, y, x + 90, y + 90}; };
+    CHECK(fm::rows_in({150, 50, 250, 150}, 11, false, icons) == Rows{1, 2, 5, 6});
+    CHECK(fm::rows_in({96, 0, 104, 300}, 11, false, icons).empty()); // between two columns
+    const auto columns = [](std::size_t row) { const int x = static_cast<int>(row / 3) * 200, y = static_cast<int>(row % 3) * 30; return fm::Area{x, y, x + 190, y + 30}; };
+    CHECK(fm::rows_in({100, 40, 300, 70}, 8, true, columns) == Rows{1, 2, 4, 5});
+
+    std::size_t asked = 0;
+    CHECK(fm::rows_in({0, 1'000'000, 10, 1'000'050}, 100'000, false, [&](std::size_t row) { ++asked; return table(row); }).size() == 3);
+    CHECK(asked < 50);
+
+    const Rows before{1, 4}, inside{2, 4};
+    CHECK(fm::boxed(before, inside, false) == Rows{1, 2, 4});
+    CHECK(fm::boxed(before, inside, true) == Rows{1, 2});
+    CHECK(fm::boxed({}, inside, true) == inside);
+}
+
 TEST_CASE("the wheel and the arrow keys stop at the ends", "[files]") {
     CHECK(fm::stepped(fm::View::details, true) == fm::View::list);
     CHECK(fm::stepped(fm::View::details, false) == fm::View::details);

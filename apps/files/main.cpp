@@ -552,7 +552,10 @@ void show_status() {
 }
 
 /// Sorts and filters what is loaded and shows it; the rows named in `keep` stay selected.
+void end_box();
+
 void show_rows(const std::vector<std::wstring>& keep) {
+    end_box(); // the rows it chose from get other numbers
     fm::sort_entries(g.entries, g.sort_by, g.descending);
     if (is_bin(g.shown) && g.sort_by == fm::SortBy::type) { // that column is where the thing was, in the bin
         std::stable_sort(g.entries.begin(), g.entries.end(), [](const fm::Entry& a, const fm::Entry& b) {
@@ -1139,20 +1142,32 @@ void header_menu(int column, POINT at) {
     }
 }
 
+/// Where the mark of a chosen row is drawn, in the list's window.
+RECT mark_place(int row) {
+    RECT r = {};
+    if (!icon_view()) {
+        ListView_GetItemRect(g.list, row, &r, LVIR_BOUNDS);
+        return g.view == fm::View::details ? r : RECT{r.left + px(2), r.top + 1, r.right - px(6), r.bottom - 1};
+    }
+    ListView_GetItemRect(g.list, row, &r, LVIR_ICON);
+    const int side = px(fm::picture_size(g.view)), middle = (r.left + r.right) / 2, across = static_cast<int>(icon_room().cx) / 2 - px(3);
+    return {middle - across, r.top - px(1), middle + across, r.top + px(2) + side + px(5) + 2 * line_height() + px(3)};
+}
+
 /// One file in a view without columns.
 void draw_icon(HDC dc, int row) {
     const fm::Entry* entry = entry_at(static_cast<std::size_t>(row));
-    RECT icon = {}, bounds = {};
-    if (entry == nullptr || !ListView_GetItemRect(g.list, row, &icon, LVIR_ICON) || !ListView_GetItemRect(g.list, row, &bounds, LVIR_BOUNDS)) {
+    RECT icon = {};
+    if (entry == nullptr || !ListView_GetItemRect(g.list, row, &icon, LVIR_ICON)) {
         return;
     }
+    const RECT mark = mark_place(row);
     const bool chosen = (ListView_GetItemState(g.list, row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
     const std::wstring name = shown_name(*entry);
     const auto before = wil::SelectObject(dc, ui_font());
     int image = 0;
     describe(*entry, image, nullptr);
     if (!icon_view()) {
-        const RECT mark{bounds.left + px(2), bounds.top + 1, bounds.right - px(6), bounds.bottom - 1};
         list_mark(dc, g.list, row, mark, chosen, true);
         int w = 0, h = 0;
         ImageList_GetIconSize(g.small_icons, &w, &h);
@@ -1164,7 +1179,7 @@ void draw_icon(HDC dc, int row) {
     // the list puts the icon a little under the top of its room
     const RECT box{middle - side / 2, icon.top + px(2), middle - side / 2 + side, icon.top + px(2) + side};
     RECT words{middle - across + px(4), box.bottom + px(5), middle + across - px(4), box.bottom + px(5) + 2 * line_height()};
-    list_mark(dc, g.list, row, {middle - across, box.top - px(3), middle + across, words.bottom + px(3)}, chosen, false);
+    list_mark(dc, g.list, row, mark, chosen, false);
     const fm::pictures::Picture* picture = in_folder_now() ? fm::pictures::get(fm::join(g.shown, entry->name), entry->written, side) : nullptr;
     if (picture != nullptr) {
         fm::pictures::draw(dc, *picture, box, entry->hidden);
@@ -2430,9 +2445,298 @@ void context_menu(POINT at) {
 
 // ---- the window ----
 
+// ---- a box drawn over the list selects what it touches ----
+// The list view has one of its own, but not where a row is under the pointer, and in a table that is nearly everywhere.
+
+constexpr UINT_PTR kBoxTimer = 0xB0C5;
+
+struct Box {
+    bool pressed = false, drawn = false, turn = false; // turn: with Ctrl
+    POINT from{};                                      // where it began, from the first row's place: that scrolls along
+    POINT at{};                                        // the pointer, in the list's window
+    std::vector<std::size_t> before, chosen;           // what stays selected whatever the box does; what is selected now
+    int ticks = 0;
+    HWND window = nullptr;                             // the box itself lies over the list, so that no row is drawn again for it
+    wil::unique_hbitmap picture;
+    std::uint32_t* pixels = nullptr;
+    SIZE size{};
+} g_box;
+
+/// Where the first row is now, in the list's window: it moves as the list scrolls.
+POINT list_origin() {
+    if (g.rows.empty()) {
+        return {};
+    }
+    const RECT first = mark_place(0); // not its "position": that one stays where it is in some views
+    return {first.left, first.top};
+}
+
+/// The part of the list's window that shows rows.
+RECT rows_area() {
+    RECT area = {};
+    GetClientRect(g.list, &area);
+    if (const HWND header = ListView_GetHeader(g.list); g.view == fm::View::details && header != nullptr) {
+        RECT head = {};
+        GetWindowRect(header, &head);
+        area.top = std::min(area.bottom, head.bottom - head.top);
+    }
+    return area;
+}
+
+/// The box as it is now, in the list's window.
+RECT box_now() {
+    const POINT origin = list_origin(), from{g_box.from.x + origin.x, g_box.from.y + origin.y};
+    return {std::min(from.x, g_box.at.x), std::min(from.y, g_box.at.y), std::max(from.x, g_box.at.x) + 1, std::max(from.y, g_box.at.y) + 1};
+}
+
+/// Selects `wanted` and nothing else; only the rows that change are touched.
+void choose_rows(std::vector<std::size_t> wanted) {
+    const std::vector<std::size_t> changed = fm::boxed(g_box.chosen, wanted, true);
+    if (changed.empty()) {
+        return;
+    }
+    for (const std::size_t row : changed) {
+        ListView_SetItemState(g.list, static_cast<int>(row), std::binary_search(wanted.begin(), wanted.end(), row) ? LVIS_SELECTED : 0, LVIS_SELECTED);
+    }
+    g_box.chosen = std::move(wanted);
+    show_status(); // once, not for every row: notify() leaves it out meanwhile
+}
+
+void draw_box() {
+    const RECT area = rows_area(), box = box_now();
+    RECT seen = {};
+    if (g_box.window == nullptr || !IntersectRect(&seen, &area, &box)) {
+        return;
+    }
+    SIZE size{std::min(seen.right - seen.left, g_box.size.cx), std::min(seen.bottom - seen.top, g_box.size.cy)};
+    const Colour accent = palette().accent;
+    const auto pixel = [accent](std::uint32_t alpha) { // its colours are multiplied by it, as Windows wants them
+        return alpha << 24 | GetRValue(accent) * alpha / 255 << 16 | GetGValue(accent) * alpha / 255 << 8 | GetBValue(accent) * alpha / 255;
+    };
+    const std::uint32_t edge = pixel(220), inside = pixel(50);
+    GdiFlush();
+    for (int y = 0; y < size.cy; ++y) {
+        std::uint32_t* line = g_box.pixels + static_cast<std::ptrdiff_t>(y) * g_box.size.cx;
+        const bool end = seen.top + y == box.top || seen.top + y == box.bottom - 1;
+        std::fill_n(line, size.cx, end ? edge : inside);
+        if (seen.left == box.left) {
+            line[0] = edge;
+        }
+        if (seen.right == box.right) {
+            line[size.cx - 1] = edge;
+        }
+    }
+    const wil::unique_hdc dc(CreateCompatibleDC(nullptr));
+    const auto held = wil::SelectObject(dc.get(), g_box.picture.get());
+    POINT to{seen.left, seen.top}, start{};
+    ClientToScreen(g.list, &to);
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_box.window, nullptr, &to, &size, dc.get(), &start, 0, &blend, ULW_ALPHA);
+    if (!IsWindowVisible(g_box.window)) {
+        ShowWindow(g_box.window, SW_SHOWNOACTIVATE);
+    }
+}
+
+/// Selects and draws for where the pointer is now.
+void follow_box() {
+    const POINT origin = list_origin();
+    const RECT box = box_now();
+    const auto place = [&](std::size_t row) {
+        const RECT r = mark_place(static_cast<int>(row));
+        return fm::Area{r.left - origin.x, r.top - origin.y, r.right - origin.x, r.bottom - origin.y};
+    };
+    const fm::Area area{box.left - origin.x, box.top - origin.y, box.right - origin.x, box.bottom - origin.y};
+    choose_rows(fm::boxed(g_box.before, fm::rows_in(area, g.rows.size(), g.view == fm::View::list, place), g_box.turn));
+    draw_box();
+}
+
+void begin_box() {
+    g_box.drawn = true;
+    RECT all = {};
+    GetClientRect(g.list, &all);
+    g_box.size = {std::max(all.right, 1L), std::max(all.bottom, 1L)};
+    BITMAPINFO info = {};
+    info.bmiHeader = {sizeof(BITMAPINFOHEADER), g_box.size.cx, -g_box.size.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+    void* bits = nullptr;
+    g_box.picture.reset(CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0));
+    g_box.pixels = static_cast<std::uint32_t*>(bits);
+    if (bits != nullptr) { // without it the rows are still selected
+        g_box.window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
+    }
+    SetTimer(g.list, kBoxTimer, 50, nullptr); // the list scrolls while the pointer is held outside it
+}
+
+void end_box() {
+    if (!g_box.pressed) {
+        return;
+    }
+    const Box last = std::exchange(g_box, {}); // first: giving the mouse back comes here again
+    KillTimer(g.list, kBoxTimer);
+    if (last.window != nullptr) {
+        DestroyWindow(last.window);
+    }
+    if (GetCapture() == g.list) {
+        ReleaseCapture();
+    }
+    if (last.drawn && !last.chosen.empty()) { // the arrow keys and Shift go on from the end the pointer was at
+        const POINT origin = list_origin();
+        const bool down = last.at.y >= last.from.y + origin.y;
+        const int row = static_cast<int>(down ? last.chosen.back() : last.chosen.front());
+        ListView_SetItemState(g.list, row, LVIS_FOCUSED, LVIS_FOCUSED);
+        ListView_SetSelectionMark(g.list, row);
+    }
+}
+
+/// Whether the pointer is on the picture or the name of a row: there a press takes hold of the file.
+bool on_name(int row, POINT at) {
+    const fm::Entry* entry = entry_at(static_cast<std::size_t>(row));
+    RECT name = {};
+    if (entry == nullptr || !ListView_GetItemRect(g.list, row, &name, LVIR_LABEL)) {
+        return true;
+    }
+    const wil::unique_hdc_window dc(GetDC(g.list));
+    const auto font = wil::SelectObject(dc.get(), ui_font());
+    const std::wstring words = shown_name(*entry);
+    if (icon_view()) { // both stand in the middle of the mark, one under the other: see draw_icon
+        const RECT mark = mark_place(row);
+        const int side = px(fm::picture_size(g.view)), under = mark.top + px(3) + side;
+        int wide = side;
+        if (at.y >= under) {
+            RECT room{0, 0, mark.right - mark.left - px(8), 2 * line_height()};
+            DrawTextW(dc.get(), words.c_str(), static_cast<int>(words.size()), &room, DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+            if (at.y > under + px(5) + (room.bottom - room.top)) {
+                return false;
+            }
+            wide = room.right - room.left + px(8);
+        }
+        return std::abs(at.x - (mark.left + mark.right) / 2) <= wide / 2;
+    }
+    SIZE size = {};
+    GetTextExtentPoint32W(dc.get(), words.c_str(), static_cast<int>(words.size()), &size);
+    return at.x < std::min(name.left + size.cx + px(16), name.right);
+}
+
+/// The left button went down. False: it is on a file, and the list does what it always does.
+bool press_box(POINT at, bool control, bool shift) {
+    LVHITTESTINFO hit = {};
+    hit.pt = at;
+    const int row = ListView_HitTest(g.list, &hit);
+    if (row >= 0 && (shift || (ListView_GetItemState(g.list, row, LVIS_SELECTED) & LVIS_SELECTED) != 0 || on_name(row, at))) {
+        return false;
+    }
+    end_box();
+    SetFocus(g.list);
+    std::vector<std::size_t> before;
+    if (control || shift) {
+        before = selected_rows();
+    } else {
+        ListView_SetItemState(g.list, -1, 0, LVIS_SELECTED);
+    }
+    if (row >= 0) { // a click there chooses the row, as before
+        ListView_SetItemState(g.list, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        ListView_SetSelectionMark(g.list, row);
+    }
+    const POINT origin = list_origin();
+    g_box.pressed = true;
+    g_box.turn = control;
+    g_box.from = {at.x - origin.x, at.y - origin.y};
+    g_box.at = at;
+    g_box.before = std::move(before);
+    g_box.chosen = selected_rows();
+    SetCapture(g.list);
+    return true;
+}
+
+/// Scrolls towards a pointer that is held outside the list, faster the further away it is.
+void scroll_box() {
+    const RECT area = rows_area();
+    const auto past = [](int at, int low, int high) { return at < low ? at - low : at >= high ? at - high + 1 : 0; };
+    const int x = past(g_box.at.x, area.left, area.right), y = past(g_box.at.y, area.top, area.bottom);
+    if (g.rows.empty() || (x == 0 && y == 0)) {
+        return;
+    }
+    const auto steps = [](int by) { return by == 0 ? 0 : (by < 0 ? -1 : 1) * std::min(1 + std::abs(by) / px(24), 8); };
+    int across = steps(x) * px(16), down = steps(y) * px(16);
+    if (g.view == fm::View::details) { // it scrolls by whole rows
+        const RECT row = mark_place(0);
+        down = steps(y) * std::max(static_cast<int>(row.bottom - row.top), 1);
+    } else if (g.view == fm::View::list) { // and this one by whole columns
+        across = ++g_box.ticks % 6 == 1 && x != 0 ? (x < 0 ? -1 : 1) * ListView_GetColumnWidth(g.list, 0) : 0;
+        down = 0;
+    }
+    if (across != 0 || down != 0) {
+        ListView_Scroll(g.list, across, down);
+        follow_box();
+    }
+}
+
+/// The mouse on the list, as far as a box is concerned; true when the list must not see the message.
+bool box_message(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_LBUTTONDOWN) {
+        return press_box({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}, (wp & MK_CONTROL) != 0, (wp & MK_SHIFT) != 0);
+    }
+    if (!g_box.pressed) {
+        return false;
+    }
+    switch (msg) {
+    case WM_MOUSEMOVE: {
+        if ((wp & MK_LBUTTON) == 0) {
+            end_box();
+            return false;
+        }
+        const POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (!g_box.drawn && std::abs(at.x - g_box.at.x) <= GetSystemMetrics(SM_CXDRAG) && std::abs(at.y - g_box.at.y) <= GetSystemMetrics(SM_CYDRAG)) {
+            return true; // a click with an unsteady hand
+        }
+        g_box.at = at;
+        if (!g_box.drawn) {
+            begin_box();
+        }
+        follow_box();
+        return true;
+    }
+    case WM_TIMER:
+        if (wp != kBoxTimer) {
+            return false;
+        }
+        scroll_box();
+        return true;
+    case WM_KEYDOWN:
+        if (wp != VK_ESCAPE) {
+            return false;
+        }
+        choose_rows(g_box.before);
+        end_box();
+        return true;
+    case WM_MOUSEWHEEL:
+        if ((GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) != 0) {
+            return false;
+        }
+        DefSubclassProc(h, msg, wp, lp);
+        if (g_box.drawn) {
+            follow_box();
+        }
+        return true;
+    case WM_LBUTTONUP:
+        end_box();
+        return true;
+    case WM_CAPTURECHANGED:
+        end_box();
+        return false;
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /// The keys of the list that are not letters to jump to.
 LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     const bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+    if (box_message(h, msg, wp, lp)) {
+        return 0;
+    }
     if (msg == WM_SYSKEYDOWN && (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_UP)) {
         command(wp == VK_LEFT ? kBack : wp == VK_RIGHT ? kForward : kUp);
         return 0;
@@ -2734,7 +3038,9 @@ LRESULT notify(const NMHDR* n) {
             open_row(static_cast<std::size_t>(click->iItem));
         }
     } else if (n->code == LVN_ITEMCHANGED || n->code == LVN_ODSTATECHANGED) {
-        show_status();
+        if (!g_box.drawn) {
+            show_status();
+        }
     } else if (n->code == NM_RCLICK) {
         POINT at{};
         GetCursorPos(&at);

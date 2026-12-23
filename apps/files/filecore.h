@@ -53,6 +53,16 @@ std::string column_names(std::span<const SortBy> columns);
 /// The row an arrow key leads to among `count` icons, `across` side by side: `by` is -1 or 1 for a step to the side,
 /// -across or across for one up or down. It stays where it is at an edge.
 std::size_t icon_step(std::size_t from, std::ptrdiff_t by, std::size_t count) noexcept;
+/// A rectangle on the list, in the pixels of what it scrolls over.
+struct Area {
+    int left = 0, top = 0, right = 0, bottom = 0;
+};
+/// The rows that `box` touches, in order. The rows stand line after line, or column after column with `sideways`;
+/// `place` says where one is. Only those near the box are asked for.
+std::vector<std::size_t> rows_in(const Area& box, std::size_t count, bool sideways, const std::function<Area(std::size_t)>& place);
+/// What is selected while a box is drawn: `before` and the rows in the box, with `turn` (Ctrl) those of the box
+/// turned over instead. Both are in order.
+std::vector<std::size_t> boxed(std::span<const std::size_t> before, std::span<const std::size_t> inside, bool turn);
 /// The first row at or after `from` (and then from the top) whose name begins with `typed`, in any case.
 std::optional<std::size_t> starts_with(std::span<const std::wstring_view> names, std::wstring_view typed, std::size_t from);
 
