@@ -109,7 +109,7 @@ void read_marks() {
     for (const installer::Component& c : installer::components()) {
         installer::Mark m;
         m.installed = installer::is_installed(c, g.layout);
-        m.stale = m.installed && installer::carried_differs(kPayload, c.exe, g.layout.target(c));
+        m.stale = m.installed && (installer::carried_differs(kPayload, c.exe, g.layout.target(c)) || installer::behind(c, g.layout));
         m.ticked = m.installed;
         g.marks.push_back(m);
     }

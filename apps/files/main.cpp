@@ -133,6 +133,7 @@ struct SideJob {
     std::wstring path;
     bool hidden = false; // list hidden folders too
     bool disks = false;
+    bool quick = false; // disks: without a question to the network drives
 };
 struct SideDone {
     bool icon = false;
@@ -239,6 +240,8 @@ fm::Entry bin_entry(const fm::bin::Item& item) {
 
 // ---- the reader: a folder on a slow disk or a sleeping network share must not freeze the window ----
 
+/// "This PC" as a folder. A network drive is not asked for its size: one that sleeps would hold up the reader, and
+/// with it the next folder. The tiles over this list have the sizes from read_disks().
 std::vector<fm::Entry> read_drives() {
     std::vector<fm::Entry> out;
     const DWORD drives = GetLogicalDrives();
@@ -249,6 +252,10 @@ std::vector<fm::Entry> read_drives() {
         fm::Entry drive;
         drive.name = std::wstring(1, letter) + L":\\";
         drive.folder = true;
+        if (GetDriveTypeW(drive.name.c_str()) == DRIVE_REMOTE) {
+            out.push_back(std::move(drive));
+            continue;
+        }
         ULARGE_INTEGER free_bytes = {}, total = {};
         if (GetDiskFreeSpaceExW(drive.name.c_str(), &free_bytes, &total, nullptr)) {
             drive.size = total.QuadPart;
@@ -263,8 +270,9 @@ std::vector<fm::Entry> read_drives() {
     return out;
 }
 
-/// The drives for the side panel. A sleeping network drive can take seconds: never on the window's thread.
-std::vector<Disk> read_disks() {
+/// The drives for the side panel. A sleeping network drive can take seconds: never on the window's thread. `quick`
+/// leaves the network drives unasked, for the first look at the others.
+std::vector<Disk> read_disks(bool quick) {
     std::vector<Disk> out;
     const DWORD drives = GetLogicalDrives();
     for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
@@ -275,13 +283,14 @@ std::vector<Disk> read_disks() {
             continue;
         }
         disk.network = type == DRIVE_REMOTE;
+        const bool ask = !quick || !disk.network;
         ULARGE_INTEGER free_bytes = {}, total = {};
-        if (GetDiskFreeSpaceExW(disk.root.c_str(), &free_bytes, &total, nullptr)) {
+        if (ask && GetDiskFreeSpaceExW(disk.root.c_str(), &free_bytes, &total, nullptr)) {
             disk.size = total.QuadPart;
             disk.free_bytes = free_bytes.QuadPart;
         }
         wchar_t label[MAX_PATH + 1] = {};
-        if (GetVolumeInformationW(disk.root.c_str(), label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0)) {
+        if (ask && GetVolumeInformationW(disk.root.c_str(), label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0)) {
             disk.label = label;
         }
         if (disk.network && disk.label.empty()) {
@@ -630,7 +639,7 @@ void side_work(std::stop_token stop) {
         SideDone done{job.icon, job.node, job.path, {}, 0};
         if (job.disks) {
             done.disks = true;
-            done.found = read_disks();
+            done.found = read_disks(job.quick);
         } else if (job.icon) {
             SHFILEINFOW info = {};
             SHGetFileInfoW(job.path.c_str(), 0, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
@@ -667,8 +676,12 @@ HTREEITEM tree_node(HTREEITEM parent, std::wstring_view label, std::wstring path
 void fill_tree() {
     const HTREEITEM pc = tree_node(nullptr, t(Text::fm_this_pc), std::wstring(fm::kThisPc));
     g.nodes.back().read = Node::Read::done;
-    for (const fm::Entry& drive : read_drives()) {
-        tree_node(pc, drive.name, drive.name);
+    const DWORD drives = GetLogicalDrives(); // the letters only: a question to a sleeping network drive would hold up the window
+    for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
+        if ((drives & (1U << (letter - L'A'))) != 0) {
+            const std::wstring root = std::wstring(1, letter) + L":\\";
+            tree_node(pc, root, root);
+        }
     }
     expand_node(g.tree, pc);
 }
@@ -1467,6 +1480,11 @@ void show_side() {
 void ask_disks() {
     SideJob job;
     job.disks = true;
+    if (g.disks.empty()) { // nothing to show yet: the drives of this PC first
+        job.quick = true;
+        side_ask(job);
+        job.quick = false;
+    }
     side_ask(std::move(job));
 }
 

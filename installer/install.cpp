@@ -193,8 +193,8 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         // a folder another program asks Windows to open shows in this file manager. The empty DelegateExecute is on
         // purpose: while Windows finds one it ignores the command and uses Explorer's own handler. The journal keeps
         // what was there, so another file manager's command comes back on uninstall.
-        for (const std::wstring& key : layout.folder_keys()) {
-            if (const auto r = journal.set_reg(key, L"", reg_sz(L"\"" + target.native() + L"\" \"%1\"")); !r) {
+        for (const auto& [key, command] : layout.folder_commands(c)) {
+            if (const auto r = journal.set_reg(key, L"", reg_sz(command)); !r) {
                 return r;
             }
             if (const auto r = journal.set_reg(key, L"DelegateExecute", reg_sz(L"")); !r) {
@@ -388,12 +388,23 @@ std::optional<std::filesystem::path> Layout::shortcut(const Component& c) const 
     return std::nullopt;
 }
 
-std::vector<std::wstring> Layout::folder_keys() const {
-    std::vector<std::wstring> out;
-    for (const wchar_t* kind : {L"Directory", L"Folder", L"Drive"}) {
-        out.push_back(classes + L'\\' + kind + LR"(\shell\open\command)");
+std::vector<Layout::FolderCommand> Layout::folder_commands(const Component& files) const {
+    const std::wstring program = L"\"" + target(files).native() + L"\"", folder = program + L" \"%1\"";
+    return {{classes + LR"(\Directory\shell\open\command)", folder}, {classes + LR"(\Folder\shell\open\command)", folder}, {classes + LR"(\Drive\shell\open\command)", folder},
+        {classes + LR"(\Folder\shell\explore\command)", folder},
+        // Windows' own "new window" object: what starts Explorer without a folder
+        {classes + LR"(\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command)", program}};
+}
+
+bool behind(const Component& c, const Layout& layout) {
+    if (c.id != L"files") {
+        return false;
     }
-    return out;
+    const std::vector<Layout::FolderCommand> commands = layout.folder_commands(c);
+    return std::any_of(commands.begin(), commands.end(), [](const Layout::FolderCommand& one) {
+        const auto there = reg_key_exists(one.key);
+        return there && !there.value();
+    });
 }
 
 Layout system_layout() {
@@ -450,8 +461,8 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
         steps.push_back(tf<Text::inst_step_shortcut>(shortcut->native()));
     }
     if (c.id == L"files") {
-        for (const std::wstring& key : layout.folder_keys()) {
-            steps.push_back(tf<Text::inst_step_reg>(key));
+        for (const Layout::FolderCommand& one : layout.folder_commands(c)) {
+            steps.push_back(tf<Text::inst_step_reg>(one.key));
         }
         steps.emplace_back(t(Text::inst_step_files));
     }

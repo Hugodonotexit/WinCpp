@@ -70,6 +70,7 @@ Some add more, and `--dry-run` says so:
 | Component | Also |
 |---|---|
 | `taskmgr` | a registry value that hands Ctrl+Shift+Esc and every other start of Windows' Task Manager to `wincpp-taskmgr` |
+| `files` | registry values for your user that open folders, drives and new Explorer windows other programs ask for in `wincpp-files`; a browser's upload box is Windows' own and stays |
 | `launcher` | the scheduled task `\WinCpp\Search card`: the Alt+Space card starts at sign-in |
 | `clip` | the scheduled task `\WinCpp\Clipboard history`: the clipboard history starts at sign-in |
 | `snap` | the scheduled task `\WinCpp\Window snapping`: window snapping starts at sign-in |

@@ -228,23 +228,28 @@ TEST_CASE("the file manager opens the folders other programs ask for, and gives 
     const Sandbox box;
     const Layout& layout = box.layout;
     const Component& files = *find_component(L"files");
-    const std::vector<std::wstring> keys = layout.folder_keys();
-    REQUIRE(keys.size() == 3);
+    const std::vector<Layout::FolderCommand> keys = layout.folder_commands(files);
+    REQUIRE(keys.size() == 5);
     // another file manager had the drives; folders were Explorer's, with nothing written for the user
     const std::wstring other = L"\"C:\\Tools\\other.exe\" \"%1\"";
-    REQUIRE(reg_write(keys[2], L"", reg_sz(other)));
+    REQUIRE(reg_write(keys[2].key, L"", reg_sz(other)));
 
+    CHECK(behind(files, layout));
     REQUIRE(install(files, layout));
-    for (const std::wstring& key : keys) {
-        CHECK(reg_as_string(*reg_read(key, L"").value()) == L"\"" + layout.target(files).native() + L"\" \"%1\"");
+    CHECK_FALSE(behind(files, layout));
+    const std::wstring program = L"\"" + layout.target(files).native() + L"\"";
+    for (const auto& [key, command] : keys) {
+        CHECK(command == (key.ends_with(LR"(\opennewwindow\command)") ? program : program + L" \"%1\"")); // a new window has no folder
+        CHECK(reg_as_string(*reg_read(key, L"").value()) == command);
         CHECK(reg_as_string(*reg_read(key, L"DelegateExecute").value()) == std::wstring()); // there, and empty
     }
     REQUIRE(install(files, layout)); // an update must not forget whose command it was
     REQUIRE(uninstall(files, layout));
     CHECK_FALSE(reg_key_exists(layout.classes + L"\\Directory").value()); // no trace
     CHECK_FALSE(reg_key_exists(layout.classes + L"\\Folder").value());
-    CHECK(reg_as_string(*reg_read(keys[2], L"").value()) == other);
-    CHECK_FALSE(reg_read(keys[2], L"DelegateExecute").value().has_value());
+    CHECK_FALSE(reg_key_exists(layout.classes + L"\\CLSID").value());
+    CHECK(reg_as_string(*reg_read(keys[2].key, L"").value()) == other);
+    CHECK_FALSE(reg_read(keys[2].key, L"DelegateExecute").value().has_value());
 }
 
 TEST_CASE("a shortcut is made on a thread that has COM in the other mode", "[install][system]") {

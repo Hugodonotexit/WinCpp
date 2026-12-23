@@ -46,8 +46,12 @@ struct Layout {
     /// Nothing for the programs that work in the background or on the command line.
     std::optional<std::filesystem::path> shortcut(const Component& c) const;
     /// The keys that say which program opens a folder, a drive and the shell's other folders, when another program
-    /// asks Windows to ("Reveal in File Explorer", a folder on a desktop, Win+R).
-    std::vector<std::wstring> folder_keys() const;
+    /// asks Windows to ("Reveal in File Explorer", a folder on a desktop, Win+R), and what `files` writes there.
+    /// Programs ask in three ways: "open", "explore", and for a new window without a folder.
+    struct FolderCommand {
+        std::wstring key, command;
+    };
+    std::vector<FolderCommand> folder_commands(const Component& files) const;
     /// The scheduled task that runs the search index server as SYSTEM. Only made on the real system.
     static constexpr wchar_t kSearchTask[] = L"\\WinCpp\\Search index";
     static constexpr wchar_t kTaskbarRun[] = L"WinCppTaskbar";
@@ -73,6 +77,9 @@ Layout system_layout();
 /// What install() would do, one line per step, in the current language.
 std::vector<std::wstring> plan(const Component& c, const Layout& layout);
 bool is_installed(const Component& c, const Layout& layout);
+/// Installed by an earlier version that wrote less: an update swaps files only, so what is missing comes with the
+/// next install.
+bool behind(const Component& c, const Layout& layout);
 /// A first install that fails is rolled back; an update that fails leaves the journal for a retry or an uninstall.
 Result<void> install(const Component& c, const Layout& layout);
 /// What stands in Winlogon's "Shell" value for this exe: its short path, which has no spaces, and where the drive
