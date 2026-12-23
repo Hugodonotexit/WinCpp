@@ -1211,7 +1211,7 @@ fm_pick_title = Choose a program: open it to pick it
 
 # The installer: everything and the clean-up
 setup_all = Everything, with the Windows clean-up
-setup_all_about = Like the one above, and the two clean-up programs too. Installing them cleans nothing yet: wincpp-debloat turns telemetry, ads and background services off and back on, wincpp-purge removes bundled Store apps for good, each only when you run it.
+setup_all_about = Like the one above, and the two clean-up programs too. Installing them cleans nothing yet: wincpp-debloat turns telemetry, ads and background services off and back on, wincpp-purge removes bundled Store apps for good, each only when you run it. Game recording is turned off at once.
 
 # Settings: search, startup apps, buttons, taskbar and WinCpp itself
 set_search = Find a setting
@@ -1318,3 +1318,21 @@ fm_sort_up = Ascending
 fm_sort_down = Descending
 fm_fit = Size column to fit
 fm_fit_all = Size all columns to fit
+
+# the installer: game recording off
+comp_gamerecording = turns Windows' game recording off, which asks for an app at a game's start when Xbox Game Bar is gone; removing this turns it back on
+
+# the volume bar (wincpp-volume)
+comp_volume = volume bar: shows the volume when a volume key is pressed, in place of the Windows one, and the brightness where Explorer is not the shell; started at sign-in
+vol_title = Volume bar
+vol_usage = wincpp-volume   stays in the background: a volume key changes the volume and shows it
+
+# the picker for files without a program (wincpp-openwith)
+comp_openwith = asks which program opens a file of an unknown kind, in place of "Pick an app", and lets the links of a missing Xbox Game Bar go quietly
+ow_title = Open with
+ow_question = Which program should open this file?
+ow_asked = {0} asks to open this file. With which program?
+ow_always = Always open {0} files with this program
+ow_failed = The program could not be started. Choose another one.
+ow_not_kept = The file is open, but the choice could not be saved.
+ow_usage = wincpp-openwith <file>   asks which program should open the file

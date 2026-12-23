@@ -1207,7 +1207,7 @@ fm_pick_title = プログラムを選択: 開くと選ばれます
 
 # The installer: everything and the clean-up
 setup_all = すべて (Windows のクリーンアップを含む)
-setup_all_about = 上の選択肢に加えて、2 つのクリーンアップ プログラムもインストールします。インストールしただけでは何も整理されません: wincpp-debloat はテレメトリ、広告、バックグラウンド サービスをオフにし、元に戻すこともできます。wincpp-purge は同梱の Store アプリを完全に削除します。どちらも実行したときだけ動作します。
+setup_all_about = 上の選択肢に加えて、2 つのクリーンアップ プログラムもインストールします。インストールしただけでは何も整理されません: wincpp-debloat はテレメトリ、広告、バックグラウンド サービスをオフにし、元に戻すこともできます。wincpp-purge は同梱の Store アプリを完全に削除します。どちらも実行したときだけ動作します。ゲーム録画はすぐにオフになります。
 
 # Settings: search, startup apps, buttons, taskbar and WinCpp itself
 set_search = 設定の検索
@@ -1314,3 +1314,21 @@ fm_sort_up = 昇順
 fm_sort_down = 降順
 fm_fit = 列のサイズを自動的に変更する
 fm_fit_all = すべての列のサイズを自動的に変更する
+
+# the installer: game recording off
+comp_gamerecording = Windows のゲーム録画をオフにします。Xbox Game Bar がないとゲームの起動時にアプリの選択を求められるためです。削除すると元に戻ります
+
+# the volume bar (wincpp-volume)
+comp_volume = 音量バー: 音量キーを押すと Windows の表示の代わりに音量を表示し、エクスプローラーがシェルでない場合は明るさも表示します。サインイン時に開始
+vol_title = 音量バー
+vol_usage = wincpp-volume   バックグラウンドで待機します: 音量キーで音量を変えて表示します
+
+# the picker for files without a program (wincpp-openwith)
+comp_openwith = 不明な種類のファイルを開くプログラムを Windows のアプリ選択画面の代わりに尋ね、存在しない Xbox Game Bar へのリンクは静かに終わらせます
+ow_title = プログラムから開く
+ow_question = このファイルをどのプログラムで開きますか?
+ow_asked = {0} がこのファイルを開こうとしています。どのプログラムで開きますか?
+ow_always = {0} ファイルを常にこのプログラムで開く
+ow_failed = プログラムを開始できませんでした。別のプログラムを選んでください。
+ow_not_kept = ファイルは開きましたが、選択を保存できませんでした。
+ow_usage = wincpp-openwith <file>   ファイルを開くプログラムを尋ねます

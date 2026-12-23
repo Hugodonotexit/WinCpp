@@ -8,10 +8,10 @@ Windows 10 or 11, x64. Installing and uninstalling need administrator rights.
 
 It has four steps, named at its left: Options, Components, Installing, Finish.
 
-- **WinCpp in place of Windows** on the first page installs every component but `purge` and `debloat`, which
-  take things away from Windows. What is installed already stays.
-- **Everything, with the Windows clean-up** installs those two as well. Installing them cleans nothing: each
-  changes Windows only when it is run.
+- **WinCpp in place of Windows** on the first page installs every component but `purge`, `debloat` and
+  `gamerecording`, which take things away from Windows. What is installed already stays.
+- **Everything, with the Windows clean-up** installs those three as well. `purge` and `debloat` clean nothing
+  by being installed: each changes Windows only when it is run. `gamerecording` works at once.
 - **Programs only** installs `du diskmap photo calc notepad player settings updates`: nothing in Windows is
   replaced or removed by them.
 - The taskbar of a user who has pinned nothing to it yet shows the WinCpp file manager and settings, then the
@@ -75,6 +75,8 @@ Some add more, and `--dry-run` says so:
 | `clip` | the scheduled task `\WinCpp\Clipboard history`: the clipboard history starts at sign-in |
 | `snap` | the scheduled task `\WinCpp\Window snapping`: window snapping starts at sign-in |
 | `switch` | the scheduled task `\WinCpp\Window switcher`: the window switcher starts at sign-in |
+| `volume` | the scheduled task `\WinCpp\Volume bar`: the volume bar starts at sign-in |
+| `openwith` | registry values for your user: files of a kind no program is registered for open `wincpp-openwith`, and, where Xbox Game Bar is not installed, so do its links `ms-gamebar:` and `ms-gamingoverlay:`, which it ends without a window |
 | `snip` | a Start menu shortcut; with the WinCpp taskbar, Win+Shift+S starts it |
 | `search` | the scheduled task `\WinCpp\Search index`: the index server, as SYSTEM, at sign-in |
 | `updates` | the scheduled task `\WinCpp\Update`: looks for a signed update, as SYSTEM, at sign-in |
@@ -101,15 +103,27 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
   Ctrl+Alt+Del, Task Manager, Run new task, `wincpp-shell --restore`. Uninstalling the component writes the old
   `Shell` value back. Installed into a running session, it ends Explorer's taskbar and desktop once ours are up.
 - **At sign-in** the taskbar and the programs that wait in the background (search card, clipboard history,
-  window snapping, window switcher) are started by scheduled tasks, at the moment of the sign-in, as the user
-  who signs in and with that user's ordinary rights. Those four are then one process: the first of them that is
-  installed (in that order) runs the others, so Task Manager shows one of their names, not four. They are not in the `Run` list: Windows comes to it only
+  window snapping, window switcher, volume bar) are started by scheduled tasks, at the moment of the sign-in, as the user
+  who signs in and with that user's ordinary rights. Those five are then one process: the first of them that is
+  installed (in that order) runs the others, so Task Manager shows one of their names, not five. They are not in the `Run` list: Windows comes to it only
   when Explorer is through with its own start, which was 50 seconds on the PC this was written on, and Task
   Manager shows it as startup programs. An install or the first update check of a newer version removes the
   `Run` values that versions up to 0.2.1 wrote.
 - **`debloat`** installs a tool; nothing is switched off until you run it. What it switches off it writes down,
   and `wincpp-debloat --undo` puts it back.
 - **`purge`** installs a tool that removes bundled Store apps and telemetry tasks for good. There is no undo.
+- **`gamerecording`** has no program: it sets `GameDVR_Enabled` (`HKCU\System\GameConfigStore`) and
+  `AppCaptureEnabled` (`HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR`) to 0, for the user who installs.
+  With recording on and Xbox Game Bar removed, Windows shows "Pick an app" when a game starts. Clips from Game
+  Bar are no longer possible; other recorders are not touched. Uninstalling it writes the old values back. The Xbox
+  button and Win+G still call Game Bar; `openwith` lets those calls end quietly.
+- **`volume`** takes the volume keys for itself and changes the volume in steps of 2, as Windows does; Windows' own
+  bar then does not come. With Shift, Ctrl or Alt held the keys go to Windows. A laptop's brightness keys stay
+  Windows' own; the bar only shows the new brightness, and only where Explorer is not the shell.
+- **`openwith`** takes over files whose kind no program is registered for. "Always open" in its window writes
+  the choice under `HKCU\Software\Classes` (`.ext` and `WinCpp.open.ext`); uninstalling leaves those choices. A
+  kind that has a program already, and links to an app that is not installed (other than Game Bar's), still get
+  Windows' own window: Windows keeps those to itself.
 - **`disks`**, **`regedit`**, **`devices`** change real disks, registry keys and devices when you tell them to.
   `disks` never changes the system drive and asks for the letter to be typed before it destroys anything;
   `regedit` saves a `.reg` copy before every delete and rename.

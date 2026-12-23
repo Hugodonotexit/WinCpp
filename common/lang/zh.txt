@@ -1207,7 +1207,7 @@ fm_pick_title = 选择程序：打开它即可选定
 
 # The installer: everything and the clean-up
 setup_all = 全部,包括 Windows 清理
-setup_all_about = 与上一项相同,另外安装两个清理程序。安装它们还不会清理任何东西:wincpp-debloat 关闭遥测、广告和后台服务,也能恢复;wincpp-purge 永久移除预装的 Store 应用。两者都只在你运行时才动作。
+setup_all_about = 与上一项相同,另外安装两个清理程序。安装它们还不会清理任何东西:wincpp-debloat 关闭遥测、广告和后台服务,也能恢复;wincpp-purge 永久移除预装的 Store 应用。两者都只在你运行时才动作。游戏录制会立即关闭。
 
 # Settings: search, startup apps, buttons, taskbar and WinCpp itself
 set_search = 查找设置
@@ -1314,3 +1314,21 @@ fm_sort_up = 递增
 fm_sort_down = 递减
 fm_fit = 将列调整为合适的大小
 fm_fit_all = 将所有列调整为合适的大小
+
+# the installer: game recording off
+comp_gamerecording = 关闭 Windows 的游戏录制；缺少 Xbox Game Bar 时，它会在游戏启动时要求选择应用。移除此项即可重新打开
+
+# the volume bar (wincpp-volume)
+comp_volume = 音量条：按下音量键时代替 Windows 的提示显示音量；资源管理器不是外壳时也显示亮度；登录时启动
+vol_title = 音量条
+vol_usage = wincpp-volume   在后台等待：音量键改变音量并显示
+
+# the picker for files without a program (wincpp-openwith)
+comp_openwith = 代替 Windows 的“选择应用”窗口，询问用哪个程序打开未知类型的文件，并让缺失的 Xbox Game Bar 的链接静默结束
+ow_title = 打开方式
+ow_question = 用哪个程序打开此文件？
+ow_asked = {0} 请求打开此文件。用哪个程序？
+ow_always = 始终用此程序打开 {0} 文件
+ow_failed = 无法启动该程序。请选择其他程序。
+ow_not_kept = 文件已打开，但无法保存该选择。
+ow_usage = wincpp-openwith <file>   询问用哪个程序打开文件

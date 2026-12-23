@@ -26,10 +26,10 @@ Group group_of(const Component& c) noexcept {
     if (one_of(c.id, {L"taskbar", L"desktop", L"dock", L"shell"})) {
         return Group::shell;
     }
-    if (one_of(c.id, {L"files", L"taskmgr", L"settings", L"search", L"launcher", L"notify", L"panel", L"clip", L"snip", L"snap", L"switch"})) {
+    if (one_of(c.id, {L"files", L"taskmgr", L"settings", L"search", L"launcher", L"notify", L"panel", L"clip", L"snip", L"snap", L"switch", L"volume", L"openwith"})) {
         return Group::replacements;
     }
-    if (one_of(c.id, {L"purge", L"debloat"})) {
+    if (one_of(c.id, {L"purge", L"debloat", L"gamerecording"})) {
         return Group::cleanup;
     }
     return Group::programs;
@@ -61,7 +61,7 @@ std::optional<std::wstring_view> starts_with(const Component& c) noexcept {
     if (c.id == L"taskbar") {
         return L"--replace";
     }
-    if (one_of(c.id, {L"shell", L"launcher", L"clip", L"snap", L"switch"})) {
+    if (one_of(c.id, {L"shell", L"launcher", L"clip", L"snap", L"switch", L"volume"})) {
         return L"";
     }
     return std::nullopt;

@@ -1207,7 +1207,7 @@ fm_pick_title = Bir program seçin: seçmek için açın
 
 # The installer: everything and the clean-up
 setup_all = Her şey, Windows temizliğiyle birlikte
-setup_all_about = Üstteki seçenek gibi, ayrıca iki temizlik programı da yüklenir. Yüklemek henüz hiçbir şeyi temizlemez: wincpp-debloat telemetriyi, reklamları ve arka plan hizmetlerini kapatır ve geri açar, wincpp-purge Windows'la gelen Store uygulamalarını kalıcı olarak kaldırır; her biri yalnızca çalıştırdığınızda.
+setup_all_about = Üstteki seçenek gibi, ayrıca iki temizlik programı da yüklenir. Yüklemek henüz hiçbir şeyi temizlemez: wincpp-debloat telemetriyi, reklamları ve arka plan hizmetlerini kapatır ve geri açar, wincpp-purge Windows'la gelen Store uygulamalarını kalıcı olarak kaldırır; her biri yalnızca çalıştırdığınızda. Oyun kaydı hemen kapatılır.
 
 # Settings: search, startup apps, buttons, taskbar and WinCpp itself
 set_search = Ayar bul
@@ -1314,3 +1314,21 @@ fm_sort_up = Artan
 fm_sort_down = Azalan
 fm_fit = Sütunu sığacak şekilde boyutlandır
 fm_fit_all = Tüm sütunları sığacak şekilde boyutlandır
+
+# the installer: game recording off
+comp_gamerecording = Xbox Game Bar yokken oyun açılışında uygulama soran Windows oyun kaydını kapatır; kaldırınca yeniden açılır
+
+# the volume bar (wincpp-volume)
+comp_volume = ses çubuğu: bir ses tuşuna basıldığında Windows göstergesinin yerine sesi, Gezgin kabuk değilken parlaklığı da gösterir; oturum açılışında başlar
+vol_title = Ses çubuğu
+vol_usage = wincpp-volume   arka planda bekler: bir ses tuşu sesi değiştirir ve gösterir
+
+# the picker for files without a program (wincpp-openwith)
+comp_openwith = bilinmeyen türdeki bir dosyayı hangi programın açacağını Windows uygulama seçme penceresinin yerine sorar ve eksik Xbox Game Bar bağlantılarını sessizce sonlandırır
+ow_title = Birlikte aç
+ow_question = Bu dosyayı hangi program açsın?
+ow_asked = {0} bu dosyayı açmak istiyor. Hangi programla?
+ow_always = {0} dosyalarını her zaman bu programla aç
+ow_failed = Program başlatılamadı. Başka birini seçin.
+ow_not_kept = Dosya açıldı, ancak seçim kaydedilemedi.
+ow_usage = wincpp-openwith <file>   dosyayı hangi programın açacağını sorar

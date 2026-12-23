@@ -1207,7 +1207,7 @@ fm_pick_title = Programm wählen: zum Auswählen öffnen
 
 # The installer: everything and the clean-up
 setup_all = Alles, mit dem Aufräumen von Windows
-setup_all_about = Wie die Auswahl darüber, dazu die beiden Aufräumprogramme. Ihre Installation räumt noch nichts auf: wincpp-debloat schaltet Telemetrie, Werbung und Hintergrunddienste aus und wieder ein, wincpp-purge entfernt mitgelieferte Store-Apps endgültig, jedes erst, wenn Sie es starten.
+setup_all_about = Wie die Auswahl darüber, dazu die beiden Aufräumprogramme. Ihre Installation räumt noch nichts auf: wincpp-debloat schaltet Telemetrie, Werbung und Hintergrunddienste aus und wieder ein, wincpp-purge entfernt mitgelieferte Store-Apps endgültig, jedes erst, wenn Sie es starten. Die Spielaufzeichnung wird sofort ausgeschaltet.
 
 # Settings: search, startup apps, buttons, taskbar and WinCpp itself
 set_search = Einstellung suchen
@@ -1314,3 +1314,21 @@ fm_sort_up = Aufsteigend
 fm_sort_down = Absteigend
 fm_fit = Spaltenbreite anpassen
 fm_fit_all = Alle Spaltenbreiten anpassen
+
+# the installer: game recording off
+comp_gamerecording = schaltet die Spielaufzeichnung von Windows aus, die beim Spielstart nach einer App fragt, wenn die Xbox Game Bar fehlt; Entfernen schaltet sie wieder ein
+
+# the volume bar (wincpp-volume)
+comp_volume = Lautstärkeanzeige: zeigt beim Druck auf eine Lautstärketaste die Lautstärke anstelle der von Windows, und die Helligkeit, wo der Explorer nicht die Shell ist; startet bei der Anmeldung
+vol_title = Lautstärkeanzeige
+vol_usage = wincpp-volume   bleibt im Hintergrund: eine Lautstärketaste ändert die Lautstärke und zeigt sie an
+
+# the picker for files without a program (wincpp-openwith)
+comp_openwith = fragt, welches Programm eine Datei unbekannter Art öffnet, anstelle von „App auswählen“, und lässt die Links einer fehlenden Xbox Game Bar still enden
+ow_title = Öffnen mit
+ow_question = Welches Programm soll diese Datei öffnen?
+ow_asked = {0} möchte diese Datei öffnen. Mit welchem Programm?
+ow_always = {0}-Dateien immer mit diesem Programm öffnen
+ow_failed = Das Programm konnte nicht gestartet werden. Wählen Sie ein anderes.
+ow_not_kept = Die Datei ist geöffnet, aber die Wahl konnte nicht gespeichert werden.
+ow_usage = wincpp-openwith <file>   fragt, welches Programm die Datei öffnen soll

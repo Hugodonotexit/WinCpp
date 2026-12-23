@@ -8,4 +8,4 @@ wincpp_target_defaults(wincpp-clip-app)
 target_link_libraries(wincpp-clip-app PUBLIC wincpp-common wincpp-clip-core wincpp-ui user32 gdi32 shell32)
 
 wincpp_add_exe(wincpp-clip WIN32 exe.cpp)
-target_link_libraries(wincpp-clip PRIVATE wincpp-clip-app wincpp-snap-app wincpp-switch-app)
+target_link_libraries(wincpp-clip PRIVATE wincpp-clip-app wincpp-snap-app wincpp-switch-app wincpp-volume-app)

@@ -1207,7 +1207,7 @@ fm_pick_title = Choisissez un programme : ouvrez-le pour le choisir
 
 # The installer: everything and the clean-up
 setup_all = Tout, avec le nettoyage de Windows
-setup_all_about = Comme le choix ci-dessus, avec en plus les deux programmes de nettoyage. Les installer ne nettoie encore rien : wincpp-debloat coupe et rétablit la télémétrie, les publicités et les services d'arrière-plan, wincpp-purge retire pour de bon les applications du Store fournies, chacun seulement quand vous le lancez.
+setup_all_about = Comme le choix ci-dessus, avec en plus les deux programmes de nettoyage. Les installer ne nettoie encore rien : wincpp-debloat coupe et rétablit la télémétrie, les publicités et les services d'arrière-plan, wincpp-purge retire pour de bon les applications du Store fournies, chacun seulement quand vous le lancez. L'enregistrement de jeu est désactivé tout de suite.
 
 # Settings: search, startup apps, buttons, taskbar and WinCpp itself
 set_search = Rechercher un paramètre
@@ -1314,3 +1314,21 @@ fm_sort_up = Croissant
 fm_sort_down = Décroissant
 fm_fit = Ajuster la taille de la colonne
 fm_fit_all = Ajuster la taille de toutes les colonnes
+
+# the installer: game recording off
+comp_gamerecording = désactive l'enregistrement de jeu de Windows, qui demande une application au lancement d'un jeu quand la Xbox Game Bar est absente ; le retirer le réactive
+
+# the volume bar (wincpp-volume)
+comp_volume = barre de volume : affiche le volume à l'appui d'une touche de volume, à la place de celle de Windows, et la luminosité là où l'Explorateur n'est pas le shell ; démarre à l'ouverture de session
+vol_title = Barre de volume
+vol_usage = wincpp-volume   reste en arrière-plan : une touche de volume change le volume et l'affiche
+
+# the picker for files without a program (wincpp-openwith)
+comp_openwith = demande quel programme ouvre un fichier de type inconnu, à la place de la fenêtre de Windows pour choisir une application, et ignore sans bruit les liens d'une Xbox Game Bar absente
+ow_title = Ouvrir avec
+ow_question = Quel programme doit ouvrir ce fichier ?
+ow_asked = {0} demande à ouvrir ce fichier. Avec quel programme ?
+ow_always = Toujours ouvrir les fichiers {0} avec ce programme
+ow_failed = Le programme n'a pas pu être démarré. Choisissez-en un autre.
+ow_not_kept = Le fichier est ouvert, mais le choix n'a pas pu être enregistré.
+ow_usage = wincpp-openwith <file>   demande quel programme doit ouvrir le fichier

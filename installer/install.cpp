@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <wil/com.h>
 #include <wil/resource.h>
 
@@ -21,6 +22,7 @@ constexpr Component kComponents[] = {
     {L"diskmap", L"wincpp-diskmap.exe", Text::comp_diskmap},
     {L"purge", L"wincpp-purge.exe", Text::comp_purge},
     {L"debloat", L"wincpp-debloat.exe", Text::comp_debloat},
+    {L"gamerecording", L"", Text::comp_gamerecording},
     {L"photo", L"wincpp-photo.exe", Text::comp_photo},
     {L"calc", L"wincpp-calc.exe", Text::comp_calc},
     {L"notepad", L"wincpp-notepad.exe", Text::comp_notepad},
@@ -40,6 +42,8 @@ constexpr Component kComponents[] = {
     {L"snip", L"wincpp-snip.exe", Text::comp_snip},
     {L"snap", L"wincpp-snap.exe", Text::comp_snap},
     {L"switch", L"wincpp-switch.exe", Text::comp_switch},
+    {L"volume", L"wincpp-volume.exe", Text::comp_volume},
+    {L"openwith", L"wincpp-openwith.exe", Text::comp_openwith},
     {L"updates", L"wincpp-installer.exe", Text::comp_updates},
     {L"taskbar", L"wincpp-taskbar.exe", Text::comp_taskbar},
     {L"desktop", L"wincpp-desktop.exe", Text::comp_desktop},
@@ -127,6 +131,7 @@ void drop_run_value(const Layout& layout, const wchar_t* name, const std::wstrin
 /// The task that starts a program in the background at sign-in; empty for the others.
 std::wstring_view start_task(std::wstring_view id) {
     return id == L"launcher" ? Layout::kLauncherTask : id == L"clip" ? Layout::kClipTask : id == L"snap" ? Layout::kSnapTask : id == L"switch" ? Layout::kSwitchTask :
+        id == L"volume" ? Layout::kVolumeTask :
         id == L"taskbar" ? Layout::kTaskbarTask : std::wstring_view();
 }
 
@@ -174,7 +179,31 @@ Result<void> register_starts(journal::Journal& journal, const Component& c, cons
     return {};
 }
 
+/// Whether a program other than our picker is there for one of Game Bar's links: then Game Bar works, and its links
+/// stay its own. A test layout asks nothing of the real system.
+bool game_bar_there(const Component& openwith, const Layout& layout) {
+    if (!layout.live) {
+        return false;
+    }
+    for (const wchar_t* link : {L"ms-gamebar", L"ms-gamingoverlay"}) {
+        wchar_t command[1024] = {};
+        DWORD size = static_cast<DWORD>(std::size(command));
+        if (SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_COMMAND, link, nullptr, command, &size)) && StrStrIW(command, std::wstring(openwith.exe).c_str()) == nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {
+    if (c.id == L"gamerecording") {
+        for (const auto& [key, name] : layout.game_recording()) {
+            if (const auto r = journal.set_reg(key, name, reg_dword(0)); !r) {
+                return r;
+            }
+        }
+        return {};
+    }
     const std::filesystem::path target = layout.target(c);
     if (const auto r = journal.make_dir(target.parent_path()); !r) {
         return r;
@@ -198,6 +227,14 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
                 return r;
             }
             if (const auto r = journal.set_reg(key, L"DelegateExecute", reg_sz(L"")); !r) {
+                return r;
+            }
+        }
+        return {};
+    }
+    if (c.id == L"openwith") {
+        for (const Layout::ClassValue& one : layout.open_with_values(c, !game_bar_there(c, layout))) {
+            if (const auto r = journal.set_reg(one.key, one.name, reg_sz(one.value)); !r) {
                 return r;
             }
         }
@@ -241,7 +278,7 @@ void start_together(const Layout& layout) {
 
 /// True: the programs that wait in the background ran and were ended; start_together() once the files are in place.
 bool stop_running(const Component& c, const Layout& layout, bool leaving) {
-    if (!layout.live) {
+    if (!layout.live || !c.has_program()) {
         return false;
     }
     if (waits_together(c.id)) {
@@ -396,6 +433,29 @@ std::vector<Layout::FolderCommand> Layout::folder_commands(const Component& file
         {classes + LR"(\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command)", program}};
 }
 
+std::vector<Layout::ClassValue> Layout::open_with_values(const Component& openwith, bool links) const {
+    const std::wstring command = L"\"" + target(openwith).native() + L"\" \"%1\"";
+    std::vector<ClassValue> out;
+    // "Unknown": a file whose kind nothing is registered for; "Undecided": several programs are, and none was chosen.
+    // The empty DelegateExecute is on purpose, as for folders: while Windows finds one it starts its own picker
+    for (const wchar_t* verb : {LR"(\Unknown\shell\Open\command)", LR"(\Unknown\shell\openas\command)", LR"(\Unknown\shell\OpenWithSetDefaultOn\command)", LR"(\Undecided\shell\open\command)"}) {
+        out.push_back({classes + verb, L"", command});
+        out.push_back({classes + verb, L"DelegateExecute", L""});
+    }
+    if (links) {
+        for (const wchar_t* link : {LR"(\ms-gamebar)", LR"(\ms-gamingoverlay)"}) {
+            out.push_back({classes + link, L"URL Protocol", L""});
+            out.push_back({classes + link, L"NoOpenWith", L""}); // not offered as a program to choose
+            out.push_back({classes + link + LR"(\shell\open\command)", L"", command});
+        }
+    }
+    return out;
+}
+
+std::vector<std::pair<std::wstring, std::wstring>> Layout::game_recording() const {
+    return {{game_store, L"GameDVR_Enabled"}, {game_capture, L"AppCaptureEnabled"}};
+}
+
 bool behind(const Component& c, const Layout& layout) {
     if (c.id != L"files") {
         return false;
@@ -413,7 +473,7 @@ Layout system_layout() {
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
         LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true,
-        LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon)"};
+        LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon)", LR"(HKCU\System\GameConfigStore)", LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR)"};
 }
 
 std::wstring shell_command(const std::filesystem::path& exe) {
@@ -451,6 +511,13 @@ void refresh_starts(const Layout& layout) {
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
+    if (c.id == L"gamerecording") {
+        std::vector<std::wstring> switches;
+        for (const auto& [key, name] : layout.game_recording()) {
+            switches.push_back(tf<Text::inst_step_reg>(key + L"\\" + name + L" = 0"));
+        }
+        return switches;
+    }
     const std::filesystem::path target = layout.target(c);
     std::vector<std::wstring> steps = {
         tf<Text::inst_step_dir>(target.parent_path().native()),
@@ -482,6 +549,14 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
     }
     if (c.id == L"switch") {
         steps.push_back(tf<Text::inst_step_signin_task>(Layout::kSwitchTask));
+    }
+    if (c.id == L"volume") {
+        steps.push_back(tf<Text::inst_step_signin_task>(Layout::kVolumeTask));
+    }
+    if (c.id == L"openwith") {
+        for (const Layout::ClassValue& one : layout.open_with_values(c, !game_bar_there(c, layout))) {
+            steps.push_back(tf<Text::inst_step_reg>(one.name.empty() ? one.key : one.key + L"\\" + one.name));
+        }
     }
     if (c.id == L"taskbar") {
         steps.push_back(tf<Text::inst_step_signin_task>(Layout::kTaskbarTask));
@@ -537,7 +612,7 @@ void remove_old_files(const std::filesystem::path& target) {
 Result<void> install(const Component& c, const Layout& layout) {
     const std::filesystem::path source = layout.source / c.exe;
     std::error_code ec;
-    if (!std::filesystem::exists(source, ec)) {
+    if (c.has_program() && !std::filesystem::exists(source, ec)) {
         return Error{tf<Text::inst_missing_source>(source.native())};
     }
     const bool first = !is_installed(c, layout);
@@ -546,7 +621,7 @@ Result<void> install(const Component& c, const Layout& layout) {
         return journal.error();
     }
     const bool waited = stop_running(c, layout, false);
-    const auto aside = move_held_file(layout.target(c));
+    const auto aside = c.has_program() ? move_held_file(layout.target(c)) : std::nullopt;
     const auto done = apply(journal.value(), c, layout);
     if (!done && aside && !std::filesystem::exists(layout.target(c), ec)) {
         std::filesystem::rename(*aside, layout.target(c), ec); // the new file did not come: the old one stays
@@ -610,7 +685,9 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
         return journal.error();
     }
     const bool waited = stop_running(c, layout, true);
-    remove_old_files(layout.target(c));
+    if (c.has_program()) {
+        remove_old_files(layout.target(c));
+    }
     const auto undone = journal.value().undo();
     if (waited) {
         start_together(layout);

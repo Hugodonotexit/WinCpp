@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <wincpp/result.h>
@@ -16,8 +17,9 @@ namespace wincpp::installer {
 
 struct Component {
     std::wstring_view id; // the name on the command line
-    std::wstring_view exe;
+    std::wstring_view exe; // empty: no program, only settings of Windows (gamerecording)
     Text about;
+    constexpr bool has_program() const noexcept { return !exe.empty(); }
 };
 
 std::span<const Component> components() noexcept;
@@ -34,6 +36,7 @@ struct Layout {
     std::filesystem::path start_menu; // "Programs" of the Start menu for all users: Start and the search card list its shortcuts
     bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
     std::wstring winlogon_key; // "Winlogon": its value "Shell" names the program Windows starts as the shell at sign-in
+    std::wstring game_store, game_capture; // the user's two keys that say whether Windows records games
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
     /// would be a way to write any HKLM value.
@@ -52,6 +55,15 @@ struct Layout {
         std::wstring key, command;
     };
     std::vector<FolderCommand> folder_commands(const Component& files) const;
+    /// The switches of Windows' game recording, as (key, value). While they are on, Windows calls Xbox Game Bar when a
+    /// game starts, and where that app was removed it asks for one instead: "Pick an app".
+    std::vector<std::pair<std::wstring, std::wstring>> game_recording() const;
+    /// What `openwith` writes for the user: a file no program is registered for opens in our picker, and the links of
+    /// Xbox Game Bar end there quietly. `links` false: without those, where a program for them is installed.
+    struct ClassValue {
+        std::wstring key, name, value;
+    };
+    std::vector<ClassValue> open_with_values(const Component& openwith, bool links) const;
     /// The scheduled task that runs the search index server as SYSTEM. Only made on the real system.
     static constexpr wchar_t kSearchTask[] = L"\\WinCpp\\Search index";
     static constexpr wchar_t kTaskbarRun[] = L"WinCppTaskbar";
@@ -66,6 +78,7 @@ struct Layout {
     static constexpr wchar_t kClipTask[] = L"\\WinCpp\\Clipboard history";
     static constexpr wchar_t kSnapTask[] = L"\\WinCpp\\Window snapping";
     static constexpr wchar_t kSwitchTask[] = L"\\WinCpp\\Window switcher";
+    static constexpr wchar_t kVolumeTask[] = L"\\WinCpp\\Volume bar";
     /// The values under run_key through which versions up to 0.2.1 started these programs; an install removes them.
     static constexpr wchar_t kLauncherRun[] = L"WinCppLauncher";
     static constexpr wchar_t kClipRun[] = L"WinCppClip";

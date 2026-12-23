@@ -2,7 +2,7 @@
 add_library(wincpp-installer-core STATIC install.cpp choice.cpp restore_point.cpp payload.cpp)
 wincpp_target_defaults(wincpp-installer-core)
 target_include_directories(wincpp-installer-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(wincpp-installer-core PUBLIC wincpp-common PRIVATE ole32 advapi32 shell32 uuid)
+target_link_libraries(wincpp-installer-core PUBLIC wincpp-common PRIVATE ole32 advapi32 shell32 shlwapi uuid)
 
 wincpp_add_exe(wincpp-installer main.cpp)
 target_link_libraries(wincpp-installer PRIVATE wincpp-installer-core)

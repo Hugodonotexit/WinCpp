@@ -19,6 +19,8 @@
 #include <wincpp/ui/ui.h>
 #include <wincpp/utf16.h>
 
+#include "openers.h"
+
 namespace wincpp::files::ops {
 
 namespace {
@@ -148,14 +150,9 @@ class FolderDrop : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeCl
 
 namespace {
 
-struct Handler {
-    std::wstring name;
-    wil::com_ptr<IAssocHandler> handler;
-};
-
 /// The programs registered for the file's kind: the ones Windows recommends, or all that say they can open it.
-std::vector<Handler> handlers_of(const std::wstring& path, ASSOC_FILTER filter) {
-    std::vector<Handler> out;
+std::vector<Opener> handlers_of(const std::wstring& path, ASSOC_FILTER filter) {
+    std::vector<Opener> out;
     const wchar_t* extension = PathFindExtensionW(path.c_str());
     wil::com_ptr<IEnumAssocHandlers> all;
     if (FAILED(SHAssocEnumHandlers(*extension != 0 ? extension : L".", filter, &all))) {
@@ -187,7 +184,8 @@ std::filesystem::path files_exe() {
     return {};
 }
 
-/// Lets the user pick a program in a file-manager window of ours; the owner waits behind it meanwhile.
+} // namespace
+
 std::optional<std::wstring> pick_program(HWND owner) {
     const std::filesystem::path exe = files_exe();
     wchar_t temp[MAX_PATH] = {};
@@ -229,30 +227,48 @@ std::optional<std::wstring> pick_program(HWND owner) {
     return GetFileAttributesW(program.c_str()) != INVALID_FILE_ATTRIBUTES ? std::optional<std::wstring>(std::move(program)) : std::nullopt;
 }
 
-} // namespace
+Openers openers_of(const std::wstring& path) {
+    Openers out{handlers_of(path, ASSOC_FILTER_RECOMMENDED), handlers_of(path, ASSOC_FILTER_NONE)};
+    std::erase_if(out.others, [&out](const Opener& other) {
+        return std::any_of(out.recommended.begin(), out.recommended.end(), [&other](const Opener& known) { return known.name == other.name; });
+    });
+    std::sort(out.others.begin(), out.others.end(), [](const Opener& a, const Opener& b) { return CompareStringOrdinal(a.name.c_str(), -1, b.name.c_str(), -1, TRUE) == CSTR_LESS_THAN; });
+    out.others.erase(std::unique(out.others.begin(), out.others.end(), [](const Opener& a, const Opener& b) { return a.name == b.name; }), out.others.end());
+    return out;
+}
+
+bool open_file(const Opener& opener, const std::wstring& path) {
+    const std::wstring one[] = {path};
+    const wil::com_ptr<IDataObject> data = data_of(one);
+    return data && SUCCEEDED(opener.handler->Invoke(data.get()));
+}
+
+bool open_file(HWND owner, const std::wstring& program, const std::wstring& path) {
+    const std::wstring argument = L"\"" + path + L"\"";
+    SHELLEXECUTEINFOW run = {sizeof(run)};
+    run.hwnd = owner;
+    run.lpFile = program.c_str();
+    run.lpParameters = argument.c_str();
+    run.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&run) != FALSE;
+}
 
 void open_with(HWND owner, const std::wstring& path) {
     constexpr UINT kOther = 10'000;
     constexpr std::size_t kMost = 40; // a menu, not a catalogue
-    const std::vector<Handler> recommended = handlers_of(path, ASSOC_FILTER_RECOMMENDED);
-    std::vector<Handler> others = handlers_of(path, ASSOC_FILTER_NONE);
-    std::erase_if(others, [&recommended](const Handler& other) {
-        return std::any_of(recommended.begin(), recommended.end(), [&other](const Handler& known) { return known.name == other.name; });
-    });
-    std::sort(others.begin(), others.end(), [](const Handler& a, const Handler& b) { return CompareStringOrdinal(a.name.c_str(), -1, b.name.c_str(), -1, TRUE) == CSTR_LESS_THAN; });
-    others.erase(std::unique(others.begin(), others.end(), [](const Handler& a, const Handler& b) { return a.name == b.name; }), others.end());
+    auto [recommended, others] = openers_of(path);
     if (others.size() > kMost) {
         others.resize(kMost);
     }
     // ids: 1.. the recommended ones, then the others
     std::vector<ui::MenuLine> lines;
     UINT id = 0;
-    for (const Handler& one : recommended) {
+    for (const Opener& one : recommended) {
         lines.push_back({one.name, ++id, false, {}});
     }
     if (!others.empty()) {
         ui::MenuLine more{std::wstring(t(Text::fm_open_with_more)), 0, false, {}};
-        for (const Handler& one : others) {
+        for (const Opener& one : others) {
             more.more.push_back({one.name, ++id, false, {}});
         }
         lines.push_back(std::move(more));
@@ -269,22 +285,12 @@ void open_with(HWND owner, const std::wstring& path) {
     }
     if (chosen == kOther) {
         if (const auto program = pick_program(owner)) {
-            const std::wstring argument = L"\"" + path + L"\"";
-            SHELLEXECUTEINFOW run = {sizeof(run)};
-            run.hwnd = owner;
-            run.lpFile = program->c_str();
-            run.lpParameters = argument.c_str();
-            run.nShow = SW_SHOWNORMAL;
-            ShellExecuteExW(&run);
+            (void)open_file(owner, *program, path);
         }
         return;
     }
     const std::size_t index = chosen - 1;
-    const Handler& picked = index < recommended.size() ? recommended[index] : others[index - recommended.size()];
-    const std::wstring one[] = {path};
-    if (const wil::com_ptr<IDataObject> data = data_of(one)) {
-        (void)picked.handler->Invoke(data.get());
-    }
+    (void)open_file(index < recommended.size() ? recommended[index] : others[index - recommended.size()], path);
 }
 
 void drag(HWND owner, std::span<const std::wstring> paths) {

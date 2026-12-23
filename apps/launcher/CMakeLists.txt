@@ -19,4 +19,4 @@ target_compile_definitions(wincpp-launcher-app PRIVATE "WINCPP_MODS_URL=\"${WINC
 target_link_libraries(wincpp-launcher-app PUBLIC wincpp-common wincpp-update wincpp-launcher-core wincpp-launcher-mods wincpp-search-files wincpp-ui shell32 ole32 dwmapi comctl32)
 
 wincpp_add_exe(wincpp-launcher WIN32 exe.cpp)
-target_link_libraries(wincpp-launcher PRIVATE wincpp-launcher-app wincpp-clip-app wincpp-snap-app wincpp-switch-app)
+target_link_libraries(wincpp-launcher PRIVATE wincpp-launcher-app wincpp-clip-app wincpp-snap-app wincpp-switch-app wincpp-volume-app)

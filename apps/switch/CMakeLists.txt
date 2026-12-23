@@ -8,4 +8,4 @@ wincpp_target_defaults(wincpp-switch-app)
 target_link_libraries(wincpp-switch-app PUBLIC wincpp-common wincpp-switch-core wincpp-taskbar-core wincpp-ui user32 gdi32 dwmapi)
 
 wincpp_add_exe(wincpp-switch WIN32 exe.cpp)
-target_link_libraries(wincpp-switch PRIVATE wincpp-switch-app)
+target_link_libraries(wincpp-switch PRIVATE wincpp-switch-app wincpp-volume-app)

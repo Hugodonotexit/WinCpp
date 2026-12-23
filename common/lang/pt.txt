@@ -1207,7 +1207,7 @@ fm_pick_title = Escolha um programa: abra-o para o escolher
 
 # The installer: everything and the clean-up
 setup_all = Tudo, com a limpeza do Windows
-setup_all_about = Como a opção acima, e também os dois programas de limpeza. Instalá-los ainda não limpa nada: wincpp-debloat desliga e volta a ligar a telemetria, os anúncios e os serviços em segundo plano, wincpp-purge remove de vez os aplicativos da Store que vêm com o Windows, cada um só quando você o executa.
+setup_all_about = Como a opção acima, e também os dois programas de limpeza. Instalá-los ainda não limpa nada: wincpp-debloat desliga e volta a ligar a telemetria, os anúncios e os serviços em segundo plano, wincpp-purge remove de vez os aplicativos da Store que vêm com o Windows, cada um só quando você o executa. A gravação de jogos é desligada na hora.
 
 # Settings: search, startup apps, buttons, taskbar and WinCpp itself
 set_search = Localizar uma configuração
@@ -1314,3 +1314,21 @@ fm_sort_up = Crescente
 fm_sort_down = Decrescente
 fm_fit = Ajustar tamanho da coluna
 fm_fit_all = Ajustar tamanho de todas as colunas
+
+# the installer: game recording off
+comp_gamerecording = desliga a gravação de jogos do Windows, que pede um aplicativo ao iniciar um jogo quando falta a Xbox Game Bar; remover isto a liga de volta
+
+# the volume bar (wincpp-volume)
+comp_volume = barra de volume: mostra o volume quando uma tecla de volume é pressionada, em vez da do Windows, e o brilho onde o Explorer não é o shell; inicia ao entrar
+vol_title = Barra de volume
+vol_usage = wincpp-volume   fica em segundo plano: uma tecla de volume altera o volume e mostra-o
+
+# the picker for files without a program (wincpp-openwith)
+comp_openwith = pergunta qual programa abre um arquivo de tipo desconhecido, em vez da janela do Windows para escolher um aplicativo, e ignora sem aviso os links de uma Xbox Game Bar em falta
+ow_title = Abrir com
+ow_question = Qual programa deve abrir este arquivo?
+ow_asked = {0} pede para abrir este arquivo. Com qual programa?
+ow_always = Abrir sempre arquivos {0} com este programa
+ow_failed = Não foi possível iniciar o programa. Escolha outro.
+ow_not_kept = O arquivo está aberto, mas não foi possível salvar a escolha.
+ow_usage = wincpp-openwith <file>   pergunta qual programa deve abrir o arquivo

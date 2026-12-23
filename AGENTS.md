@@ -28,7 +28,7 @@ These change the live system:
   and `update --check` change nothing and are fine).
 - `wincpp-taskbar --replace`, `--signin` or `--task` (hides the Windows taskbar), `wincpp-desktop --desktop`,
   `wincpp-shell` in any mode but `--dry-run <file>` (ends Explorer's taskbar and desktop, starts the programs
-  of a sign-in), and `--task`, `--together` or no option with the launcher, clip, snap or switch (starts it without `--stay`;
+  of a sign-in), and `--task`, `--together` or no option with the launcher, clip, snap, switch or volume (starts it without `--stay`;
   installed, one of them runs the others in its process: `common/src/together.cpp`).
 - `wincpp-purge --apply` (no undo), `wincpp-debloat --apply` / `--undo`, `wincpp-settings --nightlight` / `--clock`,
   `wincpp-taskmgr --memwatch`, `wincpp-search --serve`.
@@ -40,12 +40,13 @@ These change the live system:
 - `wincpp-clip` without `--stay` (reads everything that is copied, replaces the clipboard and types Ctrl+V),
   `wincpp-snip` without `--stay` or `--to <file>` (replaces the clipboard and writes into Pictures\Screenshots),
   `wincpp-snap` without `--stay` (moves other programs' windows), `wincpp-switch` without `--stay` (takes Alt+Tab
-  and brings other programs' windows to the front).
+  and brings other programs' windows to the front), `wincpp-volume` without `--stay` (takes the volume keys).
+- "Open" in `wincpp-openwith` starts a program, and its "Always open" tick writes under `HKCU\Software\Classes`.
 
 Do not bypass UAC. Opening a window to look at it is fine: `wincpp-taskbar` without options is a preview strip
 (`WINCPP_TASKBAR_START=1` opens its Start menu), `wincpp-desktop` without options is a preview window,
 `wincpp-launcher --stay <text>` shows the search card without its hotkey, and `--stay` shows `wincpp-panel`,
-`wincpp-clip` (sample rows with `WINCPP_CLIP_TRIAL=1`), `wincpp-snip`, `wincpp-snap` and `wincpp-switch` (sample
+`wincpp-clip` (sample rows with `WINCPP_CLIP_TRIAL=1`), `wincpp-snip`, `wincpp-snap`, `wincpp-volume` and `wincpp-switch` (sample
 cells with `WINCPP_SWITCH_TRIAL=1`) without their effects.
 
 The secret update key is the owner's. Do not read it, generate a real one, commit one or send one anywhere.

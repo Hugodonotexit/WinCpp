@@ -59,6 +59,8 @@ The same from a terminal opened as administrator, with `wincpp-setup.exe` from t
 | `snip` | `wincpp-snip` | Screenshot of a part of the screen on Win+Shift+S: to the clipboard and into Pictures\Screenshots |
 | `snap` | `wincpp-snap` | Window snapping: drag a window to the top of the screen and drop it on a layout |
 | `switch` | `wincpp-switch` | Window switcher on Alt+Tab, with a picture of every window, where Explorer is not the shell |
+| `volume` | `wincpp-volume` | The bar that shows the volume when a volume key is pressed, and a laptop's brightness where Explorer is not the shell |
+| `openwith` | `wincpp-openwith` | Asks which program opens a file of an unknown kind, in place of "Pick an app"; links to a missing Xbox Game Bar end quietly |
 | `regedit` | `wincpp-regedit` | Registry editor that backs up before it deletes |
 | `events` | `wincpp-events` | Event viewer |
 | `devices` | `wincpp-devices` | Device manager that protects the devices Windows needs |
@@ -66,6 +68,7 @@ The same from a terminal opened as administrator, with `wincpp-setup.exe` from t
 | `du`, `diskmap` | `wincpp-du`, `wincpp-diskmap` | What fills an NTFS drive, as a list or as a treemap |
 | `debloat` | `wincpp-debloat` | Turns telemetry, ads and background services off, and back on |
 | `purge` | `wincpp-purge` | Removes bundled Store apps and telemetry tasks for good (no undo) |
+| `gamerecording` | none | Turns Windows' game recording off, so that Windows stops asking for Xbox Game Bar at a game's start; removing it turns it back on |
 | `updates` | `wincpp-installer` | Looks for a signed update at sign-in |
 
 Twelve languages: English, Čeština, Deutsch, Español, Français, Português, Türkçe, Русский, 日本語, 한국어, 简体中文, 繁體中文.

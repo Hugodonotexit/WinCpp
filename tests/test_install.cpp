@@ -27,12 +27,14 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon", key.path + L"\\GameConfigStore", key.path + L"\\GameDVR"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
         for (const Component& c : components()) {
-            test::write_text(layout.source / c.exe, "MZ " + to_utf8(c.exe));
+            if (c.has_program()) {
+                test::write_text(layout.source / c.exe, "MZ " + to_utf8(c.exe));
+            }
         }
     }
 };
@@ -44,7 +46,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 28);
+    CHECK(components().size() == 31);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -67,6 +69,72 @@ TEST_CASE("install puts the program in place and uninstall removes every trace",
     CHECK_FALSE(std::filesystem::exists(layout.root)); // nothing of WinCpp is left
     CHECK_FALSE(reg_key_exists(layout.app_paths).value());
     CHECK(std::filesystem::exists(layout.source / du().exe)); // the installer's own copy stays
+}
+
+TEST_CASE("game recording goes off without a program and comes back as it was", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& recording = *find_component(L"gamerecording");
+    REQUIRE(reg_write(layout.game_store, L"GameDVR_Enabled", reg_dword(1))); // the other value does not exist, as on a fresh Windows
+    CHECK(plan(recording, layout).size() == 2);
+
+    REQUIRE(install(recording, layout));
+    CHECK(is_installed(recording, layout));
+    CHECK(reg_as_dword(*reg_read(layout.game_store, L"GameDVR_Enabled").value()) == 0U);
+    CHECK(reg_as_dword(*reg_read(layout.game_capture, L"AppCaptureEnabled").value()) == 0U);
+    CHECK_FALSE(std::filesystem::exists(layout.root / L"gamerecording")); // no folder, no "App Paths" entry
+    CHECK_FALSE(reg_key_exists(layout.app_paths).value());
+    REQUIRE(install(recording, layout)); // a second time keeps the first old state
+
+    REQUIRE(uninstall(recording, layout));
+    CHECK(reg_as_dword(*reg_read(layout.game_store, L"GameDVR_Enabled").value()) == 1U);
+    CHECK_FALSE(reg_read(layout.game_capture, L"AppCaptureEnabled").value());
+    CHECK_FALSE(std::filesystem::exists(layout.root));
+}
+
+TEST_CASE("files without a program open in the picker, and uninstall gives them back", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& picker = *find_component(L"openwith");
+    // somebody pointed one of the dead links elsewhere already
+    const std::wstring link = layout.classes + LR"(\ms-gamebar\shell\open\command)";
+    REQUIRE(reg_write(link, L"", reg_sz(L"systray.exe")));
+    const std::vector<Layout::ClassValue> values = layout.open_with_values(picker, true);
+    CHECK(values.size() == 14);
+    CHECK(layout.open_with_values(picker, false).size() == 8);
+    CHECK(plan(picker, layout).size() == 3 + values.size());
+
+    REQUIRE(install(picker, layout));
+    const std::wstring command = L"\"" + layout.target(picker).native() + L"\" \"%1\"";
+    for (const Layout::ClassValue& one : values) {
+        CHECK(reg_as_string(*reg_read(one.key, one.name).value()) == one.value);
+        CHECK((one.name.empty() ? one.value == command : one.value.empty()));
+    }
+    REQUIRE(install(picker, layout)); // an update keeps the first old state
+
+    REQUIRE(uninstall(picker, layout));
+    CHECK(reg_as_string(*reg_read(link, L"").value()) == L"systray.exe");
+    CHECK_FALSE(reg_read(layout.classes + L"\\ms-gamebar", L"URL Protocol").value());
+    CHECK_FALSE(reg_key_exists(layout.classes + L"\\ms-gamingoverlay").value());
+    CHECK_FALSE(reg_key_exists(layout.classes + L"\\Unknown").value());
+    CHECK_FALSE(reg_key_exists(layout.classes + L"\\Undecided").value());
+    CHECK_FALSE(std::filesystem::exists(layout.root));
+}
+
+TEST_CASE("the volume bar starts at sign-in, and with the installer", "[install][system]") {
+    const Sandbox box;
+    const Component& bar = *find_component(L"volume");
+    const auto steps = plan(bar, box.layout);
+    CHECK(steps.back().find(Layout::kVolumeTask) != std::wstring::npos);
+    CHECK(starts_with(bar) == std::optional<std::wstring_view>(L""));
+    for (const Component* c : {&bar, find_component(L"openwith")}) {
+        CHECK(group_of(*c) == Group::replacements);
+        CHECK(full(*c));
+        CHECK_FALSE(recommended(*c));
+    }
+    REQUIRE(install(bar, box.layout));
+    REQUIRE(uninstall(bar, box.layout));
+    CHECK_FALSE(std::filesystem::exists(box.layout.root));
 }
 
 TEST_CASE("an update replaces the program and still uninstalls cleanly", "[install][system]") {
@@ -449,6 +517,8 @@ TEST_CASE("the installer's window: groups, ticks and what Apply does", "[install
     CHECK(full(*find_component(L"shell"))); // everything but what takes things away for good
     CHECK(!full(*find_component(L"purge")));
     CHECK(!full(*find_component(L"debloat")));
+    CHECK(group_of(*find_component(L"gamerecording")) == Group::cleanup);
+    CHECK(!full(*find_component(L"gamerecording")));
     CHECK(starts_with(*find_component(L"taskbar")) == std::optional<std::wstring_view>(L"--replace")); // as its Run value
     CHECK(starts_with(*find_component(L"shell")) == std::optional<std::wstring_view>(L""));
     CHECK(!starts_with(*find_component(L"calc")));

@@ -16,7 +16,7 @@ Group group_of(const Component& c) noexcept;
 Text group_name(Group group) noexcept;
 /// The programs that replace and remove nothing in Windows.
 bool recommended(const Component& c) noexcept;
-/// WinCpp in place of Windows: everything but the clean-up, which takes things away for good.
+/// WinCpp in place of Windows: everything but the clean-up, which takes things away from Windows.
 bool full(const Component& c) noexcept;
 /// What Windows starts for a component at sign-in, to be started right after an install as well: the arguments
 /// of its program. Nothing for a component that waits to be opened.

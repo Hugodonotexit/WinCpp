@@ -1207,7 +1207,7 @@ fm_pick_title = Vyberte program: otevřením jej zvolíte
 
 # The installer: everything and the clean-up
 setup_all = Vše, včetně úklidu Windows
-setup_all_about = Jako volba výše a k tomu oba úklidové programy. Jejich instalace zatím nic neuklidí: wincpp-debloat vypíná a zase zapíná telemetrii, reklamy a služby na pozadí, wincpp-purge natrvalo odebírá předinstalované aplikace ze Storu, každý až po spuštění.
+setup_all_about = Jako volba výše a k tomu oba úklidové programy. Jejich instalace zatím nic neuklidí: wincpp-debloat vypíná a zase zapíná telemetrii, reklamy a služby na pozadí, wincpp-purge natrvalo odebírá předinstalované aplikace ze Storu, každý až po spuštění. Nahrávání her se vypne hned.
 
 # Settings: search, startup apps, buttons, taskbar and WinCpp itself
 set_search = Najít nastavení
@@ -1314,3 +1314,21 @@ fm_sort_up = Vzestupně
 fm_sort_down = Sestupně
 fm_fit = Přizpůsobit velikost sloupce
 fm_fit_all = Přizpůsobit velikost všech sloupců
+
+# the installer: game recording off
+comp_gamerecording = vypne nahrávání her ve Windows, které při spuštění hry žádá o aplikaci, když chybí Xbox Game Bar; odebráním se zase zapne
+
+# the volume bar (wincpp-volume)
+comp_volume = ukazatel hlasitosti: ukáže hlasitost po stisku klávesy hlasitosti místo ukazatele Windows, a jas tam, kde shellem není Průzkumník; spouští se při přihlášení
+vol_title = Ukazatel hlasitosti
+vol_usage = wincpp-volume   zůstává na pozadí: klávesa hlasitosti změní hlasitost a ukáže ji
+
+# the picker for files without a program (wincpp-openwith)
+comp_openwith = zeptá se, který program otevře soubor neznámého typu, místo okna Windows „Vyberte aplikaci“, a odkazy chybějícího Xbox Game Baru tiše zahodí
+ow_title = Otevřít v programu
+ow_question = Který program má tento soubor otevřít?
+ow_asked = {0} chce otevřít tento soubor. Ve kterém programu?
+ow_always = Soubory {0} vždy otevírat v tomto programu
+ow_failed = Program se nepodařilo spustit. Vyberte jiný.
+ow_not_kept = Soubor je otevřený, ale volbu se nepodařilo uložit.
+ow_usage = wincpp-openwith <file>   zeptá se, který program má soubor otevřít

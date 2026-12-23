@@ -100,6 +100,7 @@ TEST_CASE("the list names the windows the programs keep", "[together]") {
     CHECK(std::wstring_view(together::kPrograms[1].window) == L"WinCppClip");
     CHECK(std::wstring_view(together::kPrograms[2].window) == L"WinCppSnap");
     CHECK(std::wstring_view(together::kPrograms[3].window) == L"WinCppSwitch");
+    CHECK(std::wstring_view(together::kPrograms[4].window) == L"WinCppVolume");
 }
 
 TEST_CASE("programs started together share one loop, which ends when the last has left", "[together]") {

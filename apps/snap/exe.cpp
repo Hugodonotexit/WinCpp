@@ -8,8 +8,9 @@
 
 #include "snapapp.h"
 #include "switchapp.h"
+#include "volumeapp.h"
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
-    constexpr std::array<wincpp::together::Start, 4> starts = {nullptr, nullptr, wincpp::snap::start, wincpp::switcher::start};
+    constexpr std::array<wincpp::together::Start, 5> starts = {nullptr, nullptr, wincpp::snap::start, wincpp::switcher::start, wincpp::volume::start};
     return wincpp::together::main(instance, arguments, starts, 2);
 }

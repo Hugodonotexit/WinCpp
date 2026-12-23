@@ -147,7 +147,9 @@ int wmain(int argc, wchar_t** argv) {
     if (installing) {
         std::vector<std::wstring_view> names;
         for (const installer::Component* c : chosen) {
-            names.push_back(c->exe);
+            if (c->has_program()) {
+                names.push_back(c->exe);
+            }
         }
         if (const auto unpacked = installer::unpack(kPayload, names, layout.source); !unpacked) {
             error_line(unpacked.error().message);

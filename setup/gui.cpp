@@ -494,8 +494,9 @@ void work(std::vector<Job> jobs, bool restore_point) {
         }
     };
     std::vector<std::wstring_view> names;
+    const bool installing = std::any_of(jobs.begin(), jobs.end(), [](const Job& job) { return job.install; });
     for (const Job& job : jobs) {
-        if (job.install) {
+        if (job.install && job.component->has_program()) {
             names.push_back(job.component->exe);
         }
     }
@@ -508,7 +509,7 @@ void work(std::vector<Job> jobs, bool restore_point) {
     }
     long long sequence = 0;
     bool point_open = false;
-    if (restore_point && !names.empty() && unpack_error.empty()) {
+    if (restore_point && installing && unpack_error.empty()) {
         if (const auto point = installer::begin_restore_point(t(Text::inst_restore_point_name))) {
             sequence = point.value();
             point_open = true;
@@ -734,7 +735,7 @@ int card(HDC dc, int which, Text title, Text about, int x, int y, int right) {
         label(dc, t(title), {x + px(58), y + px(16), right - px(20), y + px(44)}, p.text, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     wrapped(dc, words, {x + px(58), y + px(48), x + px(58) + inner, r.bottom}, p.dim);
-    return r.bottom + px(10);
+    return r.bottom + px(7);
 }
 
 void paint_main() {
@@ -791,7 +792,7 @@ void paint_main() {
             label(dc, t(Text::setup_options_title), {x, y, right, y + px(40)}, p.text, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
         label(dc, t(Text::setup_options_sub), {x, y + px(40), right, y + px(66)}, p.dim, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
-        y += px(82);
+        y += px(74);
         y = sure_line(dc, t(g.look ? Text::setup_is_look : Text::setup_is_admin), x, y, right);
         y = sure_line(dc, t(Text::setup_point_note), x, y, right) + px(2);
         y = card(dc, kFull, Text::setup_full, Text::setup_full_about, x, y, right);

@@ -1,5 +1,5 @@
 // The programs that wait in the background for a key or a drag (search card, clipboard history, window snapping,
-// window switcher) as one process: each of them is a window and a few messages a day, and a process of its own for
+// window switcher, volume bar) as one process: each of them is a window and a few messages a day, and a process of its own for
 // that costs more memory than the program does. The first in the list that is installed runs the others inside
 // itself, on one thread with one message loop; a program started with an option (--stay, --show, ...) or from a
 // build folder, where the others are not beside it, runs alone as before.
@@ -20,9 +20,9 @@ struct Program {
     const wchar_t* window;            // the class of the window it keeps while it waits
 };
 /// In the order of who runs whom: a program runs those after it and hands over to one before it.
-inline constexpr std::array<Program, 4> kPrograms = {
+inline constexpr std::array<Program, 5> kPrograms = {
     {{L"launcher", L"wincpp-launcher.exe", L"WinCppLauncher"}, {L"clip", L"wincpp-clip.exe", L"WinCppClip"}, {L"snap", L"wincpp-snap.exe", L"WinCppSnap"},
-        {L"switch", L"wincpp-switch.exe", L"WinCppSwitch"}}};
+        {L"switch", L"wincpp-switch.exe", L"WinCppSwitch"}, {L"volume", L"wincpp-volume.exe", L"WinCppVolume"}}};
 /// The option of a start that only makes sure the program waits: no word to a copy that does already (a plain
 /// second start of the search card shows its card). The sign-in tasks and a hand-over start with it.
 inline constexpr std::wstring_view kQuiet = L"--together";
