@@ -55,7 +55,7 @@ std::string format_profile(const Profile& profile);
 /// Nothing for a file of another version, another profile name, or a line that is neither of the two kinds.
 std::optional<Profile> parse_profile(std::string_view text);
 
-/// The Windows processes the "shell" switch keeps from starting; the first is the Start menu.
+/// The Windows processes the "shell" switch keeps from starting; the first is the Start menu, the second its search.
 inline constexpr std::array<std::wstring_view, 5> kShellExes = {L"StartMenuExperienceHost.exe", L"SearchHost.exe", L"Widgets.exe", L"WidgetService.exe", L"PhoneExperienceHost.exe"};
 /// Whether a Debugger value is the one this switch writes (systray.exe of System32, which shows nothing and ends).
 bool is_blocker(std::wstring_view debugger) noexcept;

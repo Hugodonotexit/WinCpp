@@ -39,6 +39,7 @@
 #include <wincpp/utf16.h>
 #include <wincpp/files.h>
 #include <wincpp/processes.h>
+#include <wincpp/registry.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/gpu.h>
 #include <wincpp/ui/look.h>
@@ -417,6 +418,31 @@ void free_strips() {
         }
     }
     g_held.clear();
+}
+
+/// Programs of Windows that this bar's Start menu stands in for.
+struct Unwanted {
+    const wchar_t* exe;
+    tb::KeepOff when;
+};
+Unwanted g_unwanted[] = {{L"StartMenuExperienceHost.exe", {}}, {L"SearchHost.exe", {}}}; // the second holds six Edge WebView2 processes
+
+/// Whether one of them is to stay off: the installer's `windowsstart` or `windowssearch` (or the task manager's Boost
+/// page) names systray.exe as its "debugger". Read at each look, so taking the component away counts at once.
+bool to_stay_off(const wchar_t* exe) {
+    const auto value = reg_read(LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\)" + std::wstring(exe), L"Debugger");
+    const auto program = value && value.value() ? reg_as_string(*value.value()) : std::nullopt;
+    return program && iequals(std::filesystem::path(*program).filename().native(), L"systray.exe");
+}
+
+/// That value alone does not do it: Windows starts these the way of Store apps, which does not ask for one. So the
+/// process is ended when it is there.
+void end_unwanted() {
+    for (Unwanted& one : g_unwanted) {
+        if (one.when.due(g.ticks) && to_stay_off(one.exe) && kill_processes(one.exe) != 0) {
+            one.when.ended(g.ticks);
+        }
+    }
 }
 
 HWND g_taskman = nullptr; // the bar this program told Windows about as the taskbar
@@ -2312,6 +2338,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     show_windows_taskbars(SW_HIDE);
                 }
                 hold_minimized(g_bars.front().window);
+                end_unwanted();
                 for (const HWND bar : bar_windows()) {
                     const Use of_bar(bar);
                     hold_strip();

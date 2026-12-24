@@ -46,6 +46,7 @@ constexpr Component kComponents[] = {
     {L"updates", L"wincpp-installer.exe", Text::comp_updates},
     {L"taskbar", L"wincpp-taskbar.exe", Text::comp_taskbar},
     {L"windowsstart", L"", Text::comp_windowsstart}, // after the taskbar: it needs that one's Start menu
+    {L"windowssearch", L"", Text::comp_windowssearch},
     {L"desktop", L"wincpp-desktop.exe", Text::comp_desktop},
     {L"dock", L"wincpp-dock.exe", Text::comp_dock},
     {L"shell", L"wincpp-shell.exe", Text::comp_shell},
@@ -183,8 +184,13 @@ Result<void> register_starts(journal::Journal& journal, const Component& c, cons
     return {};
 }
 
-/// A program of Windows that shows nothing and ends at once: named as another program's "debugger" it keeps that one
-/// from running. The task manager's Boost page writes the same (apps/taskmgr/boostsys.cpp).
+/// The program of Windows a component keeps off, whose work our taskbar's Start menu does; empty for the others.
+std::wstring_view kept_off(const Component& c) noexcept {
+    return c.id == L"windowsstart" ? L"StartMenuExperienceHost.exe" : c.id == L"windowssearch" ? L"SearchHost.exe" : L"";
+}
+
+/// A program of Windows that shows nothing and ends at once: named as another program's "debugger" it says that this
+/// one is to stay off. The task manager's Boost page writes the same (apps/taskmgr/boostsys.cpp).
 std::wstring quiet_program() {
     wchar_t system[MAX_PATH] = {};
     const UINT n = GetSystemDirectoryW(system, MAX_PATH);
@@ -196,18 +202,18 @@ bool is_quiet_program(const std::optional<RegValue>& debugger) {
     return there && CompareStringOrdinal(there->c_str(), -1, quiet_program().c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
-Result<void> shut_windows_start(journal::Journal& journal, const Layout& layout) {
-    const std::wstring key = layout.windows_start_key();
+Result<void> keep_off(journal::Journal& journal, const Component& c, const Layout& layout) {
+    const std::wstring key = layout.kept_off_key(c);
     const auto now = reg_read(key, L"Debugger");
     if (!now) {
         return now.error();
     }
     if (now.value() && !is_quiet_program(now.value())) {
-        return Error{tf<Text::inst_other_debugger>(Layout::kWindowsStart)};
+        return Error{tf<Text::inst_other_debugger>(kept_off(c))};
     }
     if (now.value()) {
         // the Boost page was first: its value goes before the journal looks, or removing this component would put
-        // it back and leave Windows without a Start menu after everything of WinCpp is gone
+        // it back after everything of WinCpp is gone
         if (const auto r = reg_delete_value(key, L"Debugger"); !r) {
             return r;
         }
@@ -216,7 +222,7 @@ Result<void> shut_windows_start(journal::Journal& journal, const Layout& layout)
         return r;
     }
     if (layout.live) {
-        kill_processes(Layout::kWindowsStart); // the running one; from here on it does not come back
+        kill_processes(kept_off(c)); // the running one; when it comes back the taskbar ends it
     }
     return {};
 }
@@ -246,8 +252,8 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         }
         return {};
     }
-    if (c.id == L"windowsstart") {
-        return shut_windows_start(journal, layout);
+    if (!kept_off(c).empty()) {
+        return keep_off(journal, c, layout);
     }
     const std::filesystem::path target = layout.target(c);
     if (const auto r = journal.make_dir(target.parent_path()); !r) {
@@ -475,8 +481,8 @@ std::wstring Layout::task_manager_key() const {
     return exe_options + L"\\taskmgr.exe";
 }
 
-std::wstring Layout::windows_start_key() const {
-    return exe_options + L'\\' + kWindowsStart;
+std::wstring Layout::kept_off_key(const Component& c) const {
+    return exe_options + L'\\' + std::wstring(kept_off(c));
 }
 
 std::optional<std::filesystem::path> Layout::shortcut(const Component& c) const {
@@ -520,8 +526,8 @@ std::vector<std::pair<std::wstring, std::wstring>> Layout::game_recording() cons
 }
 
 bool behind(const Component& c, const Layout& layout) {
-    if (c.id == L"windowsstart") { // turning the Boost page's switch off takes the value along
-        const auto now = reg_read(layout.windows_start_key(), L"Debugger");
+    if (!kept_off(c).empty()) { // turning the Boost page's switch off takes the value along
+        const auto now = reg_read(layout.kept_off_key(c), L"Debugger");
         return now && !now.value();
     }
     if (c.id != L"files") {
@@ -590,8 +596,8 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
         }
         return switches;
     }
-    if (c.id == L"windowsstart") {
-        return {tf<Text::inst_step_reg>(layout.windows_start_key() + L"\\Debugger")};
+    if (!kept_off(c).empty()) {
+        return {tf<Text::inst_step_reg>(layout.kept_off_key(c) + L"\\Debugger")};
     }
     const std::filesystem::path target = layout.target(c);
     std::vector<std::wstring> steps = {
@@ -686,7 +692,7 @@ Result<void> install(const Component& c, const Layout& layout) {
     if (c.has_program() && !std::filesystem::exists(source, ec)) {
         return Error{tf<Text::inst_missing_source>(source.native())};
     }
-    if (c.id == L"windowsstart" && !is_installed(*find_component(L"taskbar"), layout)) {
+    if (!kept_off(c).empty() && !is_installed(*find_component(L"taskbar"), layout)) {
         return Error{std::wstring(t(Text::tm_boost_need_taskbar))};
     }
     const bool first = !is_installed(c, layout);
@@ -735,11 +741,12 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
         return Error{tf<Text::inst_not_installed>(c.id)};
     }
     if (c.id == L"taskbar") {
-        // our Start menu goes with the taskbar: Windows' own comes back first, or there would be none
-        const Component& start = *find_component(L"windowsstart");
-        if (is_installed(start, layout)) {
-            if (const auto r = uninstall(start, layout); !r) {
-                return r;
+        // our Start menu and its search go with the taskbar: Windows' own come back first, or there would be none
+        for (const Component& one : components()) {
+            if (!kept_off(one).empty() && is_installed(one, layout)) {
+                if (const auto r = uninstall(one, layout); !r) {
+                    return r;
+                }
             }
         }
     }

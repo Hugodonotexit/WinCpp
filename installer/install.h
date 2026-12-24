@@ -17,7 +17,7 @@ namespace wincpp::installer {
 
 struct Component {
     std::wstring_view id; // the name on the command line
-    std::wstring_view exe; // empty: no program, only settings of Windows (gamerecording, windowsstart)
+    std::wstring_view exe; // empty: no program, only settings of Windows (gamerecording, windowsstart, windowssearch)
     Text about;
     constexpr bool has_program() const noexcept { return !exe.empty(); }
 };
@@ -49,10 +49,10 @@ struct Layout {
     std::wstring app_path_key(const Component& c) const;
     /// The key through which Windows' own Task Manager (Ctrl+Shift+Esc) is handed to ours.
     std::wstring task_manager_key() const;
-    /// The key through which the Windows Start menu is kept from running: `windowsstart` writes a program there that
-    /// shows nothing and ends, and Windows starts that one in its place.
-    static constexpr wchar_t kWindowsStart[] = L"StartMenuExperienceHost.exe";
-    std::wstring windows_start_key() const;
+    /// The key that says a program of Windows is to stay off (`windowsstart`, `windowssearch`): its value "Debugger"
+    /// names a program that shows nothing and ends. Windows does not heed it for these two, which it starts as Store
+    /// apps; our taskbar does, and ends them (apps/taskbar/main.cpp).
+    std::wstring kept_off_key(const Component& c) const;
     /// The Start menu shortcut of a program with a window, named in the current language ("WinCpp\Task Manager.lnk").
     /// Nothing for the programs that work in the background or on the command line.
     std::optional<std::filesystem::path> shortcut(const Component& c) const;

@@ -42,6 +42,7 @@ The same from a terminal opened as administrator, with `wincpp-setup.exe` from t
 |---|---|---|
 | `taskbar` | `wincpp-taskbar` | Taskbar with Start menu (search, recent programs, all apps by letter), pinned programs, tray, clock; optional glass |
 | `windowsstart` | none | Keeps the Windows Start menu (`StartMenuExperienceHost`) from running in the background, as the taskbar above has its own; removing it lets it run again |
+| `windowssearch` | none | Keeps the Windows search window (`SearchHost`) and its six Edge WebView2 processes from running, as the Start menu above searches; Win+S opens nothing then. Removing it lets them run again |
 | `dock` | `wincpp-dock` | The taskbar's look: bar or floating dock, glass or solid, tint |
 | `desktop` | `wincpp-desktop` | Desktop icons over a picture or video wallpaper |
 | `shell` | `wincpp-shell` | The shell Windows starts at sign-in in place of Explorer: starts the two above and your startup programs, and brings Explorer back if they fail |

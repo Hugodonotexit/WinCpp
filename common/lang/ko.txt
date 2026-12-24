@@ -1273,4 +1273,5 @@ ow_usage = wincpp-openwith <file>   파일을 열 프로그램을 묻습니다
 tb_start_recent = 최근 항목
 comp_launcher = 이전 버전의 Alt+Space 검색 카드. 이제 프로그램은 시작 메뉴에서 찾습니다
 comp_windowsstart = WinCpp 작업 표시줄에 자체 시작 메뉴가 있으므로 Windows 시작 메뉴(StartMenuExperienceHost)가 실행되지 않게 합니다. 제거하면 다시 실행됩니다
+comp_windowssearch = WinCpp 시작 메뉴에서 검색할 수 있으므로 Windows 검색 창(SearchHost)과 여섯 개의 Edge WebView2 프로세스가 실행되지 않게 합니다. Win+S는 아무것도 열지 않습니다. 제거하면 다시 실행됩니다
 inst_other_debugger = 다른 프로그램이 이미 {0}을(를) 대신하고 있어 그대로 두었습니다

@@ -1273,4 +1273,5 @@ ow_usage = wincpp-openwith <file>   pregunta qué programa debe abrir el archivo
 tb_start_recent = Recientes
 comp_launcher = la tarjeta de búsqueda de Alt+Espacio de versiones anteriores; ahora los programas se buscan en el menú Inicio
 comp_windowsstart = impide que se ejecute el menú Inicio de Windows (StartMenuExperienceHost), ya que la barra de tareas de WinCpp tiene el suyo; al quitarlo vuelve a ejecutarse
+comp_windowssearch = impide que se ejecuten la ventana de búsqueda de Windows (SearchHost) y sus seis procesos de Edge WebView2, ya que el menú Inicio de WinCpp busca; Win+S no abre nada entonces; al quitarlo vuelve a ejecutarse
 inst_other_debugger = otro programa ya ha ocupado el lugar de {0}; se dejó como está

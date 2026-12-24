@@ -391,6 +391,22 @@ SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int 
     return x < clock ? SideHit{Side::clock, 0} : SideHit{};
 }
 
+bool KeepOff::due(long long now) const noexcept {
+    if (ends_ >= kMost && now - first_ < kSpan) {
+        return false;
+    }
+    return now - last_ <= kClose || now % kRare == 0;
+}
+
+void KeepOff::ended(long long now) noexcept {
+    if (ends_ == 0 || now - first_ >= kSpan) {
+        first_ = now;
+        ends_ = 0;
+    }
+    ++ends_;
+    last_ = now;
+}
+
 std::optional<unsigned long> watched_process(std::wstring_view arguments) {
     constexpr std::wstring_view kWatch = L"--watch ";
     if (!arguments.starts_with(kWatch) || arguments.size() == kWatch.size() || arguments.size() > kWatch.size() + 10) {

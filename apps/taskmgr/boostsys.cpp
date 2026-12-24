@@ -215,9 +215,10 @@ Result<std::wstring> shell_on() {
         return journal.error();
     }
     std::size_t blocked = 0;
-    const bool start_is_shut = present(journal_folder() / L"windowsstart.journal"); // the installer's component has it already
+    // the installer's components have these already
+    const bool start_is_off = present(journal_folder() / L"windowsstart.journal"), search_is_off = present(journal_folder() / L"windowssearch.journal");
     for (const std::wstring_view exe : kShellExes) {
-        if (start_is_shut && exe == kShellExes.front()) {
+        if ((start_is_off && exe == kShellExes[0]) || (search_is_off && exe == kShellExes[1])) {
             continue;
         }
         const std::wstring key = kIfeo + std::wstring(exe);

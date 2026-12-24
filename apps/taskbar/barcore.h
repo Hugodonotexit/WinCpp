@@ -267,6 +267,24 @@ Box menu_place(const Box& bar, const Box& screen, int width, int height, std::op
 /// the strip less a gap at each end, and lifted off the screen's edge by that gap.
 Box dock_place(const Box& strip, int wanted_width, int gap) noexcept;
 
+/// When to look for a process of Windows that is to stay off (its Start menu, its search), which is ended when it is
+/// there. Windows starts it again some two seconds later, and gives up once it was ended soon after its start a few
+/// times (up to six were seen): so a look every second for
+/// a while after the start and after each end, and a rare one otherwise. A program that keeps asking for it wins:
+/// after `kMost` ends within `kSpan` there is no look until the span is over. Times are seconds since the start.
+class KeepOff {
+public:
+    static constexpr long long kClose = 30, kRare = 10, kSpan = 600;
+    static constexpr int kMost = 20;
+    [[nodiscard]] bool due(long long now) const noexcept;
+    void ended(long long now) noexcept;
+
+private:
+    long long last_ = 0;  // the start, or the last end
+    long long first_ = 0; // the first end of the span
+    int ends_ = 0;        // in the span
+};
+
 /// The command line of the watchdog: "--watch <process id>". Nothing for anything else.
 std::optional<unsigned long> watched_process(std::wstring_view arguments);
 

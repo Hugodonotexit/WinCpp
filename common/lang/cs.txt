@@ -1273,4 +1273,5 @@ ow_usage = wincpp-openwith <file>   zeptá se, který program má soubor otevř�
 tb_start_recent = Nedávné
 comp_launcher = karta hledání na Alt+Mezerník z dřívějších verzí; programy teď hledá nabídka Start
 comp_windowsstart = nedovolí běžet nabídce Start systému Windows (StartMenuExperienceHost), protože hlavní panel WinCpp má vlastní; odebráním se zase povolí
+comp_windowssearch = nedovolí běžet vyhledávacímu oknu Windows (SearchHost) a jeho šesti procesům Edge WebView2, protože hledá nabídka Start WinCpp; Win+S pak nic neotevře; odebráním se zase povolí
 inst_other_debugger = místo programu {0} už zabral jiný program; zůstalo to beze změny

@@ -1273,4 +1273,5 @@ ow_usage = wincpp-openwith <file>   詢問用哪個程式開啟檔案
 tb_start_recent = 最近使用
 comp_launcher = 舊版的 Alt+空白鍵搜尋卡片；現在由開始功能表尋找程式
 comp_windowsstart = 不讓 Windows 開始功能表 (StartMenuExperienceHost) 執行，因為 WinCpp 工作列有自己的開始功能表；移除此項即可恢復
+comp_windowssearch = 不讓 Windows 搜尋視窗 (SearchHost) 及其六個 Edge WebView2 處理程序執行，因為 WinCpp 開始功能表可以搜尋；此時 Win+S 不會開啟任何視窗；移除此項即可恢復
 inst_other_debugger = 另一個程式已經取代了 {0}；維持原狀

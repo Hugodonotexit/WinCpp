@@ -23,7 +23,7 @@ void set_tick(std::span<Mark> marks, std::wstring_view id, bool on) {
 } // namespace
 
 Group group_of(const Component& c) noexcept {
-    if (one_of(c.id, {L"taskbar", L"windowsstart", L"desktop", L"dock", L"shell"})) {
+    if (one_of(c.id, {L"taskbar", L"windowsstart", L"windowssearch", L"desktop", L"dock", L"shell"})) {
         return Group::shell;
     }
     if (one_of(c.id, {L"files", L"taskmgr", L"settings", L"search", L"notify", L"panel", L"clip", L"snip", L"snap", L"switch", L"volume", L"openwith"})) {
@@ -77,12 +77,13 @@ void tick(std::span<Mark> marks, std::size_t index, bool on) {
     if (on && id == L"shell") {
         set_tick(marks, L"taskbar", true);
         set_tick(marks, L"desktop", true);
-    } else if (on && id == L"windowsstart") {
+    } else if (on && one_of(id, {L"windowsstart", L"windowssearch"})) {
         set_tick(marks, L"taskbar", true);
     } else if (!on && (id == L"taskbar" || id == L"desktop")) {
         set_tick(marks, L"shell", false);
         if (id == L"taskbar") {
             set_tick(marks, L"windowsstart", false);
+            set_tick(marks, L"windowssearch", false);
         }
     }
 }

@@ -1273,4 +1273,5 @@ ow_usage = wincpp-openwith <file>   dosyayı hangi programın açacağını sora
 tb_start_recent = Son kullanılanlar
 comp_launcher = önceki sürümlerin Alt+Boşluk arama kartı; programları artık Başlat menüsü bulur
 comp_windowsstart = WinCpp görev çubuğunun kendi menüsü olduğundan Windows Başlat menüsünün (StartMenuExperienceHost) çalışmasını engeller; kaldırınca yeniden çalışır
+comp_windowssearch = WinCpp Başlat menüsü arama yaptığından Windows arama penceresinin (SearchHost) ve altı Edge WebView2 işleminin çalışmasını engeller; Win+S o zaman hiçbir şey açmaz; kaldırınca yeniden çalışır
 inst_other_debugger = başka bir program {0} yerine geçmiş; olduğu gibi bırakıldı

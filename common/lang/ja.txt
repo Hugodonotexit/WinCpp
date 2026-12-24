@@ -1273,4 +1273,5 @@ ow_usage = wincpp-openwith <file>   ファイルを開くプログラムを尋�
 tb_start_recent = 最近使用
 comp_launcher = 以前のバージョンの Alt+Space の検索カード。プログラムは今後スタート メニューで検索します
 comp_windowsstart = Windows のスタート メニュー (StartMenuExperienceHost) を動かさないようにします。WinCpp のタスク バーに独自のものがあるためです。削除すると再び動きます
+comp_windowssearch = Windows の検索ウィンドウ (SearchHost) と、その 6 つの Edge WebView2 プロセスを動かさないようにします。WinCpp のスタート メニューで検索できるためです。Win+S では何も開かなくなります。削除すると再び動きます
 inst_other_debugger = 別のプログラムがすでに {0} の代わりになっているため、そのままにしました

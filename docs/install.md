@@ -81,6 +81,7 @@ Some add more, and `--dry-run` says so:
 | `updates` | the scheduled task `\WinCpp\Update`: looks for a signed update, as SYSTEM, at sign-in |
 | `taskbar` | the scheduled task `\WinCpp\Taskbar`: from the next sign-in on the WinCpp taskbar stands in place of the Windows one |
 | `windowsstart` | the value `Debugger` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\StartMenuExperienceHost.exe` |
+| `windowssearch` | the value `Debugger` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchHost.exe` |
 | `shell` | the value `Shell` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`: Windows starts `wincpp-shell` as the shell at sign-in, in place of Explorer |
 
 Each component's journal in `%ProgramFiles%\WinCpp\journal` records what was there before each change.
@@ -92,10 +93,12 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
 
 - **`taskbar`** hides the Windows taskbar from the next sign-in on. A watchdog brings the Windows taskbar back
   if ours dies. By hand: `wincpp-taskbar --restore`.
-- **`windowsstart`** has no program and needs `taskbar`: Windows starts `systray.exe`, which shows nothing and ends, in
-  place of its own Start menu, which otherwise waits in the background (82 MB on the PC this was written on). Removing
-  the taskbar removes this first. While the Windows taskbar stands in for a WinCpp taskbar that failed, its
-  Start button opens nothing; uninstalling `windowsstart` brings the menu back.
+- **`windowsstart`** and **`windowssearch`** have no program and need `taskbar`: while the values above are there, the
+  WinCpp taskbar ends the Windows Start menu (`StartMenuExperienceHost`) and the Windows search window (`SearchHost`,
+  with its six Edge WebView2 processes; 63 MB together on the PC this was written on). Windows starts them again a few
+  times and then gives up. If something keeps asking for one, the taskbar lets it be after twenty ends, for the rest of
+  ten minutes. Without `SearchHost`, Win+S opens nothing. Removing the taskbar removes both first. Up to 0.2.6.0 there
+  was only the value, which Windows 11 does not heed for its Start menu.
 - **`launcher`**, the Alt+Space search card of versions up to 0.2.5, is gone, and with it the Lua mods. Where it is
   installed, the next install or update check of a newer version removes it. Programs are found in the Start menu,
   files in the file manager and with `wincpp-search`. Win+R opens Windows' Run box.

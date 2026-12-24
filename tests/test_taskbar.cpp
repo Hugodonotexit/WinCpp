@@ -577,6 +577,28 @@ TEST_CASE("the dock floats centred in its strip", "[taskbar]") {
     CHECK(dock_place({0, 0, 800, 6}, 600, 8).bottom == 6);
 }
 
+TEST_CASE("a program that is to stay off is looked for often after a start and an end, and let be when it keeps coming", "[taskbar]") {
+    KeepOff quiet;
+    CHECK(quiet.due(0));
+    CHECK(quiet.due(KeepOff::kClose));
+    CHECK(!quiet.due(41));
+    CHECK(quiet.due(50)); // every ten seconds from there on
+    quiet.ended(50);
+    CHECK(quiet.due(51));
+    CHECK(quiet.due(80));
+    CHECK(!quiet.due(81));
+    // something asks for it again and again: after twenty ends there is a rest until ten minutes after the first
+    for (int i = 1; i < KeepOff::kMost; ++i) {
+        CHECK(quiet.due(50 + i));
+        quiet.ended(50 + i);
+    }
+    CHECK(!quiet.due(70));
+    CHECK(!quiet.due(640));
+    CHECK(quiet.due(650));
+    quiet.ended(650); // a new span
+    CHECK(quiet.due(651));
+}
+
 // Not part of a normal run: prints what this PC types with. `wincpp-tests "[.inputs]"`.
 TEST_CASE("the keyboard layouts and input methods of this PC", "[.inputs]") {
     const wincpp::taskbar::inputs::Now at = wincpp::taskbar::inputs::now();

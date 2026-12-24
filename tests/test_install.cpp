@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <wil/resource.h>
 #include <wincpp/journal.h>
@@ -46,7 +47,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 31);
+    CHECK(components().size() == 32);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -92,11 +93,13 @@ TEST_CASE("game recording goes off without a program and comes back as it was", 
     CHECK_FALSE(std::filesystem::exists(layout.root));
 }
 
-TEST_CASE("the Windows Start menu stays shut only beside our taskbar", "[install][system]") {
+TEST_CASE("the Windows Start menu and search stay off only beside our taskbar", "[install][system]") {
     const Sandbox box;
     const Layout& layout = box.layout;
-    const Component &start = *find_component(L"windowsstart"), &taskbar = *find_component(L"taskbar");
-    const std::wstring key = layout.windows_start_key();
+    const auto [id, exe] = GENERATE(std::pair{L"windowsstart", L"\\StartMenuExperienceHost.exe"}, std::pair{L"windowssearch", L"\\SearchHost.exe"});
+    const Component &start = *find_component(id), &taskbar = *find_component(L"taskbar");
+    const std::wstring key = layout.kept_off_key(start);
+    CHECK(key.ends_with(exe));
     CHECK(plan(start, layout).size() == 1);
     CHECK_FALSE(install(start, layout)); // no taskbar of ours: that would leave no Start menu at all
     CHECK_FALSE(is_installed(start, layout));
@@ -603,8 +606,10 @@ TEST_CASE("the installer's window: groups, ticks and what Apply does", "[install
     marks.assign(all.size(), Mark{});
     tick(marks, at(L"windowsstart"), true); // Windows' Start menu goes only where ours comes
     CHECK(marks[at(L"taskbar")].ticked);
+    tick(marks, at(L"windowssearch"), true);
     tick(marks, at(L"taskbar"), false);
     CHECK(!marks[at(L"windowsstart")].ticked);
+    CHECK(!marks[at(L"windowssearch")].ticked);
     CHECK(full(*find_component(L"windowsstart")));
 
     marks.assign(all.size(), Mark{});
