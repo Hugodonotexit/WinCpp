@@ -658,9 +658,13 @@ void remove_all() {
         m.ticked = false;
     }
     const installer::Choice choice = chosen();
+    std::wstring question = tf<Text::setup_ask_remove>(names_of(choice.remove));
+    if (std::any_of(choice.remove.begin(), choice.remove.end(), [](const installer::Component* c) { return c->id == L"purge"; })) {
+        question += L"\n\n" + std::wstring(t(Text::setup_ask_purge)); // the one that has no undo
+    }
     if (g.look) {
         info(g.main, tf<Text::setup_look>(names_of(choice.install), names_of(choice.remove)));
-    } else if (confirm(g.main, tf<Text::setup_ask_remove>(names_of(choice.remove)))) {
+    } else if (confirm(g.main, question)) {
         begin(false);
         return;
     }

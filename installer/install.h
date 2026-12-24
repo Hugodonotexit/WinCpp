@@ -41,6 +41,7 @@ struct Layout {
     bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
     std::wstring winlogon_key; // "Winlogon": its value "Shell" names the program Windows starts as the shell at sign-in
     std::wstring game_store, game_capture; // the user's two keys that say whether Windows records games
+    std::wstring user_run; // the user's own "Run" list: Settings puts its night light there
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
     /// would be a way to write any HKLM value.

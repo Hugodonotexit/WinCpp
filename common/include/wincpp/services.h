@@ -22,5 +22,7 @@ Result<void> set_service_start_mode(std::wstring_view name, StartMode mode);
 bool service_exists(std::wstring_view name);
 /// Asks a running service to stop and does not wait for it. A service that cannot be stopped keeps running until the reboot.
 void stop_service(std::wstring_view name);
+/// Asks a stopped service to start and does not wait for it.
+void start_service(std::wstring_view name);
 
 } // namespace wincpp

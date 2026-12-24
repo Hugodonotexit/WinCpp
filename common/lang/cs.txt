@@ -1065,6 +1065,7 @@ setup_install = Instalovat
 setup_next = Další
 setup_remove_all = Odebrat WinCpp
 setup_ask_remove = Odebrat WinCpp z tohoto počítače?\n\nOdeberou se všechny nainstalované součásti ({0}). Co změnily ve Windows, se vrátí zpět a vrátí se hlavní panel a plocha Windows. Váš soubor nastavení WinCpp zůstane.
+setup_ask_purge = Aplikace ze Storu a telemetrické úlohy, které odebral wincpp-purge, se tím nevrátí. Aplikace najdete v Microsoft Storu.
 setup_full = WinCpp místo Windows
 setup_full_about = Nainstaluje vše kromě úklidu Windows: hlavní panel, plochu a náhradu Průzkumníka, hledání, Správce úloh, Nastavení a ostatní programy. Převezmou řízení ihned. Odebrat WinCpp vrátí Windows zpět.
 setup_programs_only = Jen programy

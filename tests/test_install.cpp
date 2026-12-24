@@ -28,7 +28,7 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon", key.path + L"\\GameConfigStore", key.path + L"\\GameDVR"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon", key.path + L"\\GameConfigStore", key.path + L"\\GameDVR", key.path + L"\\User Run"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
@@ -328,6 +328,117 @@ TEST_CASE("uninstalling the task manager first puts back what its Boost page cha
     REQUIRE(uninstall(*taskmgr, f.layout));
     CHECK_FALSE(reg_key_exists(blocked).value());
     CHECK_FALSE(std::filesystem::exists(f.layout.root));
+}
+
+namespace {
+
+/// Every key and value under `key`, one line each.
+void picture(const std::wstring& key, std::vector<std::wstring>& out) {
+    out.push_back(key);
+    for (const std::wstring& name : reg_value_names(key).value()) {
+        const RegValue value = *reg_read(key, name).value();
+        std::wstring line = key + L"|" + name + L"|" + std::to_wstring(value.type) + L"|";
+        for (const std::uint8_t byte : value.data) {
+            line += std::to_wstring(byte) + L",";
+        }
+        out.push_back(std::move(line));
+    }
+    for (const std::wstring& sub : reg_subkeys(key).value()) {
+        picture(key + L"\\" + sub, out);
+    }
+}
+
+std::vector<std::wstring> picture(const std::wstring& key) {
+    std::vector<std::wstring> out;
+    picture(key, out);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("everything installed and switched, then WinCpp removed: Windows is as it was", "[install][system]") {
+    Sandbox f;
+    const Layout& layout = f.layout;
+    // a PC with settings of its own in some of the places
+    REQUIRE(reg_write(layout.winlogon_key, L"Shell", reg_sz(L"explorer.exe")));
+    REQUIRE(reg_write(layout.game_store, L"GameDVR_Enabled", reg_dword(1)));
+    REQUIRE(reg_write(layout.task_manager_key(), L"Debugger", reg_sz(L"C:\\tools\\procexp.exe")));
+    REQUIRE(reg_write(layout.classes + LR"(\Folder\shell\open\command)", L"", reg_sz(L"\"C:\\other\\files.exe\" \"%1\"")));
+    REQUIRE(reg_write(layout.user_run, L"Steam", reg_sz(L"steam.exe -silent")));
+    REQUIRE(reg_write(layout.blocked_menu, L"{11111111-1111-1111-1111-111111111111}", reg_sz(L"")));
+    const std::vector<std::wstring> before = picture(f.key.path);
+
+    const std::span<const Component> all = components();
+    std::vector<Mark> marks(all.size());
+    for (Mark& mark : marks) {
+        mark.ticked = true;
+    }
+    for (const Component* c : choose(marks).install) {
+        INFO(to_utf8(c->id));
+        REQUIRE(install(*c, layout));
+    }
+    // and what the programs change while they are used
+    const std::filesystem::path journals = layout.root / L"journal";
+    const auto change = [&](const wchar_t* file, const wchar_t* key) {
+        auto journal = journal::Journal::open(journals / file);
+        REQUIRE(journal);
+        REQUIRE(journal.value().set_reg(f.key.path + key, L"Value", reg_dword(4)));
+    };
+    change(L"tweaks-base.journal", LR"(\Policies)");
+    change(L"boost-shell.journal", LR"(\Exe Options\Widgets.exe)");
+    test::write_text(journals / L"boost-profile.txt", "wincpp-profile 1\ngame\nsvc WinCppNoSuchService\n");
+    test::write_text(layout.root / L"version.txt", "v0.2.6");
+    std::filesystem::create_directories(layout.root / L"launcher"); // the empty folder of an older version
+    REQUIRE(reg_write(layout.blocked_menu, L"{22222222-2222-2222-2222-222222222222}", reg_sz(L"WinCpp")));
+    REQUIRE(reg_write(layout.user_run, L"WinCppNightLight", reg_sz(L"\"" + layout.target(*find_component(L"settings")).native() + L"\" --nightlight")));
+    REQUIRE(reg_write(layout.classes + LR"(\WinCpp.open.abc\shell\open\command)", L"", reg_sz(L"\"" + layout.target(*find_component(L"notepad")).native() + L"\" \"%1\"")));
+    REQUIRE(reg_write(layout.classes + LR"(\.abc)", L"", reg_sz(L"WinCpp.open.abc")));
+
+    for (Mark& mark : marks) {
+        mark = {true, false, false};
+    }
+    const Choice choice = choose(marks);
+    REQUIRE(choice.remove.size() == all.size());
+    CHECK(choice.remove[0]->id == L"windowssearch"); // Explorer comes back to a Windows whose Start menu may run
+    CHECK(choice.remove[1]->id == L"windowsstart");
+    for (const Component* c : choice.remove) {
+        INFO(to_utf8(c->id));
+        REQUIRE(uninstall(*c, layout));
+    }
+    CHECK(picture(f.key.path) == before);
+    CHECK_FALSE(std::filesystem::exists(layout.root));
+    CHECK_FALSE(std::filesystem::exists(layout.start_menu / L"WinCpp"));
+}
+
+TEST_CASE("the last component takes along what debloat and Boost changed without being installed", "[install][system]") {
+    Sandbox f;
+    const std::wstring tweak = f.key.path + LR"(\Policies )";
+    REQUIRE(install(du(), f.layout));
+    REQUIRE(install(*find_component(L"calc"), f.layout));
+    for (const wchar_t* file : {L"tweaks-base.journal", L"boost-shell.journal"}) {
+        auto journal = journal::Journal::open(f.layout.root / L"journal" / file);
+        REQUIRE(journal);
+        REQUIRE(journal.value().set_reg(tweak + file, L"Value", reg_dword(0)));
+    }
+    REQUIRE(uninstall(du(), f.layout));
+    CHECK(reg_key_exists(tweak + L"tweaks-base.journal").value()); // WinCpp is still there: so are the switches
+    REQUIRE(uninstall(*find_component(L"calc"), f.layout));
+    CHECK_FALSE(reg_key_exists(tweak + L"tweaks-base.journal").value());
+    CHECK_FALSE(reg_key_exists(tweak + L"boost-shell.journal").value());
+    CHECK_FALSE(std::filesystem::exists(f.layout.root));
+}
+
+TEST_CASE("a choice of another program for a kind of file stays after uninstall", "[install][system]") {
+    Sandbox f;
+    const Component& notepad = *find_component(L"notepad");
+    REQUIRE(install(notepad, f.layout));
+    const std::wstring key = f.layout.classes + LR"(\WinCpp.open.xyz\shell\open\command)";
+    REQUIRE(reg_write(key, L"", reg_sz(L"\"C:\\other\\editor.exe\" \"%1\"")));
+    REQUIRE(reg_write(f.layout.classes + LR"(\.xyz)", L"", reg_sz(L"WinCpp.open.xyz")));
+    REQUIRE(uninstall(notepad, f.layout));
+    CHECK(reg_read(key, L"").value());
+    CHECK(reg_read(f.layout.classes + LR"(\.xyz)", L"").value());
 }
 
 TEST_CASE("the task manager takes Windows' place and gives it back", "[install][system]") {

@@ -1065,6 +1065,7 @@ setup_install = インストール
 setup_next = 次へ
 setup_remove_all = WinCpp を削除
 setup_ask_remove = この PC から WinCpp を削除しますか?\n\nインストール済みのコンポーネントをすべて削除します ({0})。Windows に加えた変更は元に戻り、Windows のタスク バーとデスクトップが戻ります。WinCpp の設定ファイルは残ります。
+setup_ask_purge = wincpp-purge が削除したストア アプリとテレメトリのタスクは、これでは戻りません。アプリは Microsoft Store にあります。
 setup_full = Windows の代わりに WinCpp
 setup_full_about = Windows のクリーンアップ以外をすべてインストールします: タスク バー、デスクトップ、エクスプローラーの代わり、検索、タスク マネージャー、設定、その他のプログラム。すぐに切り替わります。[WinCpp を削除] で Windows に戻ります。
 setup_programs_only = プログラムのみ

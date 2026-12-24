@@ -7,11 +7,14 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 
+#include <wincpp/config.h>
 #include <wincpp/files.h>
 #include <wincpp/journal.h>
 #include <wincpp/processes.h>
 #include <wincpp/registry.h>
+#include <wincpp/services.h>
 #include <wincpp/together.h>
+#include <wincpp/utf16.h>
 
 namespace wincpp::installer {
 
@@ -418,6 +421,12 @@ void remove_saved_indexes() {
 }
 
 
+/// Whether a command line starts this exe: "<exe>" and what follows.
+bool runs(std::wstring_view line, const std::filesystem::path& exe) {
+    const std::wstring start = L"\"" + exe.native() + L"\"";
+    return line.size() >= start.size() && iequals(line.substr(0, start.size()), start);
+}
+
 /// Plays back every journal a program wrote by itself: wincpp-debloat's tweaks-<group>.journal (apps/debloat/rules.h)
 /// and the boost-<switch>.journal files of the task manager's Boost page (apps/taskmgr/boostsys.h).
 Result<void> undo_own_journals(const Layout& layout, std::wstring_view prefix) {
@@ -546,7 +555,8 @@ Layout system_layout() {
     return Layout{exe_path().parent_path(), install_root(), LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths)",
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
         LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true,
-        LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon)", LR"(HKCU\System\GameConfigStore)", LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR)"};
+        LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon)", LR"(HKCU\System\GameConfigStore)", LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR)",
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Run)"};
 }
 
 std::wstring shell_command(const std::filesystem::path& exe) {
@@ -736,9 +746,118 @@ Result<void> unblock_menu_entries(const Layout& layout) {
     return {};
 }
 
+/// Settings' night light (apps/settings/netextras.cpp): its helper starts from the user's `Run` list and colours the
+/// screens. With the setting off it puts the plain colours back and ends by itself, which it is given time for.
+void end_night_light(const Layout& layout, const std::filesystem::path& settings_exe) {
+    constexpr wchar_t kName[] = L"WinCppNightLight";
+    const auto now = reg_read(layout.user_run, kName);
+    const auto line = now && now.value() ? reg_as_string(*now.value()) : std::nullopt;
+    if (!line || !runs(*line, settings_exe)) {
+        return;
+    }
+    (void)reg_delete_value(layout.user_run, kName);
+    if (!layout.live) {
+        return;
+    }
+    if (auto config = load_config(config_path())) {
+        config.value().set("display", "night", "0");
+        (void)save_config(config_path(), config.value());
+    }
+    for (int i = 0; i < 30; ++i) {
+        const wil::unique_mutex_nothrow helper(OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\WinCppNightLight"));
+        if (!helper) {
+            return;
+        }
+        Sleep(100);
+    }
+}
+
+/// The kinds of file `openwith` was told to open with this program from now on (WinCpp.open.<ext>, apps/openwith):
+/// without the program they would open nothing. Choices of other programs stay, they work without us.
+void drop_choices(const Layout& layout, const std::filesystem::path& exe) {
+    constexpr std::wstring_view kOurs = L"WinCpp.open";
+    const auto classes = reg_subkeys(layout.classes);
+    if (!classes) {
+        return;
+    }
+    for (const std::wstring& name : classes.value()) {
+        if (!name.starts_with(kOurs) || name.size() <= kOurs.size() || name[kOurs.size()] != L'.') {
+            continue;
+        }
+        const std::wstring key = layout.classes + L'\\' + name, extension = layout.classes + L'\\' + name.substr(kOurs.size());
+        const auto command = reg_read(key + LR"(\shell\open\command)", L"");
+        const auto line = command && command.value() ? reg_as_string(*command.value()) : std::nullopt;
+        if (!line || !runs(*line, exe)) {
+            continue;
+        }
+        const auto used = reg_read(extension, L"");
+        if (used && used.value() && reg_as_string(*used.value()) == std::optional<std::wstring>(name)) {
+            (void)reg_delete_value(extension, L"");
+            (void)reg_delete_key_if_empty(extension);
+        }
+        (void)reg_delete_tree(key);
+    }
+}
+
+/// The services a profile of the Boost page stopped run again now: a shut-down with fast start would keep them
+/// stopped. Its lines are "svc <name>" (apps/taskmgr/boost.h). The programs it closed come with the next sign-in.
+void end_boost_profile(const Layout& layout) {
+    const std::filesystem::path file = layout.root / L"journal" / L"boost-profile.txt";
+    if (const auto text = read_file(file); layout.live && text && text.value()) {
+        std::string_view rest = *text.value();
+        while (!rest.empty()) {
+            const auto end = rest.find('\n');
+            std::string_view line = rest.substr(0, end);
+            rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+            if (line.ends_with('\r')) {
+                line.remove_suffix(1);
+            }
+            if (line.starts_with("svc ")) {
+                start_service(to_wide(line.substr(4)));
+            }
+        }
+    }
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+}
+
+/// Whether this is the last component there is. Then nothing of WinCpp may stay changed after it.
+bool is_last(const Component& c, const Layout& layout) {
+    const auto other = [&](const Component& one) { return one.id != c.id && is_installed(one, layout); };
+    return std::none_of(std::begin(kComponents), std::end(kComponents), other) && std::none_of(std::begin(kRetired), std::end(kRetired), other);
+}
+
+/// After the last component: the note of the version, and folders that are empty. Files of the user keep theirs.
+void remove_leftovers(const Layout& layout) {
+    std::error_code ec;
+    std::filesystem::remove(layout.root / L"version.txt", ec);
+    for (const std::span<const Component> list : {components(), retired()}) {
+        for (const Component& one : list) {
+            if (one.has_program()) {
+                RemoveDirectoryW(layout.target(one).parent_path().c_str()); // only when empty
+            }
+        }
+    }
+    RemoveDirectoryW((layout.root / L"journal").c_str());
+}
+
 Result<void> uninstall(const Component& c, const Layout& layout) {
     if (!is_installed(c, layout)) {
         return Error{tf<Text::inst_not_installed>(c.id)};
+    }
+    const bool last = is_last(c, layout);
+    if (last) {
+        // debloat and the task manager also work without being installed (from the folder of a release): what they
+        // changed then has no component to go with. Before the last one, so that a failure can be tried again
+        for (const std::wstring_view prefix : {L"tweaks-", L"boost-"}) {
+            if (const auto r = undo_own_journals(layout, prefix); !r) {
+                return r;
+            }
+        }
+        end_boost_profile(layout);
+    }
+    if (c.has_program()) {
+        drop_choices(layout, layout.target(c));
     }
     if (c.id == L"taskbar") {
         // our Start menu and its search go with the taskbar: Windows' own come back first, or there would be none
@@ -751,6 +870,7 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
         }
     }
     if (c.id == L"settings") {
+        end_night_light(layout, layout.target(c));
         if (const auto r = unblock_menu_entries(layout); !r) {
             return r;
         }
@@ -762,13 +882,11 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
         }
     }
     if (c.id == L"taskmgr") {
-        // the Boost page's switches: the blocked shell processes and the memory watch's task. What a profile
-        // stopped comes back at the next start of Windows, so its note only goes away
+        // the Boost page's switches: the blocked shell processes and the memory watch's task
         if (const auto r = undo_own_journals(layout, L"boost-"); !r) {
             return r;
         }
-        std::error_code ec;
-        std::filesystem::remove(layout.root / L"journal" / L"boost-profile.txt", ec);
+        end_boost_profile(layout);
     }
     auto journal = journal::Journal::open(layout.journal(c));
     if (!journal) {
@@ -787,6 +905,9 @@ Result<void> uninstall(const Component& c, const Layout& layout) {
     }
     if (layout.live && c.id == L"search") {
         remove_saved_indexes();
+    }
+    if (last) {
+        remove_leftovers(layout);
     }
     RemoveDirectoryW(layout.root.c_str()); // only when nothing else of WinCpp is left
     if (!layout.start_menu.empty()) {

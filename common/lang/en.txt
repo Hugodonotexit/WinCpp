@@ -1069,6 +1069,7 @@ setup_install = Install
 setup_next = Next
 setup_remove_all = Remove WinCpp
 setup_ask_remove = Remove WinCpp from this PC?\n\nEvery installed component goes ({0}). What they changed in Windows is put back, and the Windows taskbar and desktop return. Your WinCpp settings file stays.
+setup_ask_purge = Store apps and telemetry tasks that wincpp-purge removed do not come back with this. The apps are in the Microsoft Store.
 setup_full = WinCpp in place of Windows
 setup_full_about = Installs everything but the Windows clean-up: the taskbar, the desktop and the Explorer replacement, search, Task Manager, Settings and the other programs. They take over at once. Remove WinCpp brings Windows back.
 setup_programs_only = Programs only

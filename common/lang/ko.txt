@@ -1065,6 +1065,7 @@ setup_install = 설치
 setup_next = 다음
 setup_remove_all = WinCpp 제거
 setup_ask_remove = 이 PC에서 WinCpp를 제거할까요?\n\n설치된 구성 요소가 모두 제거됩니다 ({0}). Windows에서 바꾼 내용은 되돌려지고 Windows 작업 표시줄과 바탕 화면이 돌아옵니다. WinCpp 설정 파일은 남습니다.
+setup_ask_purge = wincpp-purge가 제거한 스토어 앱과 원격 분석 작업은 이것으로 돌아오지 않습니다. 앱은 Microsoft Store에 있습니다.
 setup_full = Windows 대신 WinCpp
 setup_full_about = Windows 정리를 제외한 모든 것을 설치합니다: 작업 표시줄, 바탕 화면, 탐색기 대체, 검색, 작업 관리자, 설정 및 기타 프로그램. 바로 전환됩니다. [WinCpp 제거]로 Windows로 돌아갑니다.
 setup_programs_only = 프로그램만

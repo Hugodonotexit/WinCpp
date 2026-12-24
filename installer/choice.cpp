@@ -100,6 +100,8 @@ Choice choose(std::span<const Mark> marks) {
         }
     }
     std::reverse(choice.remove.begin(), choice.remove.end());
+    // Windows' Start menu and search may run again before Explorer comes back with the end of `shell`
+    std::stable_partition(choice.remove.begin(), choice.remove.end(), [](const Component* c) { return one_of(c->id, {L"windowsstart", L"windowssearch"}); });
     return choice;
 }
 

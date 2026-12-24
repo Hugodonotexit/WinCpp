@@ -1065,6 +1065,7 @@ setup_install = 安装
 setup_next = 下一步
 setup_remove_all = 移除 WinCpp
 setup_ask_remove = 要从这台电脑移除 WinCpp 吗?\n\n所有已安装的组件都会被移除({0})。它们对 Windows 的更改会被还原,Windows 任务栏和桌面会回来。你的 WinCpp 设置文件会保留。
+setup_ask_purge = wincpp-purge 移除的商店应用和遥测任务不会因此恢复。这些应用可在 Microsoft Store 获取。
 setup_full = 用 WinCpp 代替 Windows
 setup_full_about = 安装除 Windows 清理以外的全部内容:任务栏、桌面和资源管理器替代品、搜索、任务管理器、设置及其他程序。它们会立即接管。“移除 WinCpp”可恢复 Windows。
 setup_programs_only = 仅程序

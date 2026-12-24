@@ -87,6 +87,13 @@ Some add more, and `--dry-run` says so:
 Each component's journal in `%ProgramFiles%\WinCpp\journal` records what was there before each change.
 `uninstall` plays it back in reverse: files, registry values and tasks return to what they were.
 
+Not in a journal, and put back as well: the menu entries and the night light of `settings`, what `debloat` and Task
+Manager's Boost page switched (also when they ran without being installed: with the last component), the services a
+Boost profile stopped, and kinds of file you chose to always open with a WinCpp program.
+
+What stays: Store apps and tasks `wincpp-purge` removed (no undo), and what you set yourself in Windows' own settings
+through WinCpp, such as a proxy, the time zone or a startup program switched off.
+
 Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninstalling leaves them.
 
 ## Components to think about first
@@ -131,7 +138,7 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
   bar then does not come. With Shift, Ctrl or Alt held the keys go to Windows. A laptop's brightness keys stay
   Windows' own; the bar only shows the new brightness, and only where Explorer is not the shell.
 - **`openwith`** takes over files whose kind no program is registered for. "Always open" in its window writes
-  the choice under `HKCU\Software\Classes` (`.ext` and `WinCpp.open.ext`); uninstalling leaves those choices. A
+  the choice under `HKCU\Software\Classes` (`.ext` and `WinCpp.open.ext`); uninstalling leaves those choices, except for WinCpp programs. A
   kind that has a program already, and links to an app that is not installed (other than Game Bar's), still get
   Windows' own window: Windows keeps those to itself.
 - **`disks`**, **`regedit`**, **`devices`** change real disks, registry keys and devices when you tell them to.

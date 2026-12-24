@@ -1065,6 +1065,7 @@ setup_install = Installieren
 setup_next = Weiter
 setup_remove_all = WinCpp entfernen
 setup_ask_remove = WinCpp von diesem PC entfernen?\n\nAlle installierten Komponenten werden entfernt ({0}). Was sie in Windows geändert haben, wird zurückgesetzt, und Taskleiste und Desktop von Windows kehren zurück. Ihre WinCpp-Einstellungsdatei bleibt.
+setup_ask_purge = Store-Apps und Telemetrie-Aufgaben, die wincpp-purge entfernt hat, kommen dadurch nicht zurück. Die Apps gibt es im Microsoft Store.
 setup_full = WinCpp anstelle von Windows
 setup_full_about = Installiert alles außer dem Aufräumen von Windows: Taskleiste, Desktop und Explorer-Ersatz, Suche, Task-Manager, Einstellungen und die übrigen Programme. Sie übernehmen sofort. WinCpp entfernen bringt Windows zurück.
 setup_programs_only = Nur Programme

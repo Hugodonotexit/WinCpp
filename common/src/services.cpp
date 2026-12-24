@@ -130,4 +130,16 @@ void stop_service(std::wstring_view name) {
     }
 }
 
+void start_service(std::wstring_view name) {
+    const std::wstring name_z(name);
+    const wil::unique_schandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    if (!manager) {
+        return;
+    }
+    const wil::unique_schandle service(OpenServiceW(manager.get(), name_z.c_str(), SERVICE_START));
+    if (service) {
+        (void)StartServiceW(service.get(), 0, nullptr);
+    }
+}
+
 } // namespace wincpp

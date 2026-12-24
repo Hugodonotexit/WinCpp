@@ -1065,6 +1065,7 @@ setup_install = Yükle
 setup_next = İleri
 setup_remove_all = WinCpp'yi kaldır
 setup_ask_remove = WinCpp bu bilgisayardan kaldırılsın mı?\n\nYüklü tüm bileşenler kaldırılır ({0}). Windows'ta değiştirdikleri geri alınır, Windows görev çubuğu ve masaüstü geri gelir. WinCpp ayar dosyanız kalır.
+setup_ask_purge = wincpp-purge'ün kaldırdığı Store uygulamaları ve telemetri görevleri bununla geri gelmez. Uygulamalar Microsoft Store'dadır.
 setup_full = Windows'un yerine WinCpp
 setup_full_about = Windows temizliği dışında her şeyi yükler: görev çubuğu, masaüstü ve Gezgin'in yerine geçen program, arama, Görev Yöneticisi, Ayarlar ve diğer programlar. Hemen devreye girerler. WinCpp'yi kaldır, Windows'u geri getirir.
 setup_programs_only = Yalnızca programlar

@@ -1065,6 +1065,7 @@ setup_install = Installer
 setup_next = Suivant
 setup_remove_all = Supprimer WinCpp
 setup_ask_remove = Supprimer WinCpp de ce PC ?\n\nTous les composants installés sont retirés ({0}). Ce qu'ils ont modifié dans Windows est rétabli, et la barre des tâches et le bureau de Windows reviennent. Votre fichier de paramètres WinCpp est conservé.
+setup_ask_purge = Les applications du Store et les tâches de télémétrie supprimées par wincpp-purge ne reviennent pas ainsi. Les applications sont dans le Microsoft Store.
 setup_full = WinCpp à la place de Windows
 setup_full_about = Installe tout sauf le nettoyage de Windows : la barre des tâches, le bureau et le remplaçant de l'Explorateur, la recherche, le Gestionnaire des tâches, les Paramètres et les autres programmes. Ils prennent le relais tout de suite. Supprimer WinCpp ramène Windows.
 setup_programs_only = Programmes seulement
