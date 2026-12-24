@@ -19,7 +19,7 @@ It has four steps, named at its left: Options, Components, Installing, Finish.
   A window without an icon gets its app's or its program's picture on the bar.
 - What Windows would start at the next sign-in is started right after its install as well: the taskbar (which
   hides the Windows one), the shell (which starts the WinCpp desktop and ends Explorer's once both are up) and
-  the search card. They start with your rights, not the installer's administrator rights. The command-line
+  the programs that wait in the background. They start with your rights, not the installer's administrator rights. The command-line
   installer does not start them.
 - **Choose yourself** leads to the list of components in four groups: the shell (in place of Explorer),
   programs that take the place of Windows ones, programs that stand beside Windows, and Windows clean-up. Each
@@ -54,7 +54,7 @@ wincpp-setup update [--check]
 - `install ... --dry-run` prints each step and changes nothing. Read it before the real thing.
 - `install` makes a Windows restore point first (`--no-restore-point` skips that), then installs each component.
 - You name the components; there is no "everything". A sensible first set that replaces nothing of Windows:
-  `files settings notepad calc photo player launcher search updates`.
+  `files settings notepad calc photo player search updates`.
 
 The installer refuses to install while `%ProgramFiles%\WinRust` exists: uninstall WinRust first.
 
@@ -71,7 +71,6 @@ Some add more, and `--dry-run` says so:
 |---|---|
 | `taskmgr` | a registry value that hands Ctrl+Shift+Esc and every other start of Windows' Task Manager to `wincpp-taskmgr` |
 | `files` | registry values for your user that open folders, drives and new Explorer windows other programs ask for in `wincpp-files`; a browser's upload box is Windows' own and stays |
-| `launcher` | the scheduled task `\WinCpp\Search card`: the Alt+Space card starts at sign-in |
 | `clip` | the scheduled task `\WinCpp\Clipboard history`: the clipboard history starts at sign-in |
 | `snap` | the scheduled task `\WinCpp\Window snapping`: window snapping starts at sign-in |
 | `switch` | the scheduled task `\WinCpp\Window switcher`: the window switcher starts at sign-in |
@@ -81,6 +80,7 @@ Some add more, and `--dry-run` says so:
 | `search` | the scheduled task `\WinCpp\Search index`: the index server, as SYSTEM, at sign-in |
 | `updates` | the scheduled task `\WinCpp\Update`: looks for a signed update, as SYSTEM, at sign-in |
 | `taskbar` | the scheduled task `\WinCpp\Taskbar`: from the next sign-in on the WinCpp taskbar stands in place of the Windows one |
+| `windowsstart` | the value `Debugger` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\StartMenuExperienceHost.exe` |
 | `shell` | the value `Shell` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`: Windows starts `wincpp-shell` as the shell at sign-in, in place of Explorer |
 
 Each component's journal in `%ProgramFiles%\WinCpp\journal` records what was there before each change.
@@ -92,6 +92,13 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
 
 - **`taskbar`** hides the Windows taskbar from the next sign-in on. A watchdog brings the Windows taskbar back
   if ours dies. By hand: `wincpp-taskbar --restore`.
+- **`windowsstart`** has no program and needs `taskbar`: Windows starts `systray.exe`, which shows nothing and ends, in
+  place of its own Start menu, which otherwise waits in the background (82 MB on the PC this was written on). Removing
+  the taskbar removes this first. While the Windows taskbar stands in for a WinCpp taskbar that failed, its
+  Start button opens nothing; uninstalling `windowsstart` brings the menu back.
+- **`launcher`**, the Alt+Space search card of versions up to 0.2.5, is gone, and with it the Lua mods. Where it is
+  installed, the next install or update check of a newer version removes it. Programs are found in the Start menu,
+  files in the file manager and with `wincpp-search`. Win+R opens Windows' Run box.
 - **`shell`** needs `taskbar` and `desktop`. From the next sign-in on Windows starts `wincpp-shell` as the shell
   in place of Explorer, so Explorer's taskbar and desktop never come up. It starts the WinCpp desktop and
   taskbar and then the programs Explorer would have started: the `Run` and `RunOnce` lists and the Startup
@@ -102,10 +109,10 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
   A taskbar or desktop of ours that goes away is started again; if it will not stay up, Explorer is. By hand:
   Ctrl+Alt+Del, Task Manager, Run new task, `wincpp-shell --restore`. Uninstalling the component writes the old
   `Shell` value back. Installed into a running session, it ends Explorer's taskbar and desktop once ours are up.
-- **At sign-in** the taskbar and the programs that wait in the background (search card, clipboard history,
+- **At sign-in** the taskbar and the programs that wait in the background (clipboard history,
   window snapping, window switcher, volume bar) are started by scheduled tasks, at the moment of the sign-in, as the user
-  who signs in and with that user's ordinary rights. Those five are then one process: the first of them that is
-  installed (in that order) runs the others, so Task Manager shows one of their names, not five. They are not in the `Run` list: Windows comes to it only
+  who signs in and with that user's ordinary rights. Those four are then one process: the first of them that is
+  installed (in that order) runs the others, so Task Manager shows one of their names, not four. They are not in the `Run` list: Windows comes to it only
   when Explorer is through with its own start, which was 50 seconds on the PC this was written on, and Task
   Manager shows it as startup programs. An install or the first update check of a newer version removes the
   `Run` values that versions up to 0.2.1 wrote.
@@ -160,4 +167,4 @@ A build you made yourself updates from the address and key in `update-source.cma
 
 Settings, Personalization chooses the style and the language; Settings, Taskbar chooses the dock, glass and its tint,
 where the icons stand, whether the dock hides under a window, and seconds in the clock. The same choices are in
-`%APPDATA%\WinCpp`'s settings file. Mods for the search card are described in `mods/README.md`.
+`%APPDATA%\WinCpp`'s settings file.

@@ -36,7 +36,6 @@ constexpr Component kComponents[] = {
     {L"taskmgr", L"wincpp-taskmgr.exe", Text::comp_taskmgr},
     {L"settings", L"wincpp-settings.exe", Text::comp_settings},
     {L"search", L"wincpp-search.exe", Text::comp_search},
-    {L"launcher", L"wincpp-launcher.exe", Text::comp_launcher},
     {L"panel", L"wincpp-panel.exe", Text::comp_panel},
     {L"clip", L"wincpp-clip.exe", Text::comp_clip},
     {L"snip", L"wincpp-snip.exe", Text::comp_snip},
@@ -46,12 +45,17 @@ constexpr Component kComponents[] = {
     {L"openwith", L"wincpp-openwith.exe", Text::comp_openwith},
     {L"updates", L"wincpp-installer.exe", Text::comp_updates},
     {L"taskbar", L"wincpp-taskbar.exe", Text::comp_taskbar},
+    {L"windowsstart", L"", Text::comp_windowsstart}, // after the taskbar: it needs that one's Start menu
     {L"desktop", L"wincpp-desktop.exe", Text::comp_desktop},
     {L"dock", L"wincpp-dock.exe", Text::comp_dock},
     {L"shell", L"wincpp-shell.exe", Text::comp_shell},
 };
 
-/// The programs somebody opens from Start or the search card, and what their shortcut is called there.
+constexpr Component kRetired[] = {
+    {L"launcher", L"wincpp-launcher.exe", Text::comp_launcher}, // the Alt+Space card, up to 0.2.5
+};
+
+/// The programs somebody opens from Start, and what their shortcut is called there.
 constexpr std::pair<std::wstring_view, Text> kTitles[] = {
     {L"diskmap", Text::diskmap_title}, {L"photo", Text::photo_title}, {L"calc", Text::calc_title}, {L"notepad", Text::np_title},
     {L"regedit", Text::re_title}, {L"events", Text::ev_title}, {L"files", Text::fm_title}, {L"devices", Text::dev_title},
@@ -87,7 +91,7 @@ Result<void> write_shortcut(const std::filesystem::path& file, const std::filesy
     return SUCCEEDED(hr) ? Result<void>{} : io_error(file.native(), static_cast<DWORD>(hr));
 }
 
-/// Start and the search card list the Start menu's shortcuts: without one a program is not found there, and
+/// Start lists the Start menu's shortcuts: without one a program is not found there, and
 /// Windows' program of the same name is. Made beside the journal first, so that the journal copies it into place
 /// and takes it away again on uninstall.
 Result<void> add_shortcut(journal::Journal& journal, const Component& c, const Layout& layout, const std::filesystem::path& target) {
@@ -130,7 +134,7 @@ void drop_run_value(const Layout& layout, const wchar_t* name, const std::wstrin
 
 /// The task that starts a program in the background at sign-in; empty for the others.
 std::wstring_view start_task(std::wstring_view id) {
-    return id == L"launcher" ? Layout::kLauncherTask : id == L"clip" ? Layout::kClipTask : id == L"snap" ? Layout::kSnapTask : id == L"switch" ? Layout::kSwitchTask :
+    return id == L"clip" ? Layout::kClipTask : id == L"snap" ? Layout::kSnapTask : id == L"switch" ? Layout::kSwitchTask :
         id == L"volume" ? Layout::kVolumeTask :
         id == L"taskbar" ? Layout::kTaskbarTask : std::wstring_view();
 }
@@ -142,7 +146,7 @@ bool one_of_starts(std::wstring_view id) {
 /// The `Run` value of this component from a version up to 0.2.1 goes, if it is still that one.
 void drop_old_start(const Component& c, const Layout& layout, const std::filesystem::path& target) {
     const std::wstring quoted = L"\"" + target.native() + L"\"";
-    static constexpr std::pair<std::wstring_view, const wchar_t*> kOld[] = {{L"launcher", Layout::kLauncherRun}, {L"clip", Layout::kClipRun}, {L"snap", Layout::kSnapRun},
+    static constexpr std::pair<std::wstring_view, const wchar_t*> kOld[] = {{L"clip", Layout::kClipRun}, {L"snap", Layout::kSnapRun},
         {L"switch", Layout::kSwitchRun}, {L"shell", Layout::kShellRun}};
     for (const auto& [id, name] : kOld) {
         if (c.id == id) {
@@ -158,7 +162,7 @@ void drop_old_start(const Component& c, const Layout& layout, const std::filesys
 /// older install's entries up to date (refresh_starts).
 Result<void> register_starts(journal::Journal& journal, const Component& c, const Layout& layout, const std::filesystem::path& target) {
     if (const std::wstring_view task = start_task(c.id); !task.empty()) {
-        // the taskbar and the programs that wait in the background (Alt+Space, Win+V, snapping, Alt+Tab): from the
+        // the taskbar and the programs that wait in the background (Win+V, snapping, Alt+Tab): from the
         // next sign-in on, for every user, at the moment of the sign-in and outside the list of startup programs.
         // Not started here: the command line leaves that to the person at the screen; the installer's window
         // starts them once its installs are through (setup/gui.cpp).
@@ -175,6 +179,44 @@ Result<void> register_starts(journal::Journal& journal, const Component& c, cons
     }
     if (c.id == L"search" && layout.live) {
         return journal.add_system_task(tasks::AtLogon{Layout::kSearchTask, target.native(), search_arguments()});
+    }
+    return {};
+}
+
+/// A program of Windows that shows nothing and ends at once: named as another program's "debugger" it keeps that one
+/// from running. The task manager's Boost page writes the same (apps/taskmgr/boostsys.cpp).
+std::wstring quiet_program() {
+    wchar_t system[MAX_PATH] = {};
+    const UINT n = GetSystemDirectoryW(system, MAX_PATH);
+    return std::wstring(system, n < MAX_PATH ? n : 0) + LR"(\systray.exe)";
+}
+
+bool is_quiet_program(const std::optional<RegValue>& debugger) {
+    const auto there = debugger ? reg_as_string(*debugger) : std::nullopt;
+    return there && CompareStringOrdinal(there->c_str(), -1, quiet_program().c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
+Result<void> shut_windows_start(journal::Journal& journal, const Layout& layout) {
+    const std::wstring key = layout.windows_start_key();
+    const auto now = reg_read(key, L"Debugger");
+    if (!now) {
+        return now.error();
+    }
+    if (now.value() && !is_quiet_program(now.value())) {
+        return Error{tf<Text::inst_other_debugger>(Layout::kWindowsStart)};
+    }
+    if (now.value()) {
+        // the Boost page was first: its value goes before the journal looks, or removing this component would put
+        // it back and leave Windows without a Start menu after everything of WinCpp is gone
+        if (const auto r = reg_delete_value(key, L"Debugger"); !r) {
+            return r;
+        }
+    }
+    if (const auto r = journal.set_reg(key, L"Debugger", reg_sz(quiet_program())); !r) {
+        return r;
+    }
+    if (layout.live) {
+        kill_processes(Layout::kWindowsStart); // the running one; from here on it does not come back
     }
     return {};
 }
@@ -203,6 +245,9 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
             }
         }
         return {};
+    }
+    if (c.id == L"windowsstart") {
+        return shut_windows_start(journal, layout);
     }
     const std::filesystem::path target = layout.target(c);
     if (const auto r = journal.make_dir(target.parent_path()); !r) {
@@ -250,17 +295,17 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
     return register_starts(journal, c, layout, target);
 }
 
-/// On the real system a running copy holds its file: end it first, whichever program it is. The task manager
-/// stays in the tray, the search card waits for its hotkey, the desktop covers the screen, and the index server
-/// runs as a task.
-/// One of the programs that wait in the background as one process (wincpp/together.h).
-bool waits_together(std::wstring_view id) {
+/// The programs that wait in the background as one process (wincpp/together.h), as (component, exe): those of today
+/// and the search card of earlier versions, which ran the others inside itself.
+std::vector<std::pair<std::wstring_view, std::wstring_view>> waiting_programs() {
+    std::vector<std::pair<std::wstring_view, std::wstring_view>> out;
     for (const together::Program& program : together::kPrograms) {
-        if (program.component == id) {
-            return true;
-        }
+        out.emplace_back(program.component, program.exe);
     }
-    return false;
+    for (const Component& c : kRetired) {
+        out.emplace_back(c.id, c.exe);
+    }
+    return out;
 }
 
 /// After one of them was installed or removed, when they ran before: the first that is installed is started, as the
@@ -270,27 +315,32 @@ void start_together(const Layout& layout) {
         const Component* c = find_component(program.component);
         std::error_code ec;
         if (c != nullptr && std::filesystem::is_regular_file(layout.target(*c), ec)) {
-            (void)run_as_desktop_user(L"\"" + layout.target(*c).native() + L"\" " + std::wstring(together::kQuiet), {}, false);
+            if (!run_as_desktop_user(L"\"" + layout.target(*c).native() + L"\" " + std::wstring(together::kQuiet), {}, false)) {
+                (void)tasks::run(start_task(program.component)); // no program of the user's to start it from yet: the update task runs early
+            }
             return;
         }
     }
 }
 
+/// On the real system a running copy holds its file: end it first, whichever program it is. The task manager
+/// stays in the tray, the desktop covers the screen, and the index server runs as a task.
 /// True: the programs that wait in the background ran and were ended; start_together() once the files are in place.
 bool stop_running(const Component& c, const Layout& layout, bool leaving) {
     if (!layout.live || !c.has_program()) {
         return false;
     }
-    if (waits_together(c.id)) {
+    const auto waiting = waiting_programs();
+    if (std::any_of(waiting.begin(), waiting.end(), [&c](const auto& one) { return one.first == c.id; })) {
         // whichever of them was started first runs the others inside itself: this one may be part of any
         bool ran = false;
-        for (const together::Program& program : together::kPrograms) {
-            ran = kill_processes(program.exe) > 0 || ran;
+        for (const auto& [id, exe] : waiting) {
+            ran = kill_processes(exe) > 0 || ran;
         }
         for (int i = 0; i < 30; ++i) {
             bool left = false;
-            for (const together::Program& program : together::kPrograms) {
-                left = left || process_running(program.exe);
+            for (const auto& [id, exe] : waiting) {
+                left = left || process_running(exe);
             }
             if (!left) {
                 break;
@@ -400,6 +450,15 @@ const Component* find_component(std::wstring_view id) noexcept {
     return nullptr;
 }
 
+std::span<const Component> retired() noexcept {
+    return kRetired;
+}
+
+const Component* find_retired(std::wstring_view id) noexcept {
+    const auto* const found = std::find_if(std::begin(kRetired), std::end(kRetired), [id](const Component& c) { return c.id == id; });
+    return found != std::end(kRetired) ? found : nullptr;
+}
+
 std::filesystem::path Layout::journal(const Component& c) const {
     return root / L"journal" / (std::wstring(c.id) + L".journal");
 }
@@ -414,6 +473,10 @@ std::wstring Layout::app_path_key(const Component& c) const {
 
 std::wstring Layout::task_manager_key() const {
     return exe_options + L"\\taskmgr.exe";
+}
+
+std::wstring Layout::windows_start_key() const {
+    return exe_options + L'\\' + kWindowsStart;
 }
 
 std::optional<std::filesystem::path> Layout::shortcut(const Component& c) const {
@@ -457,6 +520,10 @@ std::vector<std::pair<std::wstring, std::wstring>> Layout::game_recording() cons
 }
 
 bool behind(const Component& c, const Layout& layout) {
+    if (c.id == L"windowsstart") { // turning the Boost page's switch off takes the value along
+        const auto now = reg_read(layout.windows_start_key(), L"Debugger");
+        return now && !now.value();
+    }
     if (c.id != L"files") {
         return false;
     }
@@ -508,6 +575,11 @@ void refresh_starts(const Layout& layout) {
             (void)register_starts(journal.value(), c, layout, target);
         }
     }
+    for (const Component& c : kRetired) {
+        if (is_installed(c, layout)) {
+            (void)uninstall(c, layout);
+        }
+    }
 }
 
 std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
@@ -517,6 +589,9 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
             switches.push_back(tf<Text::inst_step_reg>(key + L"\\" + name + L" = 0"));
         }
         return switches;
+    }
+    if (c.id == L"windowsstart") {
+        return {tf<Text::inst_step_reg>(layout.windows_start_key() + L"\\Debugger")};
     }
     const std::filesystem::path target = layout.target(c);
     std::vector<std::wstring> steps = {
@@ -536,10 +611,6 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
     if (c.id == L"taskmgr") {
         steps.push_back(tf<Text::inst_step_reg>(layout.task_manager_key() + L"\\Debugger"));
         steps.emplace_back(t(Text::inst_step_taskmgr));
-    }
-    if (c.id == L"launcher") {
-        steps.push_back(tf<Text::inst_step_signin_task>(Layout::kLauncherTask));
-        steps.emplace_back(t(Text::inst_step_launcher));
     }
     if (c.id == L"clip") {
         steps.push_back(tf<Text::inst_step_signin_task>(Layout::kClipTask));
@@ -615,6 +686,9 @@ Result<void> install(const Component& c, const Layout& layout) {
     if (c.has_program() && !std::filesystem::exists(source, ec)) {
         return Error{tf<Text::inst_missing_source>(source.native())};
     }
+    if (c.id == L"windowsstart" && !is_installed(*find_component(L"taskbar"), layout)) {
+        return Error{std::wstring(t(Text::tm_boost_need_taskbar))};
+    }
     const bool first = !is_installed(c, layout);
     auto journal = journal::Journal::open(layout.journal(c));
     if (!journal) {
@@ -659,6 +733,15 @@ Result<void> unblock_menu_entries(const Layout& layout) {
 Result<void> uninstall(const Component& c, const Layout& layout) {
     if (!is_installed(c, layout)) {
         return Error{tf<Text::inst_not_installed>(c.id)};
+    }
+    if (c.id == L"taskbar") {
+        // our Start menu goes with the taskbar: Windows' own comes back first, or there would be none
+        const Component& start = *find_component(L"windowsstart");
+        if (is_installed(start, layout)) {
+            if (const auto r = uninstall(start, layout); !r) {
+                return r;
+            }
+        }
     }
     if (c.id == L"settings") {
         if (const auto r = unblock_menu_entries(layout); !r) {

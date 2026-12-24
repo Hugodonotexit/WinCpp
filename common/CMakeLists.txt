@@ -13,7 +13,6 @@ add_custom_command(
     VERBATIM)
 
 add_library(wincpp-common STATIC
-    src/barwidgets.cpp
     src/config.cpp
     src/content.cpp
     src/doctext.cpp

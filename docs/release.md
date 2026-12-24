@@ -10,9 +10,8 @@ For the owner of the signing key. Everybody else builds and installs without any
   it, refuses a release that is not newer than the install, replaces only the installed files whose hash differs
   and writes `version.txt` last. `update --check` only says what it would do.
 - The `updates` component runs `wincpp-installer autoupdate` as SYSTEM at sign-in.
-- The same key signs the list of reviewed mods (`mods/README.md`).
 
-The public key and the addresses are in `update-source.cmake`. All three values are public; what is filled in
+The public key and the addresses are in `update-source.cmake`. Both values are public; what is filled in
 there wins over `-DWINCPP_UPDATE_KEY=...` and `-DWINCPP_UPDATE_URL=...` on the command line. A build with an empty
 key or address does not update itself and says so.
 

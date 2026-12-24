@@ -23,6 +23,7 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 
+#include <wincpp/files.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/gpu.h>
 #include <wincpp/ui/look.h>
@@ -46,13 +47,13 @@ namespace {
 
 constexpr wchar_t kClass[] = L"WinCppStart";
 constexpr UINT_PTR kCaret = 1;
-constexpr std::size_t kPinColumns = 6, kPinRows = 2, kMostTyped = 100;
-constexpr int kPinCell = 84, kPinHead = 32; // a cell's height, and the height of the words over and under the grid
+constexpr std::size_t kGridColumns = 6, kGridRows = 2, kMostTyped = 100;
+constexpr int kCell = 84, kGridHead = 32; // a cell's height, and the height of the words over and under the grid
 constexpr int kWidth = 380, kHeight = 540, kPad = 10, kRow = 34;
 constexpr int kWideWidth = 560, kWideHeight = 660, kWidePad = 24; // the Windows 11 look: a wider menu with more air
 
 /// What the pointer is over, or was pressed on.
-enum class Spot { none, find, pin, row, user, settings, power, knob };
+enum class Spot { none, find, recent, row, user, settings, power, knob };
 struct Hot {
     Spot spot = Spot::none;
     std::size_t index = 0;
@@ -67,20 +68,23 @@ struct {
     gpu::Picture ground;             // our own glass: the screen behind the menu through the shader
     std::vector<tb::Program> programs;
     std::vector<std::size_t> shown;  // the programs that match what is typed
+    std::vector<tb::ListRow> rows;   // the list as it stands: those programs, under their letters while nothing is typed
+    std::vector<std::wstring> history; // the paths started from here, newest first
+    bool keep_history = true;        // false: the file is of a newer version and stays as it is
+    std::vector<std::size_t> recent; // the grid: the newest of them, as places in `programs`
     bool busy = false;               // a menu or a question of ours is open: losing the focus to it does not close
-    std::vector<Pinned> pinned;      // what the bar has pinned
     int pad = 0, row = 0;            // of the open menu, in pixels
     tb::Line box;                    // what is in the box, and where in it typing goes
     int box_scroll = 0;              // how far a text longer than the box is moved to the left, in pixels
     std::wstring user;               // who is signed in
     std::wstring tip_settings, tip_power; // the tooltip control keeps pointers into them
     bool caret = true;               // the box's caret is in its lit half
-    std::size_t selected = 0;        // the row Enter starts
+    std::size_t selected = 0;        // the program Enter starts, as a place in `shown`
     int scroll = 0;                  // how far the list is scrolled, in pixels
     Hot hover, pressed;
     bool tracking = false;
     std::optional<int> knob_drag;    // the knob is dragged: where in it the pointer holds it
-    std::optional<std::size_t> pin_focus; // the pinned program the arrow keys stand on
+    std::optional<std::size_t> grid_focus; // the recent program the arrow keys stand on
     bool in_list = false;            // the arrow keys have walked down past the grid into the list
     wil::unique_hfont strong, plain;
 } g;
@@ -89,13 +93,8 @@ bool fluent() {
     return is_fluent(current_style());
 }
 
-/// The pinned programs shown: what fits the grid.
-std::size_t pins_shown() {
-    return std::min(g.pinned.size(), kPinColumns * kPinRows);
-}
-
-int pins_height() {
-    return px(kPinHead) * 2 + static_cast<int>(tb::grid_rows(pins_shown(), kPinColumns, kPinRows)) * px(kPinCell);
+int grid_height() {
+    return px(kGridHead) * 2 + static_cast<int>(tb::grid_rows(g.recent.size(), kGridColumns, kGridRows)) * px(kCell);
 }
 
 int list_row() {
@@ -115,8 +114,8 @@ Parts parts() {
     const int pad = g.pad, row = g.row, foot = r.bottom - pad - row;
     at.find = RECT{pad, pad, r.right - pad, pad + row - px(fluent() ? 8 : 6)};
     // the grid over the list while nothing is typed; the list alone while a program is looked for
-    at.has_grid = fluent() && pins_shown() > 0 && g.box.text.empty();
-    const int top = pad + row, bottom = std::max<int>(r.bottom - 2 * pad - row, top), taken = at.has_grid ? std::min(pins_height(), bottom - top) : 0;
+    at.has_grid = fluent() && !g.recent.empty() && g.box.text.empty();
+    const int top = pad + row, bottom = std::max<int>(r.bottom - 2 * pad - row, top), taken = at.has_grid ? std::min(grid_height(), bottom - top) : 0;
     at.grid = RECT{pad, top, r.right - pad, top + taken};
     at.list = RECT{pad, top + taken, r.right - pad, bottom};
     if (fluent()) { // Windows 11's foot: who is signed in at the left, Settings and Power as pictures at the right
@@ -136,7 +135,7 @@ int list_view(const Parts& at) {
 }
 
 int list_content() {
-    return static_cast<int>(g.shown.size()) * list_row();
+    return static_cast<int>(g.rows.size()) * list_row();
 }
 
 Knob list_knob(const Parts& at) {
@@ -155,15 +154,18 @@ void scroll_to(int scroll) {
     redraw();
 }
 
-/// Makes `row` the chosen one and brings it into view.
+/// Makes the program at `row` of those shown the chosen one and brings it into view, with its heading when it is
+/// the first under one.
 void choose(std::size_t row) {
     if (g.shown.empty()) {
         g.selected = 0;
         return;
     }
     g.selected = std::min(row, g.shown.size() - 1);
-    const int top = static_cast<int>(g.selected) * list_row(), view = list_view(parts());
-    scroll_to(top < g.scroll ? top : top + list_row() > g.scroll + view ? top + list_row() - view : g.scroll);
+    const auto line = std::find(g.rows.begin(), g.rows.end(), tb::ListRow{0, g.selected});
+    const int at = static_cast<int>(line - g.rows.begin()), high = list_row(), view = list_view(parts());
+    const int top = (at > 0 && g.rows[static_cast<std::size_t>(at) - 1].heading != 0 ? at - 1 : at) * high, bottom = (at + 1) * high;
+    scroll_to(top < g.scroll ? top : bottom > g.scroll + view ? bottom - view : g.scroll);
 }
 
 void collect(const std::filesystem::path& folder, std::vector<tb::Program>& out) {
@@ -267,10 +269,47 @@ std::filesystem::path known(REFKNOWNFOLDERID id) {
     return SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &path)) ? std::filesystem::path(path.get()) : std::filesystem::path();
 }
 
-void show_matches() {
-    g.pin_focus.reset();
-    g.in_list = false;
+/// What the list and the grid hold for what is typed.
+void lay_out() {
     g.shown = tb::find_programs(g.programs, g.box.text);
+    // under letters while nothing is typed; what is looked for stands in the order it was found
+    g.rows = g.box.text.empty() ? tb::under_headings(g.programs, g.shown) : tb::plain_rows(g.shown.size());
+    g.recent = tb::recent_programs(g.programs, g.history, kGridColumns * kGridRows);
+}
+
+std::filesystem::path history_file() {
+    const std::filesystem::path local = known(FOLDERID_LocalAppData);
+    return local.empty() ? local : local / L"WinCpp" / L"start-history.txt";
+}
+
+void load_history() {
+    const std::filesystem::path file = history_file();
+    const auto bytes = file.empty() ? Result<std::optional<std::string>>(std::optional<std::string>()) : read_file(file);
+    g.history.clear();
+    g.keep_history = !file.empty() && bytes;
+    if (bytes && bytes.value()) {
+        auto list = tb::parse_recent(*bytes.value());
+        g.keep_history = list.has_value();
+        g.history = std::move(list).value_or(std::vector<std::wstring>());
+    }
+}
+
+/// The program is the newest of the recent ones from now on.
+void note(const std::wstring& path) {
+    if (!g.keep_history) {
+        return;
+    }
+    tb::remember(g.history, path);
+    const std::filesystem::path file = history_file();
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    (void)write_file_atomic(file, tb::format_recent(g.history)); // without it the menu still starts programs
+}
+
+void show_matches() {
+    g.grid_focus.reset();
+    g.in_list = false;
+    lay_out();
     g.selected = 0;
     g.scroll = 0;
     g.hover = {};
@@ -283,7 +322,7 @@ void shut() {
     }
 }
 
-/// Starts what a row or a pin names. A Store app is started by its id through Windows' activation manager: opened
+/// Starts what a row or a cell of the grid names. A Store app is started by its id through Windows' activation manager: opened
 /// as a path it is handed to Explorer, which answers "class not registered" when it is not the shell.
 void open_program(const std::wstring& path) {
     if (path.starts_with(kAppsFolder)) {
@@ -302,16 +341,50 @@ void start_row(std::size_t row) {
     }
     const std::wstring path = g.programs[g.shown[row]].path;
     shut();
+    note(path);
     open_program(path);
 }
 
-void start_pin(std::size_t pin) {
-    if (pin >= g.pinned.size()) {
+void start_recent(std::size_t cell) {
+    if (cell >= g.recent.size()) {
         return;
     }
-    const std::wstring path = g.pinned[pin].path;
+    const std::wstring path = g.programs[g.recent[cell]].path;
     shut();
+    note(path);
     open_program(path);
+}
+
+/// A right click on a program: open it, or open it with administrator rights, which Windows asks about.
+void program_menu(const Hot& at, int x, int y) {
+    const std::vector<std::size_t>& from = at.spot == Spot::recent ? g.recent : g.shown;
+    if ((at.spot != Spot::recent && at.spot != Spot::row) || at.index >= from.size()) {
+        return;
+    }
+    const std::wstring path = g.programs[from[at.index]].path;
+    std::vector<std::wstring> items = {std::wstring(t(Text::fm_m_open))};
+    if (!path.starts_with(kAppsFolder)) { // a Store app has no such start
+        items.emplace_back(t(Text::la_m_admin));
+    }
+    POINT where{x, y};
+    ClientToScreen(g.main, &where);
+    g.busy = true;
+    const auto picked = pick(g.main, items, std::nullopt, where.x, where.y);
+    g.busy = false;
+    if (g.main == nullptr) {
+        return;
+    }
+    if (!picked) {
+        SetFocus(g.main);
+        return;
+    }
+    shut();
+    note(path);
+    if (*picked == 0) {
+        open_program(path);
+    } else {
+        ShellExecuteW(nullptr, L"runas", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
 }
 
 /// The arrow keys while the grid shows: down into the grid, through it, and on into the list; up the same way back.
@@ -325,16 +398,16 @@ bool grid_key(WPARAM key) {
             return false;
         }
         g.in_list = false;
-        g.pin_focus = (pins_shown() - 1) / kPinColumns * kPinColumns; // the first of the last row
-    } else if (!g.pin_focus) {
+        g.grid_focus = (g.recent.size() - 1) / kGridColumns * kGridColumns; // the first of the last row
+    } else if (!g.grid_focus) {
         if (key != VK_DOWN) {
             return false;
         }
-        g.pin_focus = 0;
+        g.grid_focus = 0;
     } else if (key == VK_DOWN || key == VK_UP || key == VK_LEFT || key == VK_RIGHT) {
         const tb::Step step = key == VK_DOWN ? tb::Step::down : key == VK_UP ? tb::Step::up : key == VK_LEFT ? tb::Step::left : tb::Step::right;
-        g.pin_focus = tb::grid_step(*g.pin_focus, step, kPinColumns, pins_shown());
-        g.in_list = !g.pin_focus && key == VK_DOWN;
+        g.grid_focus = tb::grid_step(*g.grid_focus, step, kGridColumns, g.recent.size());
+        g.in_list = !g.grid_focus && key == VK_DOWN;
     } else {
         return false;
     }
@@ -435,15 +508,15 @@ Hot spot_at(int x, int y) {
         return {Spot::power, 0};
     }
     if (at.has_grid && inside(at.grid, x, y)) {
-        const auto pin = tb::grid_at(x - at.grid.left, y - at.grid.top - px(kPinHead), (at.grid.right - at.grid.left) / static_cast<int>(kPinColumns), px(kPinCell), kPinColumns, pins_shown());
-        return pin ? Hot{Spot::pin, *pin} : Hot{};
+        const auto cell = tb::grid_at(x - at.grid.left, y - at.grid.top - px(kGridHead), (at.grid.right - at.grid.left) / static_cast<int>(kGridColumns), px(kCell), kGridColumns, g.recent.size());
+        return cell ? Hot{Spot::recent, *cell} : Hot{};
     }
     if (inside(at.list, x, y)) {
         if (x >= at.list.right - px(14) && list_knob(at).length > 0) {
             return {Spot::knob, 0};
         }
         const std::size_t row = static_cast<std::size_t>((y - at.list.top + g.scroll) / list_row());
-        return row < g.shown.size() ? Hot{Spot::row, row} : Hot{};
+        return row < g.rows.size() && g.rows[row].heading == 0 ? Hot{Spot::row, g.rows[row].shown} : Hot{};
     }
     return {};
 }
@@ -477,7 +550,7 @@ wil::unique_hicon shell_icon(const std::wstring& path, bool big) {
     return wil::unique_hicon(icon);
 }
 
-/// The pictures of programs and pins, by path and size. Kept from one opening of the menu to the next: a shortcut's
+/// The pictures of programs, by path and size. Kept from one opening of the menu to the next: a shortcut's
 /// icon takes a moment to find, and the same rows are in sight every time. Asked for the rows in sight only.
 std::map<std::pair<std::wstring, bool>, wil::unique_hicon> g_kept;
 int g_kept_scale = 0;       // the pixels of a 32-pixel icon they were made for
@@ -568,22 +641,22 @@ void paint(Surface& s, const RECT& r, bool background) {
     s.unclip();
 
     if (at.has_grid) {
-        const int head = px(kPinHead), cell_h = px(kPinCell), cell_w = (at.grid.right - at.grid.left) / static_cast<int>(kPinColumns);
-        s.label(t(Text::tb_start_pinned), RECT{at.grid.left + px(4), at.grid.top, at.grid.right, at.grid.top + head}, p.text, 0, g.strong.get());
+        const int head = px(kGridHead), cell_h = px(kCell), cell_w = (at.grid.right - at.grid.left) / static_cast<int>(kGridColumns);
+        s.label(t(Text::tb_start_recent), RECT{at.grid.left + px(4), at.grid.top, at.grid.right, at.grid.top + head}, p.text, 0, g.strong.get());
         s.label(t(Text::tb_start_all), RECT{at.grid.left + px(4), at.grid.bottom - head, at.grid.right, at.grid.bottom}, p.text, 0, g.strong.get());
-        for (std::size_t i = 0; i < pins_shown(); ++i) {
-            const int x = at.grid.left + static_cast<int>(i % kPinColumns) * cell_w, y = at.grid.top + head + static_cast<int>(i / kPinColumns) * cell_h;
+        for (std::size_t i = 0; i < g.recent.size(); ++i) {
+            const int x = at.grid.left + static_cast<int>(i % kGridColumns) * cell_w, y = at.grid.top + head + static_cast<int>(i / kGridColumns) * cell_h;
             const RECT cell{x + px(2), y + px(2), x + cell_w - px(2), y + cell_h - px(2)};
-            if (g.pin_focus == i) { // where the arrow keys stand: Enter starts it
+            if (g.grid_focus == i) { // where the arrow keys stand: Enter starts it
                 s.round(cell, px(8), soft, mix(p.bg, p.text, 0.6F));
-            } else if (g.hover == Hot{Spot::pin, i}) {
+            } else if (g.hover == Hot{Spot::recent, i}) {
                 s.round(cell, px(8), softer);
             }
             const int icon = px(32);
-            if (const HICON picture = kept_icon(g.pinned[i].path, true)) {
+            if (const HICON picture = kept_icon(g.programs[g.recent[i]].path, true)) {
                 s.icon(picture, x + (cell_w - icon) / 2, y + px(12), icon);
             }
-            s.label(g.pinned[i].name, RECT{x + px(4), y + px(48), x + cell_w - px(4), y + cell_h - px(8)}, p.text, DT_CENTER | DT_END_ELLIPSIS, g.plain.get());
+            s.label(g.programs[g.recent[i]].name, RECT{x + px(4), y + px(48), x + cell_w - px(4), y + cell_h - px(8)}, p.text, DT_CENTER | DT_END_ELLIPSIS, g.plain.get());
         }
     }
 
@@ -593,13 +666,18 @@ void paint(Surface& s, const RECT& r, bool background) {
         const Knob knob = list_knob(at);
         const int right = at.list.right - (knob.length > 0 ? px(14) : 0);
         s.clip(at.list);
-        for (std::size_t i = static_cast<std::size_t>(g.scroll / high); i < g.shown.size(); ++i) {
-            const int top = at.list.top + static_cast<int>(i) * high - g.scroll;
+        for (std::size_t row = static_cast<std::size_t>(g.scroll / high); row < g.rows.size(); ++row) {
+            const int top = at.list.top + static_cast<int>(row) * high - g.scroll;
             if (top >= at.list.bottom) {
                 break;
             }
+            if (g.rows[row].heading != 0) { // the letter stands over the pictures of its programs
+                s.label(std::wstring_view(&g.rows[row].heading, 1), RECT{at.list.left + px(12), top, right, top + high}, p.dim, 0, g.strong.get());
+                continue;
+            }
+            const std::size_t i = g.rows[row].shown;
             const RECT line{at.list.left, top + px(1), right, top + high - px(1)};
-            const bool chosen = i == g.selected && !g.pin_focus;
+            const bool chosen = i == g.selected && !g.grid_focus;
             if (chosen || g.hover == Hot{Spot::row, i}) {
                 s.round(line, corner, chosen ? soft : softer);
             }
@@ -708,7 +786,7 @@ void paste() {
 
 /// The keys that belong to the box while the arrow keys are not in the grid. False: not one of them.
 bool box_key(WPARAM k, bool ctrl) {
-    if (g.pin_focus) {
+    if (g.grid_focus) {
         return false;
     }
     std::optional<tb::LineKey> key;
@@ -738,8 +816,8 @@ void key(WPARAM k) {
     if (k == VK_ESCAPE) {
         shut();
     } else if (k == VK_RETURN) {
-        if (g.pin_focus) {
-            start_pin(*g.pin_focus);
+        if (g.grid_focus) {
+            start_recent(*g.grid_focus);
         } else {
             start_row(g.selected);
         }
@@ -756,8 +834,8 @@ void key(WPARAM k) {
 
 void click(const Hot& at) {
     switch (at.spot) {
-    case Spot::pin:
-        start_pin(at.index);
+    case Spot::recent:
+        start_recent(at.index);
         break;
     case Spot::row:
         start_row(at.index);
@@ -845,7 +923,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: {
         g.pressed = spot_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         if (g.pressed.spot == Spot::find) {
-            g.pin_focus.reset();
+            g.grid_focus.reset();
             caret_to(GET_X_LPARAM(lp));
             g.caret = true;
         }
@@ -876,6 +954,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+    case WM_RBUTTONUP:
+        program_menu(spot_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)), GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        return 0;
     case WM_CAPTURECHANGED:
         g.knob_drag.reset();
         return 0;
@@ -888,7 +969,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g.box_scroll = 0;
             g.hover = g.pressed = {};
             g.knob_drag.reset();
-            g.pin_focus.reset();
+            g.grid_focus.reset();
             g.tracking = g.in_list = false;
             g.main = nullptr;
             g_closed_at = GetTickCount64();
@@ -904,16 +985,6 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 ULONGLONG closed_at() noexcept {
     return g_closed_at;
-}
-
-void set_pins(std::vector<Pinned> pins) {
-    for (Pinned& pin : pins) { // under the icons stand names, not file names
-        pin.name = tb::program_name(pin.name);
-        if (pin.name.size() > 4 && (pin.name.ends_with(L".exe") || pin.name.ends_with(L".EXE"))) {
-            pin.name.resize(pin.name.size() - 4);
-        }
-    }
-    g.pinned = std::move(pins);
 }
 
 /// Everything the menu lists: the shortcuts of the Start-menu folders and the Store apps known now.
@@ -940,14 +1011,16 @@ void warm(HWND bar) {
 void apps_came() {
     if (g.main == nullptr) {
         if (g_kept.empty()) {
-            // before the first opening: the pictures of the rows and pins it will show, so that it need not wait for them
+            // before the first opening: the pictures it will show, so that it need not wait for them
             const std::vector<tb::Program> programs = programs_now(nullptr);
-            const std::vector<std::size_t> first = tb::find_programs(programs, {});
+            std::vector<std::size_t> first = tb::find_programs(programs, {});
+            (void)tb::under_headings(programs, first);
             for (std::size_t i = 0; i < first.size() && i < 16; ++i) {
                 (void)kept_icon(programs[first[i]].path, fluent());
             }
-            for (std::size_t i = 0; fluent() && i < pins_shown(); ++i) {
-                (void)kept_icon(g.pinned[i].path, true);
+            load_history();
+            for (const std::size_t one : tb::recent_programs(programs, g.history, fluent() ? kGridColumns * kGridRows : 0)) {
+                (void)kept_icon(programs[one].path, true);
             }
         }
         return; // the next opening lists them
@@ -956,9 +1029,15 @@ void apps_came() {
     if (programs == g.programs) {
         return;
     }
-    g.programs = std::move(programs);
-    g.shown = tb::find_programs(g.programs, g.box.text);
-    g.selected = g.shown.empty() ? 0 : std::min(g.selected, g.shown.size() - 1);
+    const std::vector<tb::Program> before = std::exchange(g.programs, std::move(programs));
+    const std::wstring chosen = g.selected < g.shown.size() ? before[g.shown[g.selected]].path : std::wstring();
+    lay_out();
+    const auto still = std::find_if(g.shown.begin(), g.shown.end(), [&chosen](std::size_t one) { return g.programs[one].path == chosen; });
+    g.selected = still != g.shown.end() ? static_cast<std::size_t>(still - g.shown.begin()) : 0; // the same program, wherever it stands now
+    if (g.grid_focus && *g.grid_focus >= g.recent.size()) {
+        g.grid_focus.reset();
+    }
+    g.in_list = g.in_list && !g.recent.empty();
     redraw();
 }
 
@@ -968,6 +1047,7 @@ void toggle(HWND bar) {
         return;
     }
     g.programs = programs_now(bar);
+    load_history();
 
     RECT bar_rect{};
     GetWindowRect(bar, &bar_rect);

@@ -391,6 +391,59 @@ TEST_CASE("the Start menu lists programs, not what installers leave beside them"
     CHECK(arrange_programs({}, {}).empty());
 }
 
+TEST_CASE("all apps stand under their first letters", "[taskbar]") {
+    CHECK(heading_of(L"axe") == L'A');
+    CHECK(heading_of(L"Axe") == L'A'); // small and capital letters together
+    CHECK(heading_of(L" zed") == L'Z');
+    CHECK(heading_of(L"\x00E9lan") == L'E'); // é
+    CHECK(heading_of(L"7-Zip") == L'#');
+    CHECK(heading_of(L"(x)") == L'#');
+    CHECK(heading_of(L"") == L'#');
+    CHECK(heading_of(L"\x044F\x0431") == L'\x042F');  // Cyrillic: its own capital
+    CHECK(heading_of(L"\x0439\x043E") == L'\x0419');  // й is a letter, not и with an accent
+    CHECK(heading_of(L"\xD55C\xAE00") == L'\x314E');  // Korean: the first consonant
+    CHECK(heading_of(L"\x8BA1\x7B97") == heading_of(L"\x7167\x7247")); // Chinese characters share one
+
+    const std::vector<Program> programs = {{L"7-Zip", L"z"}, {L"apple", L"a"}, {L"Axe", L"b"}, {L"Zed", L"c"}, {L"\x00C4pfel", L"d"}}; // Ä sorts after Z
+    std::vector<std::size_t> shown = {0, 1, 2, 3, 4};
+    const std::vector<ListRow> rows = under_headings(programs, shown);
+    CHECK(shown == std::vector<std::size_t>{0, 1, 2, 4, 3});
+    CHECK(rows == std::vector<ListRow>{{L'#', 0}, {0, 0}, {L'A', 1}, {0, 1}, {0, 2}, {0, 3}, {L'Z', 4}, {0, 4}});
+    std::vector<std::size_t> none;
+    CHECK(under_headings(programs, none).empty());
+    CHECK(plain_rows(2) == std::vector<ListRow>{{0, 0}, {0, 1}});
+    CHECK(plain_rows(0).empty());
+}
+
+TEST_CASE("the Start menu remembers what was started from it, newest first", "[taskbar]") {
+    std::vector<std::wstring> list;
+    remember(list, L"C:\\a.lnk");
+    remember(list, L"C:\\b.lnk");
+    remember(list, L"c:\\A.LNK"); // the same one again, any case: moved up
+    CHECK(list == std::vector<std::wstring>{L"c:\\A.LNK", L"C:\\b.lnk"});
+    remember(list, L"");
+    remember(list, L"two\nlines");
+    CHECK(list.size() == 2);
+
+    const std::string bytes = format_recent(list);
+    CHECK(bytes == "wincpp-history 1\nc:\\A.LNK\nC:\\b.lnk\n");
+    CHECK(parse_recent(bytes) == list);
+    CHECK(parse_recent("wincpp-history 1\r\none\r\n\r\nbad\x01line\r\n") == std::vector<std::wstring>{L"one"});
+    CHECK(parse_recent("wincpp-history 1") == std::vector<std::wstring>{});
+    CHECK(!parse_recent("wincpp-history 2\nC:\\a.lnk\n")); // a newer version: not read, and so never written over
+    CHECK(!parse_recent(""));
+
+    const std::vector<Program> programs = {{L"B", L"C:\\b.lnk"}, {L"A", L"C:\\a.lnk"}, {L"C", L"C:\\c.lnk"}};
+    CHECK(recent_programs(programs, list, 12) == std::vector<std::size_t>{1, 0});
+    CHECK(recent_programs(programs, list, 1) == std::vector<std::size_t>{1});
+    CHECK(recent_programs(programs, {L"C:\\gone.lnk", L"C:\\c.lnk"}, 12) == std::vector<std::size_t>{2});
+    for (int i = 0; i < 100; ++i) {
+        remember(list, L"C:\\" + std::to_wstring(i) + L".lnk");
+    }
+    CHECK(list.size() == kMaxRecent);
+    CHECK(list.front() == L"C:\\99.lnk");
+}
+
 TEST_CASE("the Start menu's box is edited anywhere in its line", "[taskbar]") {
     Line line;
     CHECK(line_insert(line, L"note pad", 100));

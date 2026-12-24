@@ -35,10 +35,10 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 
-#include <wincpp/barwidgets.h>
 #include <wincpp/config.h>
 #include <wincpp/utf16.h>
 #include <wincpp/files.h>
+#include <wincpp/processes.h>
 #include <wincpp/text.h>
 #include <wincpp/ui/gpu.h>
 #include <wincpp/ui/look.h>
@@ -101,10 +101,8 @@ struct {
     tb::inputs::Now input; // what the window with the keyboard types with; its target is the last window that was not ours
     int ticks = 0;
     tb::KeyState keys;
-    std::filesystem::path launcher, settings, files, clip, snip; // our programs for Win+R, Win+I, Win+E, Win+V and Win+Shift+S, empty when not installed
+    std::filesystem::path settings, files, clip, snip; // our programs for Win+I, Win+E, Win+V and Win+Shift+S, empty when not installed
     bool stepped_aside = false;               // hidden while a full-screen window is in front
-    std::vector<std::wstring> widgets;        // the texts of the mods' widgets, left of the tray
-    std::vector<int> widget_widths;           // each with its gap
 } g;
 
 /// One bar per screen, the main screen's first. All show the same buttons; what differs is where the mouse is and
@@ -486,40 +484,6 @@ std::vector<const tb::TrayIcon*> tray_shown() {
     return out;
 }
 
-int widgets_width() {
-    int all = 0;
-    for (const int width : g.widget_widths) {
-        all += width;
-    }
-    return all;
-}
-
-/// The widgets' texts as the search card, which runs the mods, last wrote them.
-void load_widgets() {
-    g.widgets.clear();
-    g.widget_widths.clear();
-    wil::unique_cotaskmem_string local;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        return;
-    }
-    wchar_t trial[MAX_PATH] = {}; // WINCPP_BAR_WIDGETS: another file, for trying the look without the card running
-    const DWORD given = GetEnvironmentVariableW(L"WINCPP_BAR_WIDGETS", trial, MAX_PATH);
-    const auto file = read_file(given > 0 && given < MAX_PATH ? std::filesystem::path(trial) : std::filesystem::path(local.get()) / L"WinCpp" / barwidgets::kFile);
-    if (!file || !file.value()) {
-        return;
-    }
-    const auto texts = barwidgets::parse(*file.value());
-    if (!texts) {
-        return; // a file of another version: no widgets, no guess
-    }
-    const wil::unique_hdc_window dc(GetDC(g.main));
-    const auto font = wil::SelectObject(dc.get(), ui_font());
-    for (const std::string& text : *texts) {
-        g.widgets.push_back(to_wide(text));
-        g.widget_widths.push_back(text_width(dc.get(), g.widgets.back()) + px(16));
-    }
-}
-
 /// How many places the tray takes on the bar: one for the arrow, or one an icon.
 int tray_cells() {
     const std::size_t icons = tray_shown().size();
@@ -532,7 +496,7 @@ int input_width() {
 }
 
 int side_now() {
-    return widgets_width() + tb::side_width(tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width());
+    return tb::side_width(tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width());
 }
 
 tb::Layout layout_now() {
@@ -545,9 +509,9 @@ tb::Layout layout_now() {
 
 /// Which part of the right side is at client x.
 tb::SideHit side_at(int x) {
-    const int left = client(g.main).cx - px(kGap) - side_now() + widgets_width();
+    const int left = client(g.main).cx - px(kGap) - side_now();
     if (x < left) {
-        return {}; // a widget: text only
+        return {};
     }
     return tb::side_hit(x - left, tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width());
 }
@@ -850,11 +814,6 @@ void show_pins(const std::vector<std::wstring>& paths) {
         }
         g.pins.push_back({path, info.szDisplayName[0] != 0 ? std::wstring(info.szDisplayName) : path, wil::unique_hicon(info.hIcon)});
     }
-    std::vector<tb::start::Pinned> pinned;
-    for (const Pin& one : g.pins) {
-        pinned.push_back({one.path, one.name});
-    }
-    tb::start::set_pins(std::move(pinned));
 }
 
 std::filesystem::path our_program(const wchar_t* component, const wchar_t* exe);
@@ -1120,10 +1079,6 @@ void paint(Surface& s, const RECT& r, bool background) {
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, date, static_cast<int>(std::size(date)), nullptr);
     // the right side: tray icons, network, volume, battery, clock
     int x = r.right - px(kGap) - side_now();
-    for (std::size_t i = 0; i < g.widgets.size(); ++i) {
-        s.label(g.widgets[i], RECT{x + px(8), top, x + g.widget_widths[i] - px(8), bottom}, p.dim, 0);
-        x += g.widget_widths[i];
-    }
     const auto hovered_side = [&](tb::Side side, int tray = 0) { return g.hover.part == tb::Part::clock && g.side == tb::SideHit{side, tray}; };
     int number = 0;
     if (g_wishes.tray_menu && tray_cells() != 0) { // the arrow the icons wait behind
@@ -1217,7 +1172,9 @@ LRESULT CALLBACK key_hook(int code, WPARAM wp, LPARAM lp) {
             const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
             const bool others = GetAsyncKeyState(VK_CONTROL) < 0 || GetAsyncKeyState(VK_SHIFT) < 0 || GetAsyncKeyState(VK_MENU) < 0;
             const bool shift_alone = GetAsyncKeyState(VK_SHIFT) < 0 && GetAsyncKeyState(VK_CONTROL) >= 0 && GetAsyncKeyState(VK_MENU) >= 0;
-            const tb::KeyResult result = tb::on_key(g.keys, key->vkCode, down, others, !g.launcher.empty(), !g.settings.empty(), shift_alone, !g.files.empty(), !g.clip.empty());
+            // Explorer opens the Run box when it is the shell; without it nobody does. Asked at Win+R only
+            const bool no_run_box = down && g.keys.win && key->vkCode == 'R' && !explorer_has_taskbar();
+            const tb::KeyResult result = tb::on_key(g.keys, key->vkCode, down, others, no_run_box, !g.settings.empty(), shift_alone, !g.files.empty(), !g.clip.empty());
             if (result.action != tb::KeyAction::none) {
                 PostMessageW(g.main, kKey, static_cast<WPARAM>(result.action), 0);
             }
@@ -1237,17 +1194,13 @@ LRESULT CALLBACK key_hook(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(nullptr, code, wp, lp);
 }
 
-void open_search() {
-    // a second start of the launcher shows the running one's card
-    wchar_t self[MAX_PATH] = {};
-    if (GetModuleFileNameW(nullptr, self, MAX_PATH) == 0) {
-        return;
+/// Windows' own Run box. It lives in shell32 and needs no Explorer; a process of its own, as the box waits for its answer.
+void open_run_box() {
+    wchar_t system[MAX_PATH] = {};
+    if (const UINT n = GetSystemDirectoryW(system, MAX_PATH); n > 0 && n < MAX_PATH) {
+        const std::wstring host = std::wstring(system) + L"\\rundll32.exe";
+        ShellExecuteW(nullptr, L"open", host.c_str(), L"shell32.dll,#61", nullptr, SW_SHOWNORMAL);
     }
-    const std::filesystem::path launcher = std::filesystem::path(self).parent_path().parent_path() / L"launcher" / L"wincpp-launcher.exe";
-    const std::filesystem::path beside = std::filesystem::path(self).parent_path() / L"wincpp-launcher.exe";
-    std::error_code ec;
-    const std::filesystem::path& found = std::filesystem::exists(launcher, ec) ? launcher : beside;
-    ShellExecuteW(nullptr, L"open", found.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 /// "Show the desktop": every open window goes down; asked again while they are still down, the same ones come back.
@@ -1434,7 +1387,7 @@ void menu(const tb::Hit& at) {
     }
     switch (static_cast<Do>(choose(g.main, items, where.x, where.y))) {
     case Do::search:
-        open_search();
+        tb::start::toggle(g.main); // the box of the Start menu
         break;
     case Do::cascade:
         spread(Spread::cascade);
@@ -2287,12 +2240,6 @@ void open_other_bars() {
 
 LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     const Use use(h);
-    static const UINT widgets_changed = RegisterWindowMessageW(barwidgets::kMessage);
-    if (msg == widgets_changed) {
-        load_widgets();
-        InvalidateRect(h, nullptr, FALSE);
-        return 0;
-    }
     if (msg == tb::start::apps_message()) {
         tb::start::apps_came();
         return 0;
@@ -2510,7 +2457,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kKey:
         if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::run) {
-            ShellExecuteW(nullptr, L"open", g.launcher.c_str(), L"--run", nullptr, SW_SHOWNORMAL);
+            open_run_box();
         } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::settings) {
             ShellExecuteW(nullptr, L"open", g.settings.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::files) {
@@ -2630,7 +2577,6 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     wil::unique_hhook keyboard;
     if (g.replace) {
         start_tray();
-        g.launcher = our_program(L"launcher", L"wincpp-launcher.exe");
         g.settings = our_program(L"settings", L"wincpp-settings.exe");
         g.files = our_program(L"files", L"wincpp-files.exe");
         g.clip = our_program(L"clip", L"wincpp-clip.exe");
@@ -2639,7 +2585,6 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     }
     start_tips();
     load_pins();
-    load_widgets();
     open_speakers();
     g.network = wil::CoCreateInstanceNoThrow<INetworkListManager>(CLSID_NetworkListManager);
     read_status();

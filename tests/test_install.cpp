@@ -92,6 +92,68 @@ TEST_CASE("game recording goes off without a program and comes back as it was", 
     CHECK_FALSE(std::filesystem::exists(layout.root));
 }
 
+TEST_CASE("the Windows Start menu stays shut only beside our taskbar", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component &start = *find_component(L"windowsstart"), &taskbar = *find_component(L"taskbar");
+    const std::wstring key = layout.windows_start_key();
+    CHECK(plan(start, layout).size() == 1);
+    CHECK_FALSE(install(start, layout)); // no taskbar of ours: that would leave no Start menu at all
+    CHECK_FALSE(is_installed(start, layout));
+
+    REQUIRE(install(taskbar, layout));
+    REQUIRE(install(start, layout));
+    const auto value = [&key] { return reg_read(key, L"Debugger").value(); };
+    REQUIRE(value());
+    const std::wstring quiet = *reg_as_string(*value());
+    CHECK(quiet.ends_with(L"\\systray.exe"));
+    CHECK_FALSE(behind(start, layout));
+    REQUIRE(install(start, layout)); // again: the first old state stays
+
+    REQUIRE(uninstall(taskbar, layout)); // Windows' menu comes back with it
+    CHECK_FALSE(is_installed(start, layout));
+    CHECK_FALSE(value());
+    CHECK_FALSE(reg_key_exists(key).value());
+
+    // the task manager's Boost page wrote the same before: removing this component must not bring that back
+    REQUIRE(install(taskbar, layout));
+    REQUIRE(reg_write(key, L"Debugger", reg_sz(quiet)));
+    REQUIRE(install(start, layout));
+    REQUIRE(reg_delete_value(key, L"Debugger")); // Boost's "Turn off"
+    CHECK(behind(start, layout));
+    REQUIRE(install(start, layout));
+    CHECK(value());
+    REQUIRE(uninstall(start, layout));
+    CHECK_FALSE(value());
+
+    // somebody else's debugger is not ours to replace
+    REQUIRE(reg_write(key, L"Debugger", reg_sz(L"C:\\tools\\windbg.exe")));
+    CHECK_FALSE(install(start, layout));
+    CHECK(reg_as_string(*value()) == L"C:\\tools\\windbg.exe");
+    CHECK_FALSE(is_installed(start, layout));
+    REQUIRE(uninstall(taskbar, layout));
+}
+
+TEST_CASE("the search card of earlier versions goes with the first update check", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    CHECK(find_component(L"launcher") == nullptr); // no longer offered
+    REQUIRE(find_retired(L"launcher") != nullptr);
+    CHECK(find_retired(L"clip") == nullptr);
+    const Component& card = *find_retired(L"launcher");
+    test::write_text(layout.source / card.exe, "MZ card");
+    REQUIRE(install(card, layout)); // as an earlier version did
+    REQUIRE(install(*find_component(L"clip"), layout));
+    CHECK(is_installed(card, layout));
+
+    refresh_starts(layout);
+    CHECK_FALSE(is_installed(card, layout));
+    CHECK_FALSE(std::filesystem::exists(layout.root / L"launcher"));
+    CHECK_FALSE(reg_key_exists(layout.app_path_key(card)).value());
+    CHECK(is_installed(*find_component(L"clip"), layout));
+    REQUIRE(uninstall(*find_component(L"clip"), layout));
+}
+
 TEST_CASE("files without a program open in the picker, and uninstall gives them back", "[install][system]") {
     const Sandbox box;
     const Layout& layout = box.layout;
@@ -273,7 +335,7 @@ TEST_CASE("the task manager takes Windows' place and gives it back", "[install][
     CHECK(plan(tm, layout).size() == 6);
 
     REQUIRE(install(tm, layout));
-    // Start and the search card find it by its shortcut; a program without a window has none
+    // Start finds it by its shortcut; a program without a window has none
     REQUIRE(layout.shortcut(tm));
     CHECK(layout.shortcut(tm)->filename() == L"Task Manager.lnk");
     CHECK(std::filesystem::file_size(*layout.shortcut(tm)) > 0);
@@ -380,7 +442,7 @@ TEST_CASE("the programs that wait in the background are started by a task, and a
         const wchar_t* task;
         std::wstring_view options;
     };
-    const One all[] = {{L"launcher", Layout::kLauncherRun, Layout::kLauncherTask, L""}, {L"clip", Layout::kClipRun, Layout::kClipTask, L""}, {L"snap", Layout::kSnapRun, Layout::kSnapTask, L""},
+    const One all[] = {{L"clip", Layout::kClipRun, Layout::kClipTask, L""}, {L"snap", Layout::kSnapRun, Layout::kSnapTask, L""},
         {L"switch", Layout::kSwitchRun, Layout::kSwitchTask, L""}, {L"taskbar", Layout::kTaskbarRun, Layout::kTaskbarTask, L" --replace"}};
     for (const One& one : all) {
         const Component& c = *find_component(one.id);
@@ -396,7 +458,7 @@ TEST_CASE("the programs that wait in the background are started by a task, and a
     REQUIRE(install(*find_component(L"panel"), box.layout));
     REQUIRE(install(*find_component(L"snip"), box.layout));
     CHECK(reg_value_names(run).value().empty());
-    for (const std::wstring_view id : {L"launcher", L"clip", L"snap", L"switch", L"taskbar", L"panel", L"snip"}) {
+    for (const std::wstring_view id : {L"clip", L"snap", L"switch", L"taskbar", L"panel", L"snip"}) {
         REQUIRE(uninstall(*find_component(id), box.layout));
     }
     CHECK(reg_value_names(run).value().empty());
@@ -404,23 +466,23 @@ TEST_CASE("the programs that wait in the background are started by a task, and a
 
 TEST_CASE("another program's start-up entry under one of our names is left alone", "[install][system]") {
     Sandbox box;
-    const Component& launcher = *find_component(L"launcher");
-    REQUIRE(reg_write(box.layout.run_key, Layout::kLauncherRun, reg_sz(L"C:\\other.exe")));
-    REQUIRE(install(launcher, box.layout));
-    CHECK(reg_as_string(*reg_read(box.layout.run_key, Layout::kLauncherRun).value()) == L"C:\\other.exe");
-    REQUIRE(uninstall(launcher, box.layout));
-    CHECK(reg_as_string(*reg_read(box.layout.run_key, Layout::kLauncherRun).value()) == L"C:\\other.exe");
-    REQUIRE(reg_delete_value(box.layout.run_key, Layout::kLauncherRun));
+    const Component& clip = *find_component(L"clip");
+    REQUIRE(reg_write(box.layout.run_key, Layout::kClipRun, reg_sz(L"C:\\other.exe")));
+    REQUIRE(install(clip, box.layout));
+    CHECK(reg_as_string(*reg_read(box.layout.run_key, Layout::kClipRun).value()) == L"C:\\other.exe");
+    REQUIRE(uninstall(clip, box.layout));
+    CHECK(reg_as_string(*reg_read(box.layout.run_key, Layout::kClipRun).value()) == L"C:\\other.exe");
+    REQUIRE(reg_delete_value(box.layout.run_key, Layout::kClipRun));
 }
 
-TEST_CASE("the plan names the task of the index server and the task of the card", "[install]") {
+TEST_CASE("the plan names the task of the index server and the tasks of the programs that wait", "[install]") {
     Sandbox box;
     const auto search = plan(*find_component(L"search"), box.layout);
     CHECK(search.size() == 4);
     CHECK(search.back().find(L"\\WinCpp\\Search index") != std::wstring::npos);
-    const auto launcher = plan(*find_component(L"launcher"), box.layout);
-    CHECK(launcher.size() == 5);
-    CHECK(launcher[3].find(Layout::kLauncherTask) != std::wstring::npos);
+    const auto clip = plan(*find_component(L"clip"), box.layout);
+    CHECK(clip.size() == 4);
+    CHECK(clip[3].find(Layout::kClipTask) != std::wstring::npos);
     // in a test layout the task is not made: installing search changes files and its own key only
     REQUIRE(install(*find_component(L"search"), box.layout));
     REQUIRE(uninstall(*find_component(L"search"), box.layout));
@@ -537,6 +599,13 @@ TEST_CASE("the installer's window: groups, ticks and what Apply does", "[install
     tick(marks, at(L"desktop"), false); // and goes when one of them goes
     CHECK(!marks[at(L"shell")].ticked);
     CHECK(marks[at(L"taskbar")].ticked);
+
+    marks.assign(all.size(), Mark{});
+    tick(marks, at(L"windowsstart"), true); // Windows' Start menu goes only where ours comes
+    CHECK(marks[at(L"taskbar")].ticked);
+    tick(marks, at(L"taskbar"), false);
+    CHECK(!marks[at(L"windowsstart")].ticked);
+    CHECK(full(*find_component(L"windowsstart")));
 
     marks.assign(all.size(), Mark{});
     marks[at(L"du")] = {true, false, true}; // installed and ticked: left alone

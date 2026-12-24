@@ -12,13 +12,13 @@ using namespace wincpp;
 
 TEST_CASE("the first installed program of the list runs the ones after it", "[together]") {
     using Flags = std::array<bool, 4>;
-    // everything installed: the search card runs all, the others hand over to it
+    // everything installed: the first of the list runs all, the others hand over to it
     auto all = together::plan(0, Flags{true, true, true, true});
     CHECK(!all.hand_to);
     CHECK(all.run == std::vector<std::size_t>{3, 2, 1, 0}); // itself last: its start may ask something first
     CHECK(together::plan(1, Flags{true, true, true, true}).hand_to == 0);
     CHECK(together::plan(3, Flags{true, true, true, true}).hand_to == 0);
-    // without the search card the clipboard history is the one
+    // without the first the second is the one
     CHECK(!together::plan(1, Flags{false, true, true, true}).hand_to);
     CHECK(together::plan(1, Flags{false, true, true, true}).run == std::vector<std::size_t>{3, 2, 1});
     CHECK(together::plan(3, Flags{false, true, false, true}).hand_to == 1);
@@ -78,7 +78,7 @@ int last(HINSTANCE instance, const wchar_t* arguments) {
     return fake(2, instance, arguments, 30);
 }
 int closes_at_start(HINSTANCE instance, const wchar_t* arguments) {
-    // its key is taken: the window goes before the loop, as the search card's does. The others must stay
+    // its key is taken: the window goes before the loop, as a program's may. The others must stay
     WNDCLASSW wc = {};
     wc.lpfnWndProc = fake_proc;
     wc.hInstance = instance;
@@ -96,11 +96,10 @@ int closes_at_start(HINSTANCE instance, const wchar_t* arguments) {
 
 TEST_CASE("the list names the windows the programs keep", "[together]") {
     // the same names as in each program's main.cpp: a quiet start looks for them
-    CHECK(std::wstring_view(together::kPrograms[0].window) == L"WinCppLauncher");
-    CHECK(std::wstring_view(together::kPrograms[1].window) == L"WinCppClip");
-    CHECK(std::wstring_view(together::kPrograms[2].window) == L"WinCppSnap");
-    CHECK(std::wstring_view(together::kPrograms[3].window) == L"WinCppSwitch");
-    CHECK(std::wstring_view(together::kPrograms[4].window) == L"WinCppVolume");
+    CHECK(std::wstring_view(together::kPrograms[0].window) == L"WinCppClip");
+    CHECK(std::wstring_view(together::kPrograms[1].window) == L"WinCppSnap");
+    CHECK(std::wstring_view(together::kPrograms[2].window) == L"WinCppSwitch");
+    CHECK(std::wstring_view(together::kPrograms[3].window) == L"WinCppVolume");
 }
 
 TEST_CASE("programs started together share one loop, which ends when the last has left", "[together]") {

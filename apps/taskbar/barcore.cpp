@@ -4,6 +4,9 @@
 #include <array>
 #include <cstring>
 #include <cwctype>
+#include <utility>
+
+#include <windows.h>
 
 #include <wincpp/utf16.h>
 
@@ -13,7 +16,7 @@ bool has_button(const WindowFacts& w) {
     if (!w.visible || w.cloaked || !w.has_title || w.no_activate) {
         return false;
     }
-    static constexpr std::array<std::wstring_view, 8> kShell = {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd", L"WinCppTaskbar", L"WinCppLauncher",
+    static constexpr std::array<std::wstring_view, 7> kShell = {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd", L"WinCppTaskbar",
         L"Windows.UI.Core.CoreWindow", L"XamlExplorerHostIslandWindow"};
     if (std::find(kShell.begin(), kShell.end(), w.class_name) != kShell.end()) {
         return false;
@@ -508,6 +511,118 @@ std::vector<std::size_t> find_programs(const std::vector<Program>& programs, std
     }
     first.insert(first.end(), rest.begin(), rest.end());
     return first;
+}
+
+wchar_t heading_of(std::wstring_view name) {
+    while (!name.empty() && (name.front() == L' ' || name.front() == L'\t')) {
+        name.remove_prefix(1);
+    }
+    if (name.empty()) {
+        return kSignHeading;
+    }
+    wchar_t first = name.front();
+    if (first >= 0xAC00 && first <= 0xD7A3) { // a Korean syllable: 588 of them share a first consonant
+        static constexpr wchar_t kFirst[] = L"\x3131\x3132\x3134\x3137\x3138\x3139\x3141\x3142\x3143\x3145\x3146\x3147\x3148\x3149\x314A\x314B\x314C\x314D\x314E";
+        return kFirst[(first - 0xAC00) / 588];
+    }
+    if ((first >= 0x3400 && first <= 0x9FFF) || (first >= 0xF900 && first <= 0xFAFF)) {
+        return kIdeographHeading;
+    }
+    if (first >= 0xD800 && first <= 0xDFFF) {
+        return kSignHeading; // half of a character: emoji, mostly
+    }
+    wchar_t parts[8] = {};
+    if (FoldStringW(MAP_COMPOSITE, &first, 1, parts, static_cast<int>(std::size(parts))) > 0 && ((parts[0] | 0x20) >= L'a' && (parts[0] | 0x20) <= L'z')) {
+        first = parts[0]; // an accent on a Latin letter goes; elsewhere it makes another letter (Й, が)
+    }
+    WORD kind = 0;
+    if (!GetStringTypeW(CT_CTYPE1, &first, 1, &kind) || (kind & C1_ALPHA) == 0) {
+        return kSignHeading;
+    }
+    wchar_t capital = first;
+    LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, &first, 1, &capital, 1, nullptr, nullptr, 0);
+    return capital;
+}
+
+std::vector<ListRow> under_headings(const std::vector<Program>& programs, std::vector<std::size_t>& shown) {
+    std::vector<std::pair<wchar_t, std::size_t>> named;
+    named.reserve(shown.size());
+    for (const std::size_t one : shown) {
+        named.emplace_back(heading_of(programs[one].name), one);
+    }
+    // stable: under one heading the programs keep the order they came in. '#' is before every letter
+    std::stable_sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<ListRow> rows;
+    rows.reserve(shown.size() + 30);
+    for (std::size_t i = 0; i < named.size(); ++i) {
+        if (i == 0 || named[i].first != named[i - 1].first) {
+            rows.push_back({named[i].first, i});
+        }
+        rows.push_back({0, i});
+        shown[i] = named[i].second;
+    }
+    return rows;
+}
+
+std::vector<ListRow> plain_rows(std::size_t count) {
+    std::vector<ListRow> rows(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        rows[i].shown = i;
+    }
+    return rows;
+}
+
+std::optional<std::vector<std::wstring>> parse_recent(std::string_view text) {
+    std::vector<std::wstring> list;
+    bool first = true;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        if (first) {
+            if (line != kRecentHead) {
+                return std::nullopt;
+            }
+            first = false;
+        } else if (!line.empty() && line.size() <= 2000 && list.size() < kMaxRecent && std::none_of(line.begin(), line.end(), [](char c) { return c >= 0 && c < 0x20; })) {
+            list.push_back(to_wide(line));
+        }
+    }
+    return first ? std::nullopt : std::optional(std::move(list));
+}
+
+std::string format_recent(const std::vector<std::wstring>& list) {
+    std::string out = std::string(kRecentHead) + "\n";
+    for (const std::wstring& one : list) {
+        out += to_utf8(one) + "\n";
+    }
+    return out;
+}
+
+void remember(std::vector<std::wstring>& list, std::wstring_view path) {
+    if (path.empty() || std::any_of(path.begin(), path.end(), [](wchar_t c) { return c < 0x20; })) {
+        return;
+    }
+    const std::wstring line(path);
+    std::erase_if(list, [&line](const std::wstring& one) { return folded(one) == folded(line); });
+    list.insert(list.begin(), line);
+    if (list.size() > kMaxRecent) {
+        list.resize(kMaxRecent);
+    }
+}
+
+std::vector<std::size_t> recent_programs(const std::vector<Program>& programs, const std::vector<std::wstring>& list, std::size_t most) {
+    std::vector<std::size_t> out;
+    for (const std::wstring& path : list) {
+        const auto found = std::find_if(programs.begin(), programs.end(), [wanted = folded(path)](const Program& one) { return folded(one.path) == wanted; });
+        if (found != programs.end() && out.size() < most) {
+            out.push_back(static_cast<std::size_t>(found - programs.begin()));
+        }
+    }
+    return out;
 }
 
 std::optional<std::size_t> grid_at(int x, int y, int cell_w, int cell_h, std::size_t columns, std::size_t count) noexcept {

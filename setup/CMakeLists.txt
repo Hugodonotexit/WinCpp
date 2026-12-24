@@ -1,7 +1,7 @@
 # wincpp-setup: the installer with every program inside it, one file to hand out. Added last: it carries the
 # other targets' exes. The sanitizer and analysis builds leave it out; they would only pack bigger copies.
 set(WINCPP_PAYLOAD du diskmap purge debloat photo calc notepad regedit events files devices notify player disks taskmgr
-    settings search launcher panel clip snip snap switch volume openwith installer taskbar desktop dock shell)
+    settings search panel clip snip snap switch volume openwith installer taskbar desktop dock shell)
 set(rc_lines "")
 set(table_lines "")
 set(payload_files "")

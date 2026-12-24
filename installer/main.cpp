@@ -104,6 +104,8 @@ int wmain(int argc, wchar_t** argv) {
             restore_point = false;
         } else if (const installer::Component* c = installer::find_component(args[i])) {
             chosen.push_back(c);
+        } else if (const installer::Component* old = command == L"uninstall" ? installer::find_retired(args[i]) : nullptr) {
+            chosen.push_back(old);
         } else {
             error_line(tf<Text::inst_unknown_component>(args[i]));
             return 2;
@@ -167,6 +169,13 @@ int wmain(int argc, wchar_t** argv) {
             point_open = true;
         } else {
             error_line(tf<Text::inst_restore_point_failed>(point.error().message));
+        }
+    }
+    if (installing) {
+        for (const installer::Component& c : installer::retired()) { // what this version no longer has
+            if (installer::is_installed(c, layout) && installer::uninstall(c, layout)) {
+                line(tf<Text::inst_uninstalled>(c.id));
+            }
         }
     }
     int failures = 0;

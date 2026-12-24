@@ -139,7 +139,9 @@ void describe() {
 /// Why a change did not happen: without administrator rights that is the reason worth showing.
 void failed(const Device& d, DWORD code) {
     if (!is_elevated()) {
-        info(g.main, t(Text::dev_need_admin));
+        if (confirm(g.main, t(Text::dev_need_admin))) {
+            PostMessageW(g.main, WM_COMMAND, kElevate, 0); // posted: the caller is not through with its row yet
+        }
     } else {
         os_error(g.main, d.name, code);
     }

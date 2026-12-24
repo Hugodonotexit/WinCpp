@@ -552,6 +552,17 @@ std::wstring names_of(const std::vector<const installer::Component*>& list) {
     return s.empty() ? std::wstring(L"\u2013") : s;
 }
 
+/// What the ticks mean, and with it the programs this version no longer has: they go at the next Apply.
+installer::Choice chosen() {
+    installer::Choice choice = installer::choose(g.marks);
+    for (const installer::Component& c : installer::retired()) {
+        if (installer::is_installed(c, g.layout)) {
+            choice.remove.push_back(&c);
+        }
+    }
+    return choice;
+}
+
 bool anything_installed() {
     return std::any_of(g.marks.begin(), g.marks.end(), [](const installer::Mark& m) { return m.installed; });
 }
@@ -588,7 +599,7 @@ void start_over() {
 
 /// Does what the ticks say. `ask`: with a question first, when the user picked the components one by one.
 void begin(bool ask) {
-    const installer::Choice choice = installer::choose(g.marks);
+    const installer::Choice choice = chosen();
     if (choice.install.empty() && choice.remove.empty()) {
         info(g.main, t(Text::setup_nothing));
         return;
@@ -646,7 +657,7 @@ void remove_all() {
     for (installer::Mark& m : g.marks) {
         m.ticked = false;
     }
-    const installer::Choice choice = installer::choose(g.marks);
+    const installer::Choice choice = chosen();
     if (g.look) {
         info(g.main, tf<Text::setup_look>(names_of(choice.install), names_of(choice.remove)));
     } else if (confirm(g.main, tf<Text::setup_ask_remove>(names_of(choice.remove)))) {

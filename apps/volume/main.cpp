@@ -55,26 +55,6 @@ struct {
     return {b.left, b.top, b.right, b.bottom};
 }
 
-/// Whether Explorer is the shell: the WinCpp taskbar has a window of the same class, so whose it is counts.
-[[nodiscard]] bool explorer_is_shell() {
-    for (HWND h = FindWindowExW(nullptr, nullptr, L"Shell_TrayWnd", nullptr); h != nullptr; h = FindWindowExW(nullptr, h, L"Shell_TrayWnd", nullptr)) {
-        DWORD pid = 0;
-        GetWindowThreadProcessId(h, &pid);
-        const wil::unique_process_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
-        wchar_t path[MAX_PATH] = {};
-        DWORD size = MAX_PATH;
-        if (process && QueryFullProcessImageNameW(process.get(), 0, path, &size)) {
-            const std::wstring_view name(path, size);
-            constexpr std::wstring_view kExplorer = L"\\explorer.exe";
-            if (name.size() > kExplorer.size() &&
-                CompareStringOrdinal(name.data() + name.size() - kExplorer.size(), static_cast<int>(kExplorer.size()), kExplorer.data(), static_cast<int>(kExplorer.size()), TRUE) == CSTR_EQUAL) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 /// One of our windows with a slider of its own is in front.
 [[nodiscard]] bool own_slider_in_front() {
     wchar_t kind[64] = {};
@@ -141,7 +121,7 @@ void power_changed(const POWERBROADCAST_SETTING& setting) {
     g.brightness_known = true;
     g.brightness_was = percent;
     if (!moment.first) {
-        moment.explorer = explorer_is_shell();
+        moment.explorer = explorer_has_taskbar();
         moment.own_slider = own_slider_in_front();
     }
     if (vo::show_brightness(moment)) {

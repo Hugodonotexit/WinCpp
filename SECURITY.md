@@ -19,7 +19,7 @@ Include, where you can:
 - logs or screenshots with personal data and secrets removed.
 
 Of special interest: anything that lets a program without administrator rights change what the installer, the
-updater or a scheduled task of WinCpp runs; a way past the signature check of updates or of the reviewed mods list;
+updater or a scheduled task of WinCpp runs; a way past the signature check of updates;
 and input from other programs that WinCpp reads (tray messages, pipes, files in folders a user can write to).
 
 There is no bug bounty. Do not access data that is not yours and do not test against other people's systems.

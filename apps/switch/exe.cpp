@@ -10,6 +10,6 @@
 #include "volumeapp.h"
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _In_ int) {
-    constexpr std::array<wincpp::together::Start, 5> starts = {nullptr, nullptr, nullptr, wincpp::switcher::start, wincpp::volume::start};
-    return wincpp::together::main(instance, arguments, starts, 3);
+    constexpr std::array<wincpp::together::Start, 4> starts = {nullptr, nullptr, wincpp::switcher::start, wincpp::volume::start};
+    return wincpp::together::main(instance, arguments, starts, 2);
 }

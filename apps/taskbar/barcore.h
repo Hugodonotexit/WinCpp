@@ -205,9 +205,38 @@ std::vector<Program> arrange_programs(std::vector<Program> own, std::vector<Prog
 /// The programs whose name holds every typed word, as places in `programs`: names that begin with the text first,
 /// each group in the list's order. Everything for no text.
 std::vector<std::size_t> find_programs(const std::vector<Program>& programs, std::wstring_view typed);
+/// The heading a program stands under in "All apps": the first letter of its name as a capital, without its accent
+/// ("élan" under E). '#' for a digit or a sign, a Korean syllable's first consonant, and one heading for all names
+/// that begin with a Chinese character: each of those would be a heading of its own.
+inline constexpr wchar_t kSignHeading = L'#', kIdeographHeading = L'\x5B57';
+wchar_t heading_of(std::wstring_view name);
+/// One row of the list: a heading, or a program as a place in what is shown.
+struct ListRow {
+    wchar_t heading = 0; // 0: a program
+    std::size_t shown = 0;
+    bool operator==(const ListRow&) const = default;
+};
+/// Puts `shown` (places in `programs`) in the order of the headings, signs first, and gives the rows with a
+/// heading before each group.
+std::vector<ListRow> under_headings(const std::vector<Program>& programs, std::vector<std::size_t>& shown);
+/// The rows without headings, as they show while something is typed.
+std::vector<ListRow> plain_rows(std::size_t count);
+
+/// The paths started from the Start menu, newest first, as they lie on disk: a line that names the format, then one
+/// path a line. Nothing for a file of another version: it is neither shown nor written over.
+inline constexpr std::string_view kRecentHead = "wincpp-history 1";
+inline constexpr std::size_t kMaxRecent = 40;
+std::optional<std::vector<std::wstring>> parse_recent(std::string_view text);
+std::string format_recent(const std::vector<std::wstring>& list);
+/// Moves `path` to the top (no doubles, any case) and keeps at most `kMaxRecent`.
+void remember(std::vector<std::wstring>& list, std::wstring_view path);
+/// The recent programs as places in `programs`, newest first and at most `most`: one that is not there any more is
+/// left out, and stays in the file, as a Store app may only not have been read yet.
+std::vector<std::size_t> recent_programs(const std::vector<Program>& programs, const std::vector<std::wstring>& list, std::size_t most);
+
 /// Where the menu opens: over the bar's left end when the bar lies in the lower half of its screen, under it
 /// otherwise, and never past the screen's edges.
-/// The Start menu's grid of pinned programs: which of `count` cells, `columns` in a row and each `cell_w` by
+/// The Start menu's grid of recent programs: which of `count` cells, `columns` in a row and each `cell_w` by
 /// `cell_h`, is at the point; none in the empty rest of the last row or outside.
 std::optional<std::size_t> grid_at(int x, int y, int cell_w, int cell_h, std::size_t columns, std::size_t count) noexcept;
 /// Where an arrow key goes from cell `at` of the grid. Left and right stop at the ends; up from the first row

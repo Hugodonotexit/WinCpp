@@ -28,7 +28,7 @@ These change the live system:
   and `update --check` change nothing and are fine).
 - `wincpp-taskbar --replace`, `--signin` or `--task` (hides the Windows taskbar), `wincpp-desktop --desktop`,
   `wincpp-shell` in any mode but `--dry-run <file>` (ends Explorer's taskbar and desktop, starts the programs
-  of a sign-in), and `--task`, `--together` or no option with the launcher, clip, snap, switch or volume (starts it without `--stay`;
+  of a sign-in), and `--task`, `--together` or no option with clip, snap, switch or volume (starts it without `--stay`;
   installed, one of them runs the others in its process: `common/src/together.cpp`).
 - `wincpp-purge --apply` (no undo), `wincpp-debloat --apply` / `--undo`, `wincpp-settings --nightlight` / `--clock`,
   `wincpp-taskmgr --memwatch`, `wincpp-search --serve`.
@@ -45,7 +45,7 @@ These change the live system:
 
 Do not bypass UAC. Opening a window to look at it is fine: `wincpp-taskbar` without options is a preview strip
 (`WINCPP_TASKBAR_START=1` opens its Start menu), `wincpp-desktop` without options is a preview window,
-`wincpp-launcher --stay <text>` shows the search card without its hotkey, and `--stay` shows `wincpp-panel`,
+`--stay` shows `wincpp-panel`,
 `wincpp-clip` (sample rows with `WINCPP_CLIP_TRIAL=1`), `wincpp-snip`, `wincpp-snap`, `wincpp-volume` and `wincpp-switch` (sample
 cells with `WINCPP_SWITCH_TRIAL=1`) without their effects.
 

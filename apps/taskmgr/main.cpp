@@ -723,10 +723,12 @@ const tmg::Proc* proc_of(std::uint32_t pid) {
     return found == g.procs.end() ? nullptr : &*found;
 }
 
-/// A change that Windows refused: without administrator rights that is the likely reason, and the menu has the cure.
+/// A change that Windows refused: without administrator rights that is the likely reason, and a restart with them is offered.
 void failed(std::wstring_view what, unsigned long code) {
     if (code == ERROR_ACCESS_DENIED && !is_elevated()) {
-        info(g.main, t(Text::tm_need_admin));
+        if (confirm(g.main, t(Text::tm_need_admin))) {
+            PostMessageW(g.main, WM_COMMAND, kElevate, 0); // posted: the caller is not through with its row yet
+        }
     } else {
         os_error(g.main, what, code);
     }

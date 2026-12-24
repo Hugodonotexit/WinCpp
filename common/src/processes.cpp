@@ -123,6 +123,25 @@ wil::unique_handle plain_parent() {
 
 } // namespace
 
+bool explorer_has_taskbar() {
+    for (HWND h = FindWindowExW(nullptr, nullptr, L"Shell_TrayWnd", nullptr); h != nullptr; h = FindWindowExW(nullptr, h, L"Shell_TrayWnd", nullptr)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        const wil::unique_process_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+        wchar_t path[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        if (process && QueryFullProcessImageNameW(process.get(), 0, path, &size)) {
+            const std::wstring_view name(path, size);
+            constexpr std::wstring_view kExplorer = L"\\explorer.exe";
+            if (name.size() > kExplorer.size() &&
+                CompareStringOrdinal(name.data() + name.size() - kExplorer.size(), static_cast<int>(kExplorer.size()), kExplorer.data(), static_cast<int>(kExplorer.size()), TRUE) == CSTR_EQUAL) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 std::optional<unsigned long> run_as_desktop_user(std::wstring command, const std::filesystem::path& folder, bool wait) {
     // a program holds the folder it starts in, and so does every program it starts: never one somebody may remove
     wchar_t system[MAX_PATH] = {};

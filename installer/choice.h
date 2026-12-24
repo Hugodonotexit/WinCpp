@@ -29,7 +29,7 @@ struct Mark {
     bool ticked = false;
 };
 /// Ticks or unticks the component at `index` of components(), and with it what cannot stand without it:
-/// the shell needs the taskbar and the desktop.
+/// the shell needs the taskbar and the desktop, and `windowsstart` the taskbar with its Start menu.
 void tick(std::span<Mark> marks, std::size_t index, bool on);
 
 struct Choice {

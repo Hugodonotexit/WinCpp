@@ -42,5 +42,7 @@ std::optional<unsigned long> run_as_desktop_user(std::wstring command, const std
 std::optional<int> start_from_task(std::wstring_view arguments, std::wstring_view options = {});
 /// Ends every process with this exe name (any case). The value is how many were ended.
 std::size_t kill_processes(std::wstring_view exe_name);
+/// Whether Explorer shows its taskbar, as it does when it is the shell: ours has a window of the same class, so whose it is counts.
+[[nodiscard]] bool explorer_has_taskbar();
 
 } // namespace wincpp

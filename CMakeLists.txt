@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(WinCpp VERSION 0.2.5.0 LANGUAGES CXX RC)
+project(WinCpp VERSION 0.2.6.0 LANGUAGES CXX RC)
 
 # The release build is optimised as a whole program: the linker sees every function of ours and inlines across
 # the libraries. /Ob3 inlines more, /Gw and /Gy let the linker drop and fold what nothing uses.
@@ -27,7 +27,7 @@ include(cmake/wincpp.cmake)
 
 # The owner's update key and addresses (update-source.cmake): what is filled in there is what the builds get.
 include(update-source.cmake OPTIONAL)
-foreach(name UPDATE_KEY UPDATE_URL MODS_URL)
+foreach(name UPDATE_KEY UPDATE_URL)
     if(WINCPP_OWNER_${name})
         set(WINCPP_${name} "${WINCPP_OWNER_${name}}" CACHE STRING "from update-source.cmake" FORCE)
     endif()
@@ -40,7 +40,6 @@ add_subdirectory(ui)
 add_subdirectory(installer)
 add_subdirectory(apps/du)
 add_subdirectory(apps/search)
-add_subdirectory(apps/launcher)
 add_subdirectory(apps/diskmap)
 add_subdirectory(apps/purge)
 add_subdirectory(apps/debloat)

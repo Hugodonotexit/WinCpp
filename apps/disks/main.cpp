@@ -188,7 +188,9 @@ std::optional<Volume> current() {
 /// Why a change did not happen: without administrator rights that is the reason worth showing.
 void failed(std::wstring_view what, DWORD code) {
     if (!is_elevated()) {
-        info(g.main, t(Text::dk_need_admin));
+        if (confirm(g.main, t(Text::dk_need_admin))) {
+            PostMessageW(g.main, WM_COMMAND, kElevate, 0); // posted: the caller is not through with its row yet
+        }
     } else {
         os_error(g.main, what, code);
     }
@@ -303,8 +305,12 @@ void storage(const std::wstring& command) {
         info(g.main, ran.error().message);
     } else if (ran.value().code != 0) {
         const std::wstring reason = dk::failure_reason(to_wide(ran.value().output));
-        std::wstring text(t(is_elevated() ? Text::dk_refused : Text::dk_need_admin));
-        info(g.main, reason.empty() ? text : text + L"\n\n" + reason);
+        const std::wstring more = reason.empty() ? std::wstring() : L"\n\n" + reason;
+        if (is_elevated()) {
+            info(g.main, std::wstring(t(Text::dk_refused)) + more);
+        } else if (confirm(g.main, std::wstring(t(Text::dk_need_admin)) + more)) {
+            PostMessageW(g.main, WM_COMMAND, kElevate, 0);
+        }
     }
     load();
 }

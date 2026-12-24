@@ -62,7 +62,7 @@ bool installed_copy() {
 }
 
 std::optional<std::filesystem::path> debloat_exe() {
-    for (const std::filesystem::path& folder : {wincpp::exe_path().parent_path(), install_root()}) {
+    for (const std::filesystem::path& folder : {wincpp::exe_path().parent_path(), install_root() / L"debloat"}) {
         if (present(folder / L"wincpp-debloat.exe")) {
             return folder / L"wincpp-debloat.exe";
         }
@@ -215,7 +215,11 @@ Result<std::wstring> shell_on() {
         return journal.error();
     }
     std::size_t blocked = 0;
+    const bool start_is_shut = present(journal_folder() / L"windowsstart.journal"); // the installer's component has it already
     for (const std::wstring_view exe : kShellExes) {
+        if (start_is_shut && exe == kShellExes.front()) {
+            continue;
+        }
         const std::wstring key = kIfeo + std::wstring(exe);
         const auto now = reg_read(key, L"Debugger");
         const auto text = now && now.value() ? reg_as_string(*now.value()) : std::nullopt;
@@ -332,7 +336,7 @@ State state(Id id, bool elevated) {
         if (present(journal_file(L"shell"))) {
             return on(true);
         }
-        return present(install_root() / L"wincpp-taskbar.exe") ? on(false) : State{Status::unavailable, std::wstring(t(Text::tm_boost_need_taskbar))};
+        return present(install_root() / L"taskbar" / L"wincpp-taskbar.exe") ? on(false) : State{Status::unavailable, std::wstring(t(Text::tm_boost_need_taskbar))};
     default:
         if (present(journal_folder() / (L"tweaks-" + std::wstring(*debloat_group(id)) + L".journal"))) {
             return on(true);

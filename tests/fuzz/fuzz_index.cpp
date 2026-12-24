@@ -16,13 +16,10 @@
 #include "update.h"
 #include "barcore.h"
 
-#include <wincpp/barwidgets.h>
 #include <wincpp/fingerprint.h>
 #include "boost.h"
 #include "deskcore.h"
 #include "setnet.h"
-#include "modcore.h"
-#include "runcore.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     using namespace wincpp;
@@ -54,18 +51,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     (void)doctext::inflate(text, 1 << 16);
     (void)doctext::ooxml_text(text);
     (void)doctext::plain_text(text);
-    (void)launcher::mods::parse_head(text);
-    (void)launcher::mods::parse_hotkey(text);
-    (void)launcher::mods::open_kind(text);
-    (void)launcher::mods::parse_settings(text);
-    (void)launcher::mods::mod_name(text);
-    (void)launcher::mods::parse_listed(text, launcher::mods::kReviewedHead);
-    if (const auto store = launcher::mods::parse_store(text)) {
-        if (launcher::mods::parse_store(launcher::mods::format_store(*store)) != store) {
-            std::abort(); // what was read must write and read back the same
-        }
-    }
-    (void)launcher::recent::parse(text);
+    (void)taskbar::parse_recent(text);
     (void)update::parse_manifest(text);
     if (const auto tray = taskbar::parse_tray(text)) {
         std::vector<taskbar::TrayIcon> icons;
@@ -91,11 +77,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
     if (content::holds(text, "the") && !fingerprint::may_hold(fingerprint::make(content::searchable(text)), "the")) {
         std::abort();
-    }
-    if (const auto widgets = barwidgets::parse(text)) {
-        if (widgets->size() > barwidgets::kMaxWidgets || barwidgets::parse(barwidgets::format(*widgets)) != widgets) {
-            std::abort();
-        }
     }
     if (const auto places = desktop::parse_places(text)) {
         if (desktop::parse_places(desktop::format_places(*places)) != places) {

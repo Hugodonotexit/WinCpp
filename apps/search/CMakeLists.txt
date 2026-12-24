@@ -1,4 +1,4 @@
-# Reading files for a search inside them is a library of its own: the search card and the tests use it too.
+# Reading files for a search inside them is a library of its own: the tests use it too.
 add_library(wincpp-search-files STATIC infiles.cpp docfilter.cpp)
 wincpp_target_defaults(wincpp-search-files)
 target_include_directories(wincpp-search-files PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

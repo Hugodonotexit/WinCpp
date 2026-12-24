@@ -17,13 +17,17 @@ namespace wincpp::installer {
 
 struct Component {
     std::wstring_view id; // the name on the command line
-    std::wstring_view exe; // empty: no program, only settings of Windows (gamerecording)
+    std::wstring_view exe; // empty: no program, only settings of Windows (gamerecording, windowsstart)
     Text about;
     constexpr bool has_program() const noexcept { return !exe.empty(); }
 };
 
 std::span<const Component> components() noexcept;
 const Component* find_component(std::wstring_view id) noexcept;
+/// Programs earlier versions installed and this one no longer has. They are never offered; where one is installed
+/// still, the next install or the first update check of this version removes it (refresh_starts).
+std::span<const Component> retired() noexcept;
+const Component* find_retired(std::wstring_view id) noexcept;
 
 struct Layout {
     std::filesystem::path source; // where the exes to install lie: the installer's own folder
@@ -33,7 +37,7 @@ struct Layout {
     std::wstring blocked_menu; // the user's list of right-click menu extensions Windows skips; wincpp-settings adds to it
     std::wstring run_key; // "Run": the programs Windows starts for every user who signs in
     std::wstring classes; // the user's file classes: what opens a folder or a drive is said there
-    std::filesystem::path start_menu; // "Programs" of the Start menu for all users: Start and the search card list its shortcuts
+    std::filesystem::path start_menu; // "Programs" of the Start menu for all users: Start lists its shortcuts
     bool live = false; // the real system: running copies of a program are ended before its file is replaced or removed
     std::wstring winlogon_key; // "Winlogon": its value "Shell" names the program Windows starts as the shell at sign-in
     std::wstring game_store, game_capture; // the user's two keys that say whether Windows records games
@@ -45,6 +49,10 @@ struct Layout {
     std::wstring app_path_key(const Component& c) const;
     /// The key through which Windows' own Task Manager (Ctrl+Shift+Esc) is handed to ours.
     std::wstring task_manager_key() const;
+    /// The key through which the Windows Start menu is kept from running: `windowsstart` writes a program there that
+    /// shows nothing and ends, and Windows starts that one in its place.
+    static constexpr wchar_t kWindowsStart[] = L"StartMenuExperienceHost.exe";
+    std::wstring windows_start_key() const;
     /// The Start menu shortcut of a program with a window, named in the current language ("WinCpp\Task Manager.lnk").
     /// Nothing for the programs that work in the background or on the command line.
     std::optional<std::filesystem::path> shortcut(const Component& c) const;
@@ -74,13 +82,11 @@ struct Layout {
     /// with its own start, which can be most of a minute, and Task Manager shows it as startup programs. Only
     /// made on the real system.
     static constexpr wchar_t kTaskbarTask[] = L"\\WinCpp\\Taskbar";
-    static constexpr wchar_t kLauncherTask[] = L"\\WinCpp\\Search card";
     static constexpr wchar_t kClipTask[] = L"\\WinCpp\\Clipboard history";
     static constexpr wchar_t kSnapTask[] = L"\\WinCpp\\Window snapping";
     static constexpr wchar_t kSwitchTask[] = L"\\WinCpp\\Window switcher";
     static constexpr wchar_t kVolumeTask[] = L"\\WinCpp\\Volume bar";
     /// The values under run_key through which versions up to 0.2.1 started these programs; an install removes them.
-    static constexpr wchar_t kLauncherRun[] = L"WinCppLauncher";
     static constexpr wchar_t kClipRun[] = L"WinCppClip";
     static constexpr wchar_t kSnapRun[] = L"WinCppSnap";
     static constexpr wchar_t kSwitchRun[] = L"WinCppSwitch";
@@ -100,6 +106,7 @@ Result<void> install(const Component& c, const Layout& layout);
 std::wstring shell_command(const std::filesystem::path& exe);
 /// Brings the sign-in entries of every installed component to what this version writes: an update swaps files
 /// only. The first call writes what is missing, a later one takes away what an older version wrote in its place.
+/// The programs of retired() go here as well.
 void refresh_starts(const Layout& layout);
 Result<void> uninstall(const Component& c, const Layout& layout);
 

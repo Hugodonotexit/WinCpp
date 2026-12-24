@@ -18,7 +18,7 @@ uninstall that first.
    (**Everything, with the Windows clean-up** installs the two clean-up programs too). Or
    **Programs only**, which replaces and removes nothing in Windows, or **Choose yourself**: the list has four
    groups and is ticked as your PC is.
-3. The last page shows how each component went. The WinCpp taskbar, desktop and search card start at once, and
+3. The last page shows how each component went. The WinCpp taskbar and desktop start at once, and
    at every sign-in from then on.
 
 To go back, start `WinCpp.exe` again and press **Remove WinCpp**: every component goes, what they changed in
@@ -40,14 +40,14 @@ The same from a terminal opened as administrator, with `wincpp-setup.exe` from t
 
 | Component | Program | What it is |
 |---|---|---|
-| `taskbar` | `wincpp-taskbar` | Taskbar with Start menu, pinned programs, tray, clock; optional glass |
+| `taskbar` | `wincpp-taskbar` | Taskbar with Start menu (search, recent programs, all apps by letter), pinned programs, tray, clock; optional glass |
+| `windowsstart` | none | Keeps the Windows Start menu (`StartMenuExperienceHost`) from running in the background, as the taskbar above has its own; removing it lets it run again |
 | `dock` | `wincpp-dock` | The taskbar's look: bar or floating dock, glass or solid, tint |
 | `desktop` | `wincpp-desktop` | Desktop icons over a picture or video wallpaper |
 | `shell` | `wincpp-shell` | The shell Windows starts at sign-in in place of Explorer: starts the two above and your startup programs, and brings Explorer back if they fail |
 | `files` | `wincpp-files` | File manager with tabs, six views from details to extra large icons with previews, Quick access with your own pinned folders, and drives with their free space; deletes go to the Recycle Bin |
 | `taskmgr` | `wincpp-taskmgr` | Task manager: processes, performance, startup, services, rules, and a Boost page |
 | `settings` | `wincpp-settings` | Settings: display, sound, network, Wi-Fi, Bluetooth, power, personalization, time and language, updates and more |
-| `launcher` | `wincpp-launcher` | Alt+Space search card: programs, sums, files, Run mode, Lua mods |
 | `search` | `wincpp-search` | File search by name and inside files, with an index of every NTFS drive |
 | `notepad` | `wincpp-notepad` | Text editor with tabs that keeps a file's encoding and line ends |
 | `calc` | `wincpp-calc` | Calculator: scientific, programmer, unit converter |
@@ -125,7 +125,6 @@ The exes land in `build\release\bin`. Most run from there without installing. Mo
 - [docs/install.md](docs/install.md): installing, uninstalling, updating, going back to Explorer
 - [docs/build.md](docs/build.md): building, testing, the layout of the code and its rules
 - [docs/release.md](docs/release.md): how signed updates work and how a release is made
-- [mods/README.md](mods/README.md): writing a mod for the search card
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md)
 
 ## Credits and licence
