@@ -1,4 +1,12 @@
-# WinCpp
+<p align="center">
+  <img src="docs/logo.svg" alt="WinCpp logo" width="128" height="128">
+</p>
+
+<h1 align="center">WinCpp</h1>
+
+<p align="center">
+  <a href="https://github.com/sponsors/Hugodonotexit"><img src="https://img.shields.io/badge/Donate-GitHub_Sponsors-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Donate through GitHub Sponsors"></a>
+</p>
 
 Parts of Windows rebuilt as small native programs in C++: a taskbar with a Start menu, a desktop, a file manager, a
 task manager, settings, file search, and the tools around them. One installer puts in the ones you choose and

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="WinCpp">
+  <defs>
+    <linearGradient id="w" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a47cf3"/>
+      <stop offset="1" stop-color="#3b8fe0"/>
+    </linearGradient>
+    <linearGradient id="p" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5cc9bb"/>
+      <stop offset="1" stop-color="#2bb0a6"/>
+    </linearGradient>
+  </defs>
+  <path d="M36 12h184l24 24v184l-24 24H36l-24-24V36z" fill="#343b48" stroke="#8d99a8" stroke-width="8"/>
+  <path d="M42 84l24 88 30-64 30 64 24-88" fill="none" stroke="url(#w)" stroke-width="20" stroke-miterlimit="6"/>
+  <path d="M170 116h10v11h11v10h-11v11h-10v-11h-11v-10h11zM208 116h10v11h11v10h-11v11h-10v-11h-11v-10h11z" fill="url(#p)"/>
+</svg>
