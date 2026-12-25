@@ -1276,3 +1276,7 @@ comp_launcher = karta hledání na Alt+Mezerník z dřívějších verzí; progr
 comp_windowsstart = nedovolí běžet nabídce Start systému Windows (StartMenuExperienceHost), protože hlavní panel WinCpp má vlastní; odebráním se zase povolí
 comp_windowssearch = nedovolí běžet vyhledávacímu oknu Windows (SearchHost) a jeho šesti procesům Edge WebView2, protože hledá nabídka Start WinCpp; Win+S pak nic neotevře; odebráním se zase povolí
 inst_other_debugger = místo programu {0} už zabral jiný program; zůstalo to beze změny
+
+# the "New" menu
+fm_new_of = Nový {0}
+fm_new_shortcut = Zástupce

@@ -1276,3 +1276,7 @@ comp_launcher = o cartão de busca do Alt+Espaço das versões anteriores; agora
 comp_windowsstart = impede que o menu Iniciar do Windows (StartMenuExperienceHost) rode, pois a barra de tarefas do WinCpp tem o seu; remover isto o libera de novo
 comp_windowssearch = impede que a janela de pesquisa do Windows (SearchHost) e seus seis processos do Edge WebView2 rodem, pois o menu Iniciar do WinCpp pesquisa; Win+S não abre nada então; remover isto a libera de novo
 inst_other_debugger = outro programa já tomou o lugar de {0}; ficou como está
+
+# the "New" menu
+fm_new_of = Novo {0}
+fm_new_shortcut = Atalho

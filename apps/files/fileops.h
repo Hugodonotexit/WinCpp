@@ -2,11 +2,16 @@
 // conflict dialogs, deletes into the Recycle Bin, and every step can be undone with Ctrl+Z in any Explorer window.
 #pragma once
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include <windows.h>
+
+#include <wincpp/ui/ui.h>
+
+#include "newkinds.h"
 
 namespace wincpp::files::ops {
 
@@ -29,8 +34,15 @@ bool paste(HWND owner, const std::wstring& folder, std::vector<Pasted>* done = n
 /// Moves one file or folder into `folder`.
 bool move_into(HWND owner, const std::wstring& path, const std::wstring& folder);
 void properties(HWND owner, const std::wstring& path);
-/// An empty file of that name. False when it could not be made, as when the name is taken.
-bool new_file(const std::wstring& folder, const std::wstring& name);
+/// What the "New" menu offers: a folder, a shortcut, a text file, then what the programs on this PC registered.
+std::vector<NewKind> new_kinds();
+/// Its lines; the first of `kinds` gets the id `first`.
+std::vector<ui::MenuLine> new_lines(std::span<const NewKind> kinds, UINT first);
+/// Asks for a name, starting from a free one, and makes it in `folder`. The value is its path. For a shortcut
+/// Windows' own assistant opens instead, which asks for everything: nothing is known of it here.
+std::optional<std::wstring> make_new(HWND owner, const std::wstring& folder, const NewKind& kind);
+/// Windows Terminal in the folder, or the command prompt where there is none.
+void open_terminal(HWND owner, const std::wstring& folder);
 /// Windows' own menu for the files, with everything other programs added to it, at a screen position; all of
 /// `paths` lie in one folder. True when a command of it was run.
 bool shell_menu(HWND owner, std::span<const std::wstring> paths, POINT at);

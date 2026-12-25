@@ -1276,3 +1276,7 @@ comp_launcher = 早期版本的 Alt+空格搜索卡片；现在由开始菜单�
 comp_windowsstart = 不让 Windows 开始菜单 (StartMenuExperienceHost) 运行，因为 WinCpp 任务栏有自己的开始菜单；移除此项即可恢复
 comp_windowssearch = 不让 Windows 搜索窗口 (SearchHost) 及其六个 Edge WebView2 进程运行，因为 WinCpp 开始菜单可以搜索；此时 Win+S 不会打开任何窗口；移除此项即可恢复
 inst_other_debugger = 另一个程序已经取代了 {0}；保持原样
+
+# the "New" menu
+fm_new_of = 新建 {0}
+fm_new_shortcut = 快捷方式

@@ -1268,3 +1268,7 @@ comp_launcher = карточка поиска по Alt+Пробел из пре�
 comp_windowsstart = не даёт работать меню «Пуск» Windows (StartMenuExperienceHost), так как у панели задач WinCpp есть своё; удаление снова разрешает его
 comp_windowssearch = не даёт работать окну поиска Windows (SearchHost) и его шести процессам Edge WebView2, так как ищет меню «Пуск» WinCpp; Win+S тогда ничего не открывает; удаление снова разрешает его
 inst_other_debugger = место {0} уже заняла другая программа; всё оставлено как есть
+
+# the "New" menu
+fm_new_of = Новый {0}
+fm_new_shortcut = Ярлык

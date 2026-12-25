@@ -19,6 +19,7 @@
 #include <wincpp/ui/ui.h>
 #include <wincpp/utf16.h>
 
+#include "filecore.h"
 #include "openers.h"
 
 namespace wincpp::files::ops {
@@ -446,14 +447,134 @@ void properties(HWND owner, const std::wstring& path) {
     SHObjectProperties(owner, SHOP_FILEPATH, path.c_str(), nullptr);
 }
 
-bool new_file(const std::wstring& folder, const std::wstring& name) {
-    const std::wstring path = folder + (folder.ends_with(L'\\') ? L"" : L"\\") + name;
-    const wil::unique_hfile file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!file) {
-        return false;
+std::vector<NewKind> new_kinds() {
+    using enum NewKind::What;
+    std::vector<NewKind> out;
+    out.push_back({folder, {}, std::wstring(t(Text::fm_new_folder)), {}, {}});
+    out.push_back({shortcut, L".lnk", std::wstring(t(Text::fm_new_shortcut)), {}, {}});
+    out.push_back({empty, L".txt", std::wstring(t(Text::desk_new_text)), {}, {}});
+    std::vector<NewKind> registered = registered_kinds();
+    std::move(registered.begin(), registered.end(), std::back_inserter(out));
+    return out;
+}
+
+std::vector<ui::MenuLine> new_lines(std::span<const NewKind> kinds, UINT first) {
+    std::vector<ui::MenuLine> out;
+    for (const NewKind& kind : kinds) {
+        if (kind.what != NewKind::What::folder && kind.what != NewKind::What::shortcut && out.size() == 2) {
+            out.push_back({}); // a line between those two and the files
+        }
+        out.push_back({kind.label, first++, false, {}});
     }
-    SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, path.c_str(), nullptr);
-    return true;
+    return out;
+}
+
+namespace {
+
+/// Through the shell: it asks for administrator rights where the folder needs them, and Explorer can undo it.
+/// `pattern`: the file the new one begins as; empty for an empty one.
+HRESULT new_file(HWND owner, const std::wstring& folder, const std::wstring& name, const std::wstring& pattern) {
+    const auto op = operation(owner, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD);
+    const auto into = item_of(folder);
+    if (!op || !into) {
+        return E_FAIL;
+    }
+    HRESULT hr = op->NewItem(into.get(), FILE_ATTRIBUTE_NORMAL, name.c_str(), pattern.empty() ? nullptr : pattern.c_str(), nullptr);
+    if (SUCCEEDED(hr)) {
+        hr = op->PerformOperations();
+    }
+    return hr;
+}
+
+/// What the new file begins with, as a file of its own for as long as it is copied.
+class Beginning {
+public:
+    explicit Beginning(const std::vector<std::uint8_t>& data) {
+        wchar_t folder[MAX_PATH + 1] = {}, file[MAX_PATH] = {};
+        if (GetTempPathW(static_cast<DWORD>(std::size(folder)), folder) == 0 || GetTempFileNameW(folder, L"wcn", 0, file) == 0) {
+            return;
+        }
+        path_ = file;
+        const wil::unique_hfile to(CreateFileW(file, GENERIC_WRITE, 0, nullptr, TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        DWORD wrote = 0;
+        good_ = to && WriteFile(to.get(), data.data(), static_cast<DWORD>(data.size()), &wrote, nullptr) && wrote == data.size();
+    }
+    ~Beginning() {
+        if (!path_.empty()) {
+            DeleteFileW(path_.c_str());
+        }
+    }
+    Beginning(const Beginning&) = delete;
+    Beginning& operator=(const Beginning&) = delete;
+    [[nodiscard]] bool good() const noexcept { return good_; }
+    [[nodiscard]] const std::wstring& path() const noexcept { return path_; }
+
+private:
+    std::wstring path_;
+    bool good_ = false;
+};
+
+/// Windows' assistant for shortcuts: it wants an empty one, fills it, names it, and deletes it when it is cancelled.
+void new_shortcut(HWND owner, const std::wstring& folder, const std::wstring& name) {
+    const std::wstring path = join(folder, name);
+    if (const HRESULT hr = new_file(owner, folder, name, {}); GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (FAILED(hr) && hr != COPYENGINE_E_USER_CANCELLED) {
+            ui::info(owner, io_error(path, static_cast<unsigned long>(hr)).message);
+        }
+        return;
+    }
+    wchar_t system[MAX_PATH] = {};
+    const UINT size = GetSystemDirectoryW(system, MAX_PATH);
+    if (size == 0 || size >= MAX_PATH || reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", (std::wstring(system) + L"\\rundll32.exe").c_str(), (L"appwiz.cpl,NewLinkHere " + path).c_str(), folder.c_str(), SW_SHOWNORMAL)) <= 32) {
+        DeleteFileW(path.c_str()); // the empty one just made
+    }
+}
+
+} // namespace
+
+std::optional<std::wstring> make_new(HWND owner, const std::wstring& folder, const NewKind& kind) {
+    if (folder.empty()) {
+        return std::nullopt;
+    }
+    const auto taken = [&folder](const std::wstring& name) { return GetFileAttributesW(join(folder, name).c_str()) != INVALID_FILE_ATTRIBUTES; };
+    const bool is_folder = kind.what == NewKind::What::folder;
+    const std::wstring wanted = is_folder ? std::wstring(t(Text::fm_new_folder)) :
+        (iequals(kind.extension, L".txt") ? std::wstring(t(Text::desk_new_text_name)) : for_a_name(tf<Text::fm_new_of>(kind.label))) + kind.extension;
+    if (kind.what == NewKind::What::shortcut) {
+        new_shortcut(owner, folder, free_name(wanted, taken));
+        return std::nullopt;
+    }
+    auto name = ui::prompt(owner, is_folder ? t(Text::fm_m_new_folder) : std::wstring_view(kind.label), free_name(wanted, taken));
+    if (!name) {
+        return std::nullopt;
+    }
+    if (const auto problem = name_problem(*name)) {
+        ui::info(owner, t(*problem));
+        return std::nullopt;
+    }
+    if (is_folder) {
+        return new_folder(owner, folder, *name) ? std::optional(join(folder, *name)) : std::nullopt;
+    }
+    *name = free_name(with_extension(*name, kind.extension), taken); // a file that is there is never written over
+    std::optional<Beginning> beginning;
+    if (kind.what == NewKind::What::data) {
+        beginning.emplace(kind.data);
+    }
+    const HRESULT hr = beginning && !beginning->good() ? E_FAIL : new_file(owner, folder, *name, beginning ? beginning->path() : kind.pattern.native());
+    if (taken(*name)) {
+        return join(folder, *name);
+    }
+    if (FAILED(hr) && hr != COPYENGINE_E_USER_CANCELLED) {
+        ui::info(owner, io_error(join(folder, *name), static_cast<unsigned long>(hr)).message);
+    }
+    return std::nullopt;
+}
+
+void open_terminal(HWND owner, const std::wstring& folder) {
+    const std::wstring there = L"-d \"" + folder + (folder.ends_with(L'\\') ? L"\\\"" : L"\""); // a last backslash would take the quote along
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", L"wt.exe", there.c_str(), folder.c_str(), SW_SHOWNORMAL)) <= 32) {
+        ShellExecuteW(owner, L"open", L"cmd.exe", nullptr, folder.c_str(), SW_SHOWNORMAL); // no Windows Terminal on this PC
+    }
 }
 
 namespace {

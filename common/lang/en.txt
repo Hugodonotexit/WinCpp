@@ -1280,3 +1280,7 @@ comp_launcher = the Alt+Space search card of earlier versions; the Start menu fi
 comp_windowsstart = keeps the Windows Start menu (StartMenuExperienceHost) from running, as the WinCpp taskbar has its own; removing this lets it run again
 comp_windowssearch = keeps the Windows search window (SearchHost) and its six Edge WebView2 processes from running, as the WinCpp Start menu searches; Win+S opens nothing then; removing this lets it run again
 inst_other_debugger = another program has already taken the place of {0}; it was left as it is
+
+# the "New" menu
+fm_new_of = New {0}
+fm_new_shortcut = Shortcut

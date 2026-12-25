@@ -1276,3 +1276,7 @@ comp_launcher = 以前のバージョンの Alt+Space の検索カード。プ�
 comp_windowsstart = Windows のスタート メニュー (StartMenuExperienceHost) を動かさないようにします。WinCpp のタスク バーに独自のものがあるためです。削除すると再び動きます
 comp_windowssearch = Windows の検索ウィンドウ (SearchHost) と、その 6 つの Edge WebView2 プロセスを動かさないようにします。WinCpp のスタート メニューで検索できるためです。Win+S では何も開かなくなります。削除すると再び動きます
 inst_other_debugger = 別のプログラムがすでに {0} の代わりになっているため、そのままにしました
+
+# the "New" menu
+fm_new_of = 新しい {0}
+fm_new_shortcut = ショートカット

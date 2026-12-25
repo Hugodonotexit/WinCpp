@@ -901,33 +901,6 @@ void open_settings(HWND owner, const wchar_t* page) {
     }
 }
 
-void open_terminal(HWND owner) {
-    const std::wstring there = L"-d \"" + g.own + L"\"";
-    if (reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", L"wt.exe", there.c_str(), g.own.c_str(), SW_SHOWNORMAL)) <= 32) {
-        ShellExecuteW(owner, L"open", L"cmd.exe", nullptr, g.own.c_str(), SW_SHOWNORMAL); // no Windows Terminal on this PC
-    }
-}
-
-/// Asks for a name, starting from a free one, and makes the folder or the empty text file on the user's desktop.
-void make_new(HWND owner, bool folder) {
-    if (g.own.empty()) {
-        return;
-    }
-    const std::wstring wanted = folder ? std::wstring(t(Text::fm_new_folder)) : std::wstring(t(Text::desk_new_text_name)) + L".txt";
-    const std::wstring suggested = files::free_name(wanted, [](const std::wstring& name) { return GetFileAttributesW(files::join(g.own, name).c_str()) != INVALID_FILE_ATTRIBUTES; });
-    const auto name = prompt(owner, t(folder ? Text::fm_m_new_folder : Text::desk_new_text), suggested);
-    if (!name) {
-        return;
-    }
-    if (const auto problem = files::name_problem(*name)) {
-        info(owner, t(*problem));
-        return;
-    }
-    if (folder ? ops::new_folder(owner, g.own, *name) : ops::new_file(g.own, *name)) {
-        reload();
-    }
-}
-
 /// A shortcut is renamed by the name under it: its ".lnk" stays.
 void rename_icon(HWND owner, int index) {
     const std::wstring* path = path_of(index);
@@ -988,11 +961,12 @@ void change_view(const dk::View& view) {
 
 void menu(HWND owner, int index, POINT screen) {
     enum class Do : UINT { none, open, open_with, cut, copy, copy_as_path, rename, remove, properties, more, paste, refresh, line_up, close,
-        large_icons, medium_icons, small_icons, show_icons, by_name, by_size, by_type, by_date, new_folder, new_text, display, personalize, terminal };
+        large_icons, medium_icons, small_icons, show_icons, by_name, by_size, by_type, by_date, display, personalize, terminal, make };
     using enum Do;
     const auto line = [] { return MenuLine{}; };
     const auto item = [](Text text, Do action, bool ticked = false) { return MenuLine{std::wstring(t(text)), static_cast<UINT>(action), ticked, {}}; };
     std::vector<MenuLine> items;
+    std::vector<files::NewKind> kinds; // from `make` on: one of these
     const std::string layout = dk::layout_key(grids_now());
     const std::wstring* path = path_of(index);
     if (path != nullptr) {
@@ -1018,7 +992,8 @@ void menu(HWND owner, int index, POINT screen) {
             if (ops::can_paste()) {
                 items.push_back(item(Text::fm_m_paste, paste));
             }
-            items.push_back({std::wstring(t(Text::desk_new)), 0, false, {item(Text::fm_new_folder, new_folder), item(Text::desk_new_text, new_text)}});
+            kinds = ops::new_kinds();
+            items.push_back({std::wstring(t(Text::desk_new)), 0, false, ops::new_lines(kinds, static_cast<UINT>(make))});
             items.push_back(line());
         }
         items.insert(items.end(), {item(Text::desk_display, display), item(Text::desk_personalize, personalize)});
@@ -1028,7 +1003,14 @@ void menu(HWND owner, int index, POINT screen) {
         items.insert(items.end(), {line(), item(g.whole ? Text::desk_close_whole : Text::desk_close, close)});
     }
     dk::View view = g.view;
-    const Do picked = static_cast<Do>(choose(owner, items, screen.x, screen.y));
+    const UINT id = choose(owner, items, screen.x, screen.y);
+    if (id >= static_cast<UINT>(make)) {
+        if (const std::size_t at = id - static_cast<UINT>(make); at < kinds.size() && ops::make_new(owner, g.own, kinds[at])) {
+            reload();
+        }
+        return;
+    }
+    const Do picked = static_cast<Do>(id);
     switch (picked) {
     case Do::open:
         open_icon(owner, index);
@@ -1106,10 +1088,6 @@ void menu(HWND owner, int index, POINT screen) {
         view.sort = picked == by_size ? dk::Sort::size : picked == by_type ? dk::Sort::type : picked == by_date ? dk::Sort::date : dk::Sort::name;
         change_view(view);
         break;
-    case new_folder:
-    case new_text:
-        make_new(owner, picked == new_folder);
-        break;
     case display:
         open_settings(owner, L"display");
         break;
@@ -1117,9 +1095,10 @@ void menu(HWND owner, int index, POINT screen) {
         open_settings(owner, L"personalization");
         break;
     case terminal:
-        open_terminal(owner);
+        ops::open_terminal(owner, g.own);
         break;
     case none:
+    case make:
         break;
     }
 }

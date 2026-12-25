@@ -1276,3 +1276,7 @@ comp_launcher = la carte de recherche Alt+Espace des versions précédentes ; le
 comp_windowsstart = empêche le menu Démarrer de Windows (StartMenuExperienceHost) de tourner, car la barre des tâches WinCpp a le sien ; le retirer l'autorise à nouveau
 comp_windowssearch = empêche la fenêtre de recherche de Windows (SearchHost) et ses six processus Edge WebView2 de tourner, car le menu Démarrer de WinCpp fait la recherche ; Win+S n'ouvre alors rien ; le retirer l'autorise à nouveau
 inst_other_debugger = un autre programme a déjà pris la place de {0} ; rien n'a été changé
+
+# the "New" menu
+fm_new_of = Nouveau {0}
+fm_new_shortcut = Raccourci

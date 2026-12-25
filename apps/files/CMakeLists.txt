@@ -9,11 +9,17 @@ wincpp_target_defaults(wincpp-files-bin)
 target_include_directories(wincpp-files-bin PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(wincpp-files-bin PUBLIC wincpp-files-core PRIVATE advapi32)
 
+# What the "New" menu offers.
+add_library(wincpp-files-new STATIC newkinds.cpp)
+wincpp_target_defaults(wincpp-files-new)
+target_include_directories(wincpp-files-new PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(wincpp-files-new PUBLIC wincpp-common PRIVATE shell32 shlwapi ole32)
+
 # The shell's file operations are a library of their own: the desktop uses them too.
 add_library(wincpp-files-ops STATIC fileops.cpp)
 wincpp_target_defaults(wincpp-files-ops)
 target_include_directories(wincpp-files-ops PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(wincpp-files-ops PUBLIC wincpp-common PRIVATE wincpp-ui shell32 ole32 shlwapi)
+target_link_libraries(wincpp-files-ops PUBLIC wincpp-common wincpp-files-new PRIVATE wincpp-files-core wincpp-ui shell32 ole32 shlwapi)
 
 # The ZIP writer: files are compressed on every core at once.
 find_package(ZLIB REQUIRED)

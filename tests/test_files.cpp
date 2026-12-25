@@ -9,6 +9,7 @@
 #include "bin.h"
 #include "filecore.h"
 #include "helpers.h"
+#include "newkinds.h"
 
 using namespace wincpp;
 namespace fm = wincpp::files;
@@ -446,4 +447,37 @@ TEST_CASE("typing jumps to the next name that begins so", "[files]") {
     CHECK_FALSE(fm::starts_with(names, L"q", 0));
     CHECK_FALSE(fm::starts_with(names, L"", 0));
     CHECK_FALSE(fm::starts_with({}, L"b", 0));
+}
+
+TEST_CASE("the New menu offers what a new file can begin as, and nothing that starts a program", "[files]") {
+    using What = fm::NewKind::What;
+    CHECK(fm::kind_of(L".abc", {.null_file = true})->what == What::empty);
+    const auto copied = fm::kind_of(L".docx", {.file = L"C:\\t\\word.docx"});
+    REQUIRE(copied);
+    CHECK(copied->what == What::copy);
+    CHECK(copied->pattern == L"C:\\t\\word.docx");
+    const auto filled = fm::kind_of(L".zip", {.null_file = true, .data = {80, 75, 5, 6}});
+    REQUIRE(filled);
+    CHECK(filled->what == What::data);
+    CHECK(filled->data.size() == 4);
+    CHECK_FALSE(fm::kind_of(L".mdb", {.runs_program = true}));
+    CHECK_FALSE(fm::kind_of(L".lnk", {.null_file = true, .runs_program = true}));
+    CHECK_FALSE(fm::kind_of(L".cst", {})); // an empty key
+    CHECK_FALSE(fm::kind_of(L".", {.null_file = true}));
+}
+
+TEST_CASE("a new file gets its extension when none was typed", "[files]") {
+    CHECK(fm::with_extension(L"report", L".docx") == L"report.docx");
+    CHECK(fm::with_extension(L"notes.md", L".txt") == L"notes.md");
+    CHECK(fm::with_extension(L".gitignore", L".txt") == L".gitignore");
+    CHECK(fm::for_a_name(L"New CD/DVD: \"list\"") == L"New CDDVD list");
+}
+
+TEST_CASE("the kinds this PC registers can all be made", "[files][system]") {
+    for (const fm::NewKind& kind : fm::registered_kinds()) {
+        INFO(to_utf8(kind.extension));
+        CHECK_FALSE(kind.label.empty());
+        CHECK(kind.extension != L".lnk");
+        CHECK((kind.what != fm::NewKind::What::copy || std::filesystem::is_regular_file(kind.pattern)));
+    }
 }

@@ -67,10 +67,11 @@ constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId
 enum Command : UINT {
     kNewFolder = 1001, kNewWindow, kClose, kCut, kCopy, kPaste, kSelectAll, kRename, kDelete, kDeleteForGood, kHidden, kRefresh, kBack, kForward, kUp, kThisPc, kHome,
     kOpen, kCopyPath, kProperties, kNewTab, kCloseTab, kNextTab, kOpenWith, kUndo, kZip, kUnzip, kPin, kRestore, kEmptyBin,
-    kExtensions, kSortMenu, kViewMenu, kAscending, kDescending, kFitColumn, kFitAll,
+    kExtensions, kSortMenu, kViewMenu, kAscending, kDescending, kFitColumn, kFitAll, kNewMenu, kTerminal,
     kViewFirst = 1100, // one for each of fm::kViews
     kSortFirst = 1110, // one for each of fm::SortBy
     kColumnFirst = 1120,
+    kKindFirst = 1200, // one for each of the "New" menu, only while that menu is open
 };
 
 /// The commands of the bar under the address, in the Windows 11 look. The other looks have the menu bar instead.
@@ -79,7 +80,7 @@ struct Tool {
     wchar_t glyph;
     Text name;
 };
-constexpr Tool kTools[] = {{kNewFolder, L'\xE8F4', Text::fm_m_new_folder}, {kCut, L'\xE8C6', Text::fm_m_cut}, {kCopy, L'\xE8C8', Text::fm_m_copy},
+constexpr Tool kTools[] = {{kNewMenu, L'\xE710', Text::desk_new}, {kCut, L'\xE8C6', Text::fm_m_cut}, {kCopy, L'\xE8C8', Text::fm_m_copy},
     {kPaste, L'\xE77F', Text::fm_m_paste}, {kRename, L'\xE8AC', Text::fm_m_rename}, {kDelete, L'\xE74D', Text::fm_m_delete}};
 
 constexpr Text kViewTexts[] = {Text::fm_v_huge, Text::fm_v_large, Text::fm_v_medium, Text::fm_v_small, Text::fm_v_list, Text::fm_v_details}; // as fm::kViews
@@ -525,7 +526,7 @@ void show_tools(std::size_t picked) {
     EnableWindow(g.bin_tools[1], bin && !g.bin.empty());
     for (std::size_t i = 0; i < std::size(kTools); ++i) {
         const UINT id = kTools[i].id;
-        const bool can = bin ? id == kDelete && picked > 0 : in_folder && (id == kNewFolder || id == kPaste || (id == kRename ? picked == 1 : picked > 0));
+        const bool can = bin ? id == kDelete && picked > 0 : in_folder && (id == kNewMenu || id == kPaste || (id == kRename ? picked == 1 : picked > 0));
         if (g.tools[i] != nullptr && (IsWindowEnabled(g.tools[i]) != FALSE) != can) {
             EnableWindow(g.tools[i], can);
         }
@@ -2030,23 +2031,12 @@ void rename_selected() {
     }
 }
 
-void new_folder() {
+void make_new(const fm::NewKind& kind) {
     if (!in_folder_now()) {
         return;
     }
-    const std::wstring suggested = fm::free_name(t(Text::fm_new_folder), [](const std::wstring& name) {
-        return GetFileAttributesW(fm::join(g.shown, name).c_str()) != INVALID_FILE_ATTRIBUTES;
-    });
-    const auto name = prompt(g.main, t(Text::fm_m_new_folder), suggested);
-    if (!name) {
-        return;
-    }
-    if (const auto problem = fm::name_problem(*name)) {
-        info(g.main, t(*problem));
-        return;
-    }
-    if (fm::ops::new_folder(g.main, g.shown, *name)) {
-        remember({{fm::Done::Kind::made, {}, fm::join(g.shown, *name)}});
+    if (const auto made = fm::ops::make_new(g.main, g.shown, kind)) {
+        remember({{fm::Done::Kind::made, {}, *made}});
         reload();
     }
 }
@@ -2257,7 +2247,28 @@ void command(UINT id) {
         }
         break;
     case kNewFolder:
-        new_folder();
+        make_new({fm::NewKind::What::folder, {}, {}, {}, {}});
+        break;
+    case kNewMenu: {
+        if (!in_folder) {
+            break;
+        }
+        RECT at = {};
+        GetWindowRect(g.tools[0], &at);
+        if (IsWindowVisible(g.tools[0]) == FALSE) { // from the menu bar of the other looks
+            GetWindowRect(g.list, &at);
+            at.bottom = at.top;
+        }
+        const std::vector<fm::NewKind> kinds = fm::ops::new_kinds();
+        if (const UINT picked = choose(g.main, fm::ops::new_lines(kinds, kKindFirst), at.left, at.bottom + px(2)); picked >= kKindFirst && picked - kKindFirst < kinds.size()) {
+            make_new(kinds[picked - kKindFirst]);
+        }
+        break;
+    }
+    case kTerminal:
+        if (in_folder) {
+            fm::ops::open_terminal(g.main, g.shown);
+        }
         break;
     case kNewWindow: {
         wchar_t exe[MAX_PATH * 2] = {};
@@ -2380,6 +2391,12 @@ void context_menu(POINT at) {
         }
         return;
     }
+    std::vector<fm::NewKind> kinds;
+    if (picked == 0 && in_folder) {
+        kinds = fm::ops::new_kinds();
+        lines.push_back({std::wstring(t(Text::desk_new)), 0, false, fm::ops::new_lines(kinds, kKindFirst)});
+        lines.push_back({});
+    }
     if (picked == 1) {
         offer(Text::fm_m_open, kOpen);
         const fm::Entry* entry = entry_at(selected_rows().front());
@@ -2421,8 +2438,8 @@ void context_menu(POINT at) {
         }
     }
     if (picked == 0 && in_folder) {
-        offer(Text::fm_m_new_folder, kNewFolder);
         offer(Text::fm_m_refresh, kRefresh);
+        offer(Text::desk_terminal, kTerminal);
     }
     if (picked <= 1 && (in_folder || picked == 1)) {
         offer(Text::fm_m_properties, kProperties);
@@ -2432,6 +2449,10 @@ void context_menu(POINT at) {
         offer(Text::fm_m_more, kMore);
     }
     if (const UINT choice = choose(g.main, lines, at.x, at.y); choice != 0) {
+        if (choice >= kKindFirst && choice - kKindFirst < kinds.size()) {
+            make_new(kinds[choice - kKindFirst]);
+            return;
+        }
         if (choice != kMore) {
             command(choice);
             return;
@@ -2880,7 +2901,7 @@ void create(HWND h) {
     g.main = h;
     hook_theme(h);
     const Menu menus[] = {
-        {std::wstring(t(Text::fm_m_file)), {{kNewFolder, std::wstring(t(Text::fm_m_new_folder)) + L"\tCtrl+Shift+N"}, {kNewTab, std::wstring(t(Text::fm_m_new_tab)) + L"\tCtrl+T"}, {kCloseTab, std::wstring(t(Text::fm_m_close_tab)) + L"\tCtrl+W"},
+        {std::wstring(t(Text::fm_m_file)), {{kNewFolder, std::wstring(t(Text::fm_m_new_folder)) + L"\tCtrl+Shift+N"}, {kNewMenu, std::wstring(t(Text::desk_new)) + L"..."}, {kNewTab, std::wstring(t(Text::fm_m_new_tab)) + L"\tCtrl+T"}, {kCloseTab, std::wstring(t(Text::fm_m_close_tab)) + L"\tCtrl+W"},
             {kNewWindow, std::wstring(t(Text::fm_m_new_window)) + L"\tCtrl+N"},
             {0, {}}, {kProperties, std::wstring(t(Text::fm_m_properties)) + L"\tAlt+Enter"}, {0, {}}, {kClose, std::wstring(t(Text::fm_m_close)) + L"\tAlt+F4"}}},
         {std::wstring(t(Text::fm_m_edit)), {{kCut, std::wstring(t(Text::fm_m_cut)) + L"\tCtrl+X"}, {kCopy, std::wstring(t(Text::fm_m_copy)) + L"\tCtrl+C"},

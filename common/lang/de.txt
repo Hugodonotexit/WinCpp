@@ -1276,3 +1276,7 @@ comp_launcher = die Suchkarte auf Alt+Leertaste früherer Versionen; Programme f
 comp_windowsstart = lässt das Startmenü von Windows (StartMenuExperienceHost) nicht laufen, da die WinCpp-Taskleiste ein eigenes hat; Entfernen lässt es wieder zu
 comp_windowssearch = lässt das Suchfenster von Windows (SearchHost) und seine sechs Edge-WebView2-Prozesse nicht laufen, da das WinCpp-Startmenü sucht; Win+S öffnet dann nichts; Entfernen lässt es wieder zu
 inst_other_debugger = ein anderes Programm hat {0} bereits ersetzt; es blieb, wie es ist
+
+# the "New" menu
+fm_new_of = Neu - {0}
+fm_new_shortcut = Verknüpfung
