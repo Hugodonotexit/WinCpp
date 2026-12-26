@@ -6,7 +6,6 @@
 
 #include <windows.h>
 
-#include <shellapi.h>
 #include <shlwapi.h>
 
 #include <wil/resource.h>
@@ -15,6 +14,8 @@
 #include <wincpp/registry.h>
 #include <wincpp/services.h>
 #include <wincpp/utf16.h>
+
+#include "machine.h"
 
 namespace wincpp::settings {
 
@@ -187,27 +188,7 @@ unsigned long run_clock_job(ClockJob job) {
     if (is_elevated()) {
         return static_cast<unsigned long>(clock_job(job));
     }
-    wchar_t self[MAX_PATH] = {};
-    if (const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH); n == 0 || n >= MAX_PATH) {
-        return ERROR_FILE_NOT_FOUND;
-    }
-    const std::wstring arguments = L"--clock " + std::wstring(clock_job_name(job));
-    SHELLEXECUTEINFOW start = {};
-    start.cbSize = sizeof(start);
-    start.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-    start.lpVerb = L"runas";
-    start.lpFile = self;
-    start.lpParameters = arguments.c_str();
-    start.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&start)) {
-        return GetLastError();
-    }
-    const wil::unique_handle process(start.hProcess);
-    DWORD code = ERROR_GEN_FAILURE;
-    if (!process || WaitForSingleObject(process.get(), INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.get(), &code)) {
-        return GetLastError();
-    }
-    return code;
+    return run_self_elevated(L"--clock " + std::wstring(clock_job_name(job)));
 }
 
 int clock_job(ClockJob job) {

@@ -17,7 +17,12 @@ bool is_word(wchar_t c) noexcept {
     return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
 }
 
-/// "{8-4-4-4-12}" in hexadecimal digits.
+std::wstring guarded(const std::wstring& body) {
+    return L"$ErrorActionPreference='Stop'; $WarningPreference='SilentlyContinue'; try { " + body + L" } catch { exit 1 }; exit 0";
+}
+
+} // namespace
+
 bool is_guid(std::wstring_view text) noexcept {
     if (text.size() != 38 || text.front() != L'{' || text.back() != L'}') {
         return false;
@@ -30,12 +35,6 @@ bool is_guid(std::wstring_view text) noexcept {
     }
     return true;
 }
-
-std::wstring guarded(const std::wstring& body) {
-    return L"$ErrorActionPreference='Stop'; $WarningPreference='SilentlyContinue'; try { " + body + L" } catch { exit 1 }; exit 0";
-}
-
-} // namespace
 
 std::wstring_view clock_job_name(ClockJob job) noexcept {
     for (const auto& [known, name] : kJobs) {

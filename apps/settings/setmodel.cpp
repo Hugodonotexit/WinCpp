@@ -23,7 +23,33 @@ std::wstring lower_ascii(std::wstring_view s) {
 
 constexpr int kGap = 4; // between two rows
 
+struct Area {
+    Page page;
+    std::span<const Page> pages;
+};
+constexpr Page kSystem[] = {Page::display, Page::sound, Page::notify, Page::power, Page::storage, Page::multitask, Page::recovery, Page::about}, kDevices[] = {Page::bluetooth, Page::mouse, Page::keyboard, Page::printers},
+    kNetwork[] = {Page::wifi}, kLooks[] = {Page::taskbar, Page::menu}, kPrograms[] = {Page::apps, Page::add, Page::defaults, Page::startup}, kPrivate[] = {Page::security};
+constexpr Area kAreas[] = {{Page::system, kSystem}, {Page::devices, kDevices}, {Page::network, kNetwork}, {Page::personalization, kLooks}, {Page::programs, kPrograms}, {Page::privacy, kPrivate}};
+
 } // namespace
+
+std::span<const Page> pages_in(Page area) noexcept {
+    for (const Area& one : kAreas) {
+        if (one.page == area) {
+            return one.pages;
+        }
+    }
+    return {};
+}
+
+Page area_of(Page page) noexcept {
+    for (const Area& one : kAreas) {
+        if (std::find(one.pages.begin(), one.pages.end(), page) != one.pages.end()) {
+            return one.page;
+        }
+    }
+    return page;
+}
 
 bool wants_home(std::wstring_view argument) noexcept {
     return std::all_of(argument.begin(), argument.end(), [](wchar_t c) { return c == L' ' || c == L'\t' || c == L'"'; });
@@ -43,6 +69,24 @@ std::vector<Row> with_title(std::vector<Row> rows, std::wstring_view title) {
     }
     rows.front().title = true;
     rows.front().below = rows.size() > 1 && rows[1].kind != RowKind::header ? 12 : 0; // a header brings its own room
+    return rows;
+}
+
+std::vector<Row> with_groups(std::vector<Row> rows, std::vector<Row> more) {
+    const auto is_header = [](const Row& row) { return row.kind == RowKind::header; };
+    std::ptrdiff_t at = std::find_if(rows.begin(), rows.end(), is_header) - rows.begin(); // rows without a header of their own go to the first group
+    for (at = at < std::ssize(rows) ? std::find_if(rows.begin() + at + 1, rows.end(), is_header) - rows.begin() : at; Row& row : more) {
+        if (is_header(row)) {
+            const auto known = std::find_if(rows.begin(), rows.end(), [&](const Row& one) { return is_header(one) && one.label == row.label; });
+            if (known != rows.end()) {
+                at = std::find_if(known + 1, rows.end(), is_header) - rows.begin();
+                continue;
+            }
+            at = std::ssize(rows);
+        }
+        rows.insert(rows.begin() + at, std::move(row));
+        ++at;
+    }
     return rows;
 }
 
@@ -99,10 +143,13 @@ Page page_for(std::wstring_view argument) {
     }
     // the start of the name decides: Windows has dozens of addresses per area ("personalization-colors", "appsfeatures-app")
     static constexpr std::pair<std::wstring_view, Page> kNames[] = {{L"taskbar", Page::taskbar}, {L"personalization-taskbar", Page::taskbar}, {L"menu", Page::menu}, {L"contextmenu", Page::menu}, {L"windowsupdate", Page::update}, {L"update", Page::update}, {L"windowsdefender", Page::security}, {L"security", Page::security}, {L"display", Page::display}, {L"screenrotation", Page::display}, {L"bluetooth", Page::bluetooth}, {L"connecteddevices", Page::bluetooth}, {L"network-airplanemode", Page::bluetooth}, {L"network-wifi", Page::wifi}, {L"wifi", Page::wifi}, {L"wi-fi", Page::wifi}, {L"network", Page::network}, {L"sound", Page::sound}, {L"apps-volume", Page::sound}, {L"audio", Page::sound},
-        {L"power", Page::power}, {L"battery", Page::power}, {L"storage", Page::power}, {L"disksandvolumes", Page::power}, {L"personalization", Page::personalization}, {L"colors", Page::personalization},
-        {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"startup", Page::startup}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::apps},
-        {L"time", Page::time}, {L"dateandtime", Page::time}, {L"regionlanguage", Page::time}, {L"regionformatting", Page::time}, {L"region", Page::time}, {L"language", Page::time}, {L"keyboard", Page::time},
-        {L"about", Page::about}, {L"system", Page::about}};
+        {L"notifications", Page::notify}, {L"quiethours", Page::notify}, {L"notify", Page::notify}, {L"multitask", Page::multitask}, {L"clipboard", Page::multitask}, {L"recovery", Page::recovery}, {L"backup", Page::recovery}, {L"mouse", Page::mouse}, {L"devices-touchpad", Page::mouse}, {L"touchpad", Page::mouse},
+        {L"typing", Page::keyboard}, {L"devicestyping", Page::keyboard}, {L"devices-typing", Page::keyboard}, {L"printers", Page::printers}, {L"autoplay", Page::printers}, {L"usb", Page::printers}, {L"devices", Page::devices},
+        {L"power", Page::power}, {L"battery", Page::power}, {L"storage", Page::storage}, {L"disksandvolumes", Page::storage}, {L"savelocations", Page::storage}, {L"lockscreen", Page::personalization}, {L"personalization", Page::personalization}, {L"colors", Page::personalization},
+        {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"startup", Page::startup}, {L"defaultapps", Page::defaults}, {L"defaults", Page::defaults}, {L"addapps", Page::add}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::programs}, {L"programs", Page::programs},
+        {L"yourinfo", Page::accounts}, {L"accounts", Page::accounts}, {L"signinoptions", Page::accounts}, {L"emailandaccounts", Page::accounts}, {L"otherusers", Page::accounts}, {L"family", Page::accounts}, {L"sync", Page::accounts}, {L"gaming", Page::gaming}, {L"easeofaccess", Page::access}, {L"accessibility", Page::access}, {L"access", Page::access}, {L"privacy", Page::privacy},
+        {L"time", Page::time}, {L"dateandtime", Page::time}, {L"regionlanguage", Page::time}, {L"regionformatting", Page::time}, {L"region", Page::time}, {L"language", Page::time}, {L"keyboard-advanced", Page::time}, {L"keyboard", Page::keyboard},
+        {L"about", Page::about}, {L"system", Page::system}};
     for (const auto& [name, page] : kNames) {
         if (a.starts_with(name)) {
             return page;
@@ -250,6 +297,59 @@ int row_top(std::span<const Row> rows, std::size_t index) noexcept {
         top += row_height(rows[i]) + kGap + rows[i].below;
     }
     return top;
+}
+
+std::optional<std::size_t> row_again(std::span<const Row> before, std::size_t index, std::span<const Row> after) noexcept {
+    if (index >= before.size()) {
+        return std::nullopt;
+    }
+    const auto group = [](std::span<const Row> rows, std::size_t i) { // the header over a row
+        while (i > 0 && rows[i].kind != RowKind::header) {
+            --i;
+        }
+        return rows[i].kind == RowKind::header ? std::wstring_view(rows[i].label) : std::wstring_view();
+    };
+    const Row& row = before[index];
+    const std::wstring_view its = group(before, index);
+    const auto named = [&](const Row& other) { return other.kind == row.kind && other.label == row.label; };
+    const auto equal = [&](const Row& other) { return named(other) && other.value == row.value && other.hint == row.hint; };
+    // a header that counts its rows reads differently now: then the group says nothing
+    const bool kept = std::any_of(after.begin(), after.end(), [&](const Row& other) { return other.kind == RowKind::header && other.label == its; });
+    const auto here = [&](std::size_t i) { return !kept || group(after, i) == its; };
+    if (index < after.size() && equal(after[index]) && here(index)) {
+        return index;
+    }
+    std::optional<std::size_t> found;
+    std::size_t names = 0;
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        if (named(after[i]) && here(i)) {
+            if (equal(after[i])) {
+                return i;
+            }
+            found = i;
+            ++names;
+        }
+    }
+    if (names == 1) {
+        return found; // only what it says has changed
+    }
+    // several of that name, each saying something new: the place decides, when the list is as long as it was
+    return names != 0 && before.size() == after.size() && named(after[index]) && here(index) ? std::optional(index) : std::nullopt;
+}
+
+int scroll_again(std::span<const Row> before, int scroll, std::span<const Row> after) noexcept {
+    if (scroll <= 0) {
+        return 0;
+    }
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const int top = row_top(before, i);
+        if (top + row_height(before[i]) > scroll) {
+            if (const auto now = row_again(before, i, after)) {
+                return scroll + row_top(after, *now) - top;
+            }
+        }
+    }
+    return scroll;
 }
 
 std::optional<std::size_t> row_at(std::span<const Row> rows, int y) noexcept {

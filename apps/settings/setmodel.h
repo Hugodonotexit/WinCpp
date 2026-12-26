@@ -39,6 +39,7 @@ struct Row {
     std::wstring hint{};  // a line of explanation under the name
     bool combo = false;   // choice: the click opens a list, so the value is drawn as a drop-down box
     int height = 0;       // logical pixels; 0: what its kind has
+    float step = 0.02F;   // slider: what an arrow key moves it by
     bool joins_above = false, joins_below = false; // one card with its neighbour, a line between them
 };
 
@@ -46,8 +47,17 @@ inline bool clickable(const Row& row) noexcept {
     return row.enabled && row.id != 0 && (row.kind == RowKind::toggle || row.kind == RowKind::choice || row.kind == RowKind::action || row.kind == RowKind::slider);
 }
 
-enum class Page { display, sound, network, wifi, bluetooth, power, personalization, taskbar, menu, apps, startup, time, update, security, about };
-inline constexpr Page kPages[] = {Page::display, Page::sound, Page::network, Page::wifi, Page::bluetooth, Page::power, Page::personalization, Page::taskbar, Page::menu, Page::apps, Page::startup, Page::time, Page::update, Page::security, Page::about};
+/// The areas come first, as Windows 11 has them, then the pages inside them. An area can have settings of its own
+/// under the list of its pages.
+enum class Page {
+    system, devices, network, personalization, programs, accounts, time, gaming, access, privacy, update,
+    display, sound, notify, power, storage, multitask, recovery, about, bluetooth, mouse, keyboard, printers, wifi, taskbar, menu, apps, add, defaults, startup, security,
+};
+inline constexpr std::size_t kAreaCount = 11, kPageCount = 31;
+/// The area a page is in; an area is in itself.
+Page area_of(Page page) noexcept;
+/// The pages of an area, in the order to list them; none for an area that is one page, and for a page in one.
+std::span<const Page> pages_in(Page area) noexcept;
 
 /// The page a command-line argument means: a page's name ("apps") or one of Windows' ms-settings: addresses.
 /// Anything unknown, and nothing at all, is the Personalization page.
@@ -118,12 +128,20 @@ int content_height(std::span<const Row> rows) noexcept;
 /// The rows with the page's name as their first header, for the styles that write it large: put before the
 /// rows unless their own first header already says it.
 std::vector<Row> with_title(std::vector<Row> rows, std::wstring_view title);
+/// `more` put into `rows`: the rows under a header that `rows` has too go to the end of that group, the other groups
+/// follow after everything.
+std::vector<Row> with_groups(std::vector<Row> rows, std::vector<Row> more);
 /// A scroll position that keeps the rows in view.
 int clamp_scroll(int scroll, int content, int view) noexcept;
 /// The top of row `index` from the top of the content.
 int row_top(std::span<const Row> rows, std::size_t index) noexcept;
 /// The row at `y` from the top of the content; nothing between rows or outside them.
 std::optional<std::size_t> row_at(std::span<const Row> rows, int y) noexcept;
+/// Where a row of the list `before` stands in the list that takes its place: of rows with one name the one under the
+/// same header that says the same. Nothing when it is gone or cannot be told.
+std::optional<std::size_t> row_again(std::span<const Row> before, std::size_t index, std::span<const Row> after) noexcept;
+/// How far the new list is scrolled so that the first row in view stays where it is; a list at its top stays there.
+int scroll_again(std::span<const Row> before, int scroll, std::span<const Row> after) noexcept;
 /// The next clickable row from `from` in direction +1 or -1, for the arrow keys; `from` itself when there is none.
 std::optional<std::size_t> next_clickable(std::span<const Row> rows, std::optional<std::size_t> from, int direction) noexcept;
 

@@ -56,7 +56,7 @@ The same from a terminal opened as administrator, with `wincpp-setup.exe` from t
 | `shell` | `wincpp-shell` | The shell Windows starts at sign-in in place of Explorer: starts the two above and your startup programs, and brings Explorer back if they fail |
 | `files` | `wincpp-files` | File manager with tabs, six views from details to extra large icons with previews, Quick access with your own pinned folders, and drives with their free space; deletes go to the Recycle Bin |
 | `taskmgr` | `wincpp-taskmgr` | Task manager: processes, performance, startup, services, rules, and a Boost page |
-| `settings` | `wincpp-settings` | Settings: display, sound, network, Wi-Fi, Bluetooth, power, personalization, time and language, updates and more |
+| `settings` | `wincpp-settings` | Settings, in the areas you know from Windows 11: display, sound, notifications, power, storage, Bluetooth, mouse, keyboard, printers, network, personalization, apps (uninstall, repair, or add one with `winget`), accounts, time and language, gaming, accessibility, privacy, security and updates, with a search over all of them |
 | `search` | `wincpp-search` | File search by name and inside files, with an index of every NTFS drive |
 | `notepad` | `wincpp-notepad` | Text editor with tabs that keeps a file's encoding and line ends |
 | `calc` | `wincpp-calc` | Calculator: scientific, programmer, unit converter |

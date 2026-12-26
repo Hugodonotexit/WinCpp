@@ -30,7 +30,7 @@ These change the live system:
   `wincpp-shell` in any mode but `--dry-run <file>` (ends Explorer's taskbar and desktop, starts the programs
   of a sign-in), and `--task`, `--together` or no option with clip, snap, switch or volume (starts it without `--stay`;
   installed, one of them runs the others in its process: `common/src/together.cpp`).
-- `wincpp-purge --apply` (no undo), `wincpp-debloat --apply` / `--undo`, `wincpp-settings --nightlight` / `--clock`,
+- `wincpp-purge --apply` (no undo), `wincpp-debloat --apply` / `--undo`, `wincpp-settings --nightlight` / `--clock` / `--machine`,
   `wincpp-taskmgr --memwatch`, `wincpp-search --serve`.
 - Any path that writes, deletes, kills, formats or changes a service, device, registry value or startup entry in
   `wincpp-disks`, `wincpp-regedit`, `wincpp-devices`, `wincpp-taskmgr`, `wincpp-settings`, `wincpp-files`.

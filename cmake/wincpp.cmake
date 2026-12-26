@@ -7,7 +7,8 @@ function(wincpp_target_defaults tgt)
             target_compile_options(${tgt} PRIVATE /analyze /analyze:external-)
         endif()
         if(WINCPP_ASAN OR WINCPP_FUZZ)
-            target_compile_options(${tgt} PRIVATE /fsanitize=address)
+            # /bigobj: AddressSanitizer makes more sections than an object file holds by default
+            target_compile_options(${tgt} PRIVATE /fsanitize=address /bigobj)
             # The vcpkg libraries (Catch2) are built without ASan, and the linker refuses to mix annotated and
             # plain std::vector / std::string / std::optional. shortcut: no container-overflow checks; heap, stack
             # and use-after-free checks stay. Build the dependencies with ASan (a custom triplet) to get them back.

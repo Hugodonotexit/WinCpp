@@ -27,4 +27,11 @@ struct InstallRun {
 /// updates are accepted, as Windows Update does when it installs by itself.
 InstallRun install_updates(bool picked, const std::vector<std::wstring>& picks);
 
+/// What Windows Update did, newest first; from its own record, without asking the internet.
+struct PastUpdate {
+    std::wstring title, date;
+    bool ok = false;
+};
+std::vector<PastUpdate> past_updates(long most);
+
 } // namespace wincpp::settings

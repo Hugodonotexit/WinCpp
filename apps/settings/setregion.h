@@ -17,6 +17,9 @@ std::optional<ClockJob> clock_job_from(std::wstring_view arguments);
 /// Whether the clock is set from the internet, from the Type value of Windows' time service.
 bool clock_is_automatic(std::wstring_view type) noexcept;
 
+/// "{8-4-4-4-12}" in hexadecimal digits.
+bool is_guid(std::wstring_view text) noexcept;
+
 /// A language or format name as Windows writes them ("en-AU", "ca-ES-valencia").
 bool valid_tag(std::wstring_view tag) noexcept;
 /// A keyboard as Windows' language list writes it: "0409:00000409", or "0411:{...}{...}" for an input method.

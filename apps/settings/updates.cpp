@@ -1,5 +1,6 @@
 #include "updates.h"
 
+#include <algorithm>
 #include <cwchar>
 
 #include <windows.h>
@@ -140,6 +141,35 @@ InstallRun install_updates(bool picked, const std::vector<std::wstring>& picks) 
         run.ids.clear();
     }
     return run;
+}
+
+std::vector<PastUpdate> past_updates(long most) {
+    std::vector<PastUpdate> out;
+    const Session session;
+    wil::com_ptr_nothrow<IUpdateSearcher> searcher;
+    wil::com_ptr_nothrow<IUpdateHistoryEntryCollection> entries;
+    LONG count = 0;
+    if (!session.session || FAILED(session.session->CreateUpdateSearcher(&searcher)) || FAILED(searcher->GetTotalHistoryCount(&count)) || count <= 0 ||
+        FAILED(searcher->QueryHistory(0, std::min(count, static_cast<LONG>(most)), &entries)) || FAILED(entries->get_Count(&count))) {
+        return out;
+    }
+    for (LONG i = 0; i < count; ++i) {
+        wil::com_ptr_nothrow<IUpdateHistoryEntry> entry;
+        wil::unique_bstr title;
+        DATE when = 0;
+        OperationResultCode result = orcNotStarted;
+        SYSTEMTIME utc = {}, local = {};
+        wchar_t date[64] = {};
+        if (FAILED(entries->get_Item(i, &entry)) || !entry || FAILED(entry->get_Title(&title)) || !title || title.get()[0] == L'\0') {
+            continue;
+        }
+        (void)entry->get_ResultCode(&result);
+        if (SUCCEEDED(entry->get_Date(&when)) && VariantTimeToSystemTime(when, &utc) && SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) {
+            GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &local, nullptr, date, 64, nullptr);
+        }
+        out.push_back({title.get(), date, result == orcSucceeded || result == orcSucceededWithErrors});
+    }
+    return out;
 }
 
 } // namespace wincpp::settings

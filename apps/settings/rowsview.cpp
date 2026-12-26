@@ -1,6 +1,7 @@
 #include "rowsview.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -120,13 +121,13 @@ void draw_slider(HDC dc, const RECT& r, const Row& row) {
         round_rect(dc, {left, middle - px(2), at, middle + px(2)}, px(4), mark);
         round_rect(dc, {at - px(10), middle - px(10), at + px(10), middle + px(10)}, px(20), is_light(current_style()) ? rgb(255, 255, 255) : rgb(69, 69, 69), mix(p.hover, p.text, 0.15F));
         round_rect(dc, {at - px(6), middle - px(6), at + px(6), middle + px(6)}, px(12), mark);
-        label(dc, std::to_wstring(static_cast<int>(row.level * 100.0F + 0.5F)) + L"%", {right + px(8), r.top, r.right - px(16), r.bottom}, p.text, DT_RIGHT | DT_VCENTER);
+        label(dc, std::to_wstring(static_cast<int>(row.level * 100.0F + 0.5F)) + L"%", {right + px(8), r.top, r.right - px(16), r.bottom}, p.text, DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
         return;
     }
     round_rect(dc, {left, middle - px(2), right, middle + px(2)}, px(4), mix(p.bg, p.dim, 0.45F));
     round_rect(dc, {left, middle - px(2), at, middle + px(2)}, px(4), row.enabled ? p.accent : p.dim);
     round_rect(dc, {at - px(7), middle - px(7), at + px(7), middle + px(7)}, px(14), row.enabled ? p.accent : p.dim);
-    label(dc, std::to_wstring(static_cast<int>(row.level * 100.0F + 0.5F)) + L"%", {right + px(8), r.top, r.right - px(14), r.bottom}, p.dim, DT_RIGHT | DT_VCENTER);
+    label(dc, std::to_wstring(static_cast<int>(row.level * 100.0F + 0.5F)) + L"%", {right + px(8), r.top, r.right - px(14), r.bottom}, p.dim, DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
 }
 
 void draw_switch(HDC dc, const RECT& r, bool on, bool enabled) {
@@ -185,11 +186,11 @@ void paint(HWND h, HDC dc, const RECT& area) {
         if (row.kind == RowKind::header) {
             if (fluent && row.title) { // the page's name, as large as Windows 11 writes it
                 const auto old = wil::SelectObject(dc, title.get());
-                label(dc, row.label, {r.left, r.top, r.right, r.bottom}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOCLIP);
+                label(dc, row.label, {r.left, r.top, r.right, r.bottom}, p.text, DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | DT_NOCLIP);
                 continue;
             }
             const auto old = wil::SelectObject(dc, strong.get());
-            label(dc, row.label, {r.left + (fluent ? 0 : px(4)), r.top + px(10), r.right, r.bottom}, p.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            label(dc, row.label, {r.left + (fluent ? 0 : px(4)), r.top + px(10), r.right, r.bottom}, p.text, DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
             continue;
         }
         const bool hot = clickable(row) && (g.hover == i || g.focus == i);
@@ -214,13 +215,13 @@ void paint(HWND h, HDC dc, const RECT& area) {
         }
         const auto name_it = [&](int name_right) {
             if (row.hint.empty()) {
-                label(dc, row.label, {named.left + side, r.top, name_right, r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+                label(dc, row.label, {named.left + side, r.top, name_right, r.bottom}, ink, DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
                 return;
             }
             const int middle = (r.top + r.bottom) / 2;
-            label(dc, row.label, {named.left + side, middle - px(20), name_right, middle}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            label(dc, row.label, {named.left + side, middle - px(20), name_right, middle}, ink, DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
             const auto before = wil::SelectObject(dc, small.get());
-            label(dc, row.hint, {named.left + side, middle, name_right, middle + px(18)}, p.dim, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            label(dc, row.hint, {named.left + side, middle, name_right, middle + px(18)}, p.dim, DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         };
         if (row.kind == RowKind::slider) {
             draw_slider(dc, r, row);
@@ -239,7 +240,7 @@ void paint(HWND h, HDC dc, const RECT& area) {
             const int width = std::min(text_width(dc, value) + px(50), static_cast<int>(r.right - r.left) / 2), middle = (r.top + r.bottom) / 2;
             const RECT box = {r.right - side - width, middle - px(16), r.right - side, middle + px(16)};
             round_rect(dc, box, px(8), mix(p.hover, p.text, !row.enabled ? 0.02F : hot ? 0.1F : 0.06F), mix(p.hover, p.text, 0.12F));
-            label(dc, value, {box.left + px(12), box.top, box.right - px(34), box.bottom}, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            label(dc, value, {box.left + px(12), box.top, box.right - px(34), box.bottom}, ink, DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
             glyph(dc, L"\xE70D", {box.right - px(32), box.top, box.right - px(8), box.bottom}, p.dim, 8);
             name_it(box.left - px(12));
             continue;
@@ -250,7 +251,7 @@ void paint(HWND h, HDC dc, const RECT& area) {
             const int width = text_width(dc, row.verb) + px(28), middle = (r.top + r.bottom) / 2;
             const RECT button = {r.right - (fluent ? side : px(10)) - width, middle - px(fluent ? 16 : 14), r.right - (fluent ? side : px(10)), middle + px(fluent ? 16 : 14)};
             round_rect(dc, button, fluent ? px(8) : radius, mix(p.hover, p.text, !row.enabled ? 0.02F : hot ? 0.16F : 0.08F), mix(p.hover, p.text, row.enabled ? 0.2F : 0.08F));
-            label(dc, row.verb, button, ink, DT_CENTER | DT_VCENTER);
+            label(dc, row.verb, button, ink, DT_CENTER | DT_VCENTER | DT_NOPREFIX);
             value_right = button.left - px(12);
         } else if (row.fill) { // how full a drive is; red when little is left
             const float full = std::clamp(*row.fill, 0.0F, 1.0F);
@@ -262,7 +263,7 @@ void paint(HWND h, HDC dc, const RECT& area) {
             }
         }
         const int value_width = std::min(text_width(dc, value) + px(4), static_cast<int>(r.right - r.left) * 6 / 10);
-        label(dc, value, {value_right - value_width, r.top, value_right, r.bottom}, row.kind == RowKind::toggle && fluent ? ink : p.dim, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
+        label(dc, value, {value_right - value_width, r.top, value_right, r.bottom}, row.kind == RowKind::toggle && fluent ? ink : p.dim, DT_RIGHT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         name_it(value_right - value_width - px(10));
     }
     if (const Knob knob = bar_knob(h); knob.length > 0) { // thin until the pointer comes near
@@ -399,8 +400,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g.scroll = wp == VK_HOME ? 0 : content_height(g.rows);
             fix_scroll(h);
         } else if ((wp == VK_LEFT || wp == VK_RIGHT) && g.focus && g.rows[*g.focus].kind == RowKind::slider) {
-            const float step = wp == VK_RIGHT ? 0.02F : -0.02F;
-            slide_to(h, *g.focus, static_cast<float>(static_cast<int>((g.rows[*g.focus].level + step) * 100.0F + 0.5F)) / 100.0F);
+            const Row& row = g.rows[*g.focus];
+            const float steps = row.level / row.step + (wp == VK_RIGHT ? 1.0F : -1.0F); // onto a whole step, wherever it stands
+            slide_to(h, *g.focus, std::round(steps) * row.step);
         } else if ((wp == VK_RETURN || wp == VK_SPACE) && g.focus) {
             click(h, *g.focus);
         } else {
@@ -445,6 +447,12 @@ void set_rows(HWND view, std::vector<Row> rows, bool keep_place) {
     if (g.drag) {
         ReleaseCapture();
         g.drag.reset();
+    }
+    if (keep_place) { // rows may have come in between: a key or a click must not hit another one than before
+        g.scroll = scroll_again(g.rows, g.scroll, rows);
+        if (g.focus) {
+            g.focus = row_again(g.rows, *g.focus, rows);
+        }
     }
     g.rows = std::move(rows);
     if (!keep_place) {

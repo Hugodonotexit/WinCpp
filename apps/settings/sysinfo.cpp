@@ -21,6 +21,22 @@ std::wstring text_value(HKEY key, const wchar_t* name) {
     return text;
 }
 
+/// A command, with the %names% in it replaced where its kind says that it has some.
+std::wstring command_value(HKEY key, const wchar_t* name) {
+    std::wstring text = text_value(key, name);
+    DWORD type = 0;
+    if (text.empty() || RegQueryValueExW(key, name, nullptr, &type, nullptr, nullptr) != ERROR_SUCCESS || type != REG_EXPAND_SZ) {
+        return text;
+    }
+    std::wstring whole(4096, L'\0');
+    const DWORD length = ExpandEnvironmentStringsW(text.c_str(), whole.data(), static_cast<DWORD>(whole.size()));
+    if (length == 0 || length > whole.size()) {
+        return text;
+    }
+    whole.resize(length - 1); // without the end mark
+    return whole;
+}
+
 std::optional<std::uint32_t> number_value(HKEY key, const wchar_t* name) {
     DWORD value = 0, size = sizeof(value);
     return RegGetValueW(key, nullptr, name, RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS ? std::optional<std::uint32_t>(value) : std::nullopt;
@@ -47,9 +63,14 @@ void read_uninstall(HKEY root, REGSAM view, bool per_user, std::vector<RawApp>& 
         app.name = text_value(entry.get(), L"DisplayName");
         app.publisher = text_value(entry.get(), L"Publisher");
         app.version = text_value(entry.get(), L"DisplayVersion");
-        app.uninstall = text_value(entry.get(), L"UninstallString");
+        app.uninstall = command_value(entry.get(), L"UninstallString");
         app.parent = text_value(entry.get(), L"ParentKeyName");
         app.icon = text_value(entry.get(), L"DisplayIcon");
+        app.modify = command_value(entry.get(), L"ModifyPath");
+        app.windows_installer = number_value(entry.get(), L"WindowsInstaller").value_or(0) == 1;
+        app.no_modify = number_value(entry.get(), L"NoModify").value_or(0) == 1;
+        app.no_repair = number_value(entry.get(), L"NoRepair").value_or(0) == 1;
+        app.no_remove = number_value(entry.get(), L"NoRemove").value_or(0) == 1;
         app.size_kb = number_value(entry.get(), L"EstimatedSize").value_or(0);
         app.system_component = number_value(entry.get(), L"SystemComponent").value_or(0) == 1;
         app.per_user = per_user;

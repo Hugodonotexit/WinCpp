@@ -13,6 +13,7 @@
 #include "setradio.h"
 #include "setregion.h"
 #include "setsecurity.h"
+#include "settweaks.h"
 #include "setwifi.h"
 
 #include <wincpp/ui/ui.h>
@@ -219,7 +220,7 @@ TEST_CASE("settings: sound and power addresses open their pages") {
     CHECK(page_for(L"ms-settings:apps-volume") == Page::sound); // not the Apps page
     CHECK(page_for(L"ms-settings:powersleep") == Page::power);
     CHECK(page_for(L"ms-settings:batterysaver") == Page::power);
-    CHECK(page_for(L"ms-settings:storagesense") == Page::power);
+    CHECK(page_for(L"ms-settings:storagesense") == Page::storage);
     CHECK(page_for(L"power") == Page::power);
 }
 
@@ -722,4 +723,285 @@ TEST_CASE("a long list is narrowed by the words typed") {
     CHECK(wincpp::ui::matching(items, L"can fren") == std::vector<std::size_t>{1});
     CHECK(wincpp::ui::matching(items, L"turk") == std::vector<std::size_t>{2});
     CHECK(wincpp::ui::matching(items, L"xyz").empty());
+}
+
+TEST_CASE("settings: every page is in one area, and an area is in itself") {
+    std::size_t inside = 0;
+    for (std::size_t i = 0; i < kPageCount; ++i) {
+        const auto page = static_cast<Page>(i);
+        const Page area = area_of(page);
+        CHECK(static_cast<std::size_t>(area) < kAreaCount);
+        CHECK(area_of(area) == area);
+        CHECK((area == page) == (i < kAreaCount));
+        for (const Page one : pages_in(page)) {
+            CHECK(area_of(one) == page);
+            ++inside;
+        }
+    }
+    CHECK(inside == kPageCount - kAreaCount); // each is listed once
+    CHECK(pages_in(Page::gaming).empty());
+    CHECK(pages_in(Page::display).empty());
+}
+
+TEST_CASE("settings: Windows' addresses lead to the pages inside the areas") {
+    CHECK(page_for(L"ms-settings:notifications") == Page::notify);
+    CHECK(page_for(L"ms-settings:multitasking") == Page::multitask);
+    CHECK(page_for(L"multitask") == Page::multitask);
+    CHECK(page_for(L"ms-settings:clipboard") == Page::multitask);
+    CHECK(page_for(L"ms-settings:recovery") == Page::recovery);
+    CHECK(page_for(L"ms-settings:mousetouchpad") == Page::mouse);
+    CHECK(page_for(L"ms-settings:devices-touchpad") == Page::mouse);
+    CHECK(page_for(L"ms-settings:typing") == Page::keyboard);
+    CHECK(page_for(L"ms-settings:printers") == Page::printers);
+    CHECK(page_for(L"ms-settings:defaultapps") == Page::defaults);
+    CHECK(page_for(L"ms-settings:signinoptions") == Page::accounts);
+    CHECK(page_for(L"ms-settings:gaming-gamemode") == Page::gaming);
+    CHECK(page_for(L"ms-settings:easeofaccess-keyboard") == Page::access);
+    CHECK(page_for(L"ms-settings:privacy-webcam") == Page::privacy);
+    CHECK(page_for(L"ms-settings:lockscreen") == Page::personalization);
+    CHECK(page_for(L"system") == Page::system);
+}
+
+TEST_CASE("settings: rows of the same group are put together") {
+    const auto head = [](const wchar_t* name) { return Row{RowKind::header, name}; };
+    const auto line = [](const wchar_t* name) { return Row{RowKind::info, name}; };
+    const auto names = [](const std::vector<Row>& rows) {
+        std::wstring out;
+        for (const Row& row : rows) {
+            out += row.kind == RowKind::header ? L"[" + row.label + L"]" : row.label;
+        }
+        return out;
+    };
+    CHECK(names(with_groups({head(L"A"), line(L"1"), head(L"B"), line(L"2")}, {head(L"A"), line(L"3"), line(L"4"), head(L"C"), line(L"5"), head(L"B"), line(L"6")})) == L"[A]134[B]26[C]5");
+    CHECK(names(with_groups({}, {head(L"A"), line(L"1")})) == L"[A]1");
+    CHECK(names(with_groups({head(L"A"), line(L"1")}, {})) == L"[A]1");
+    CHECK(names(with_groups({head(L"A"), line(L"1"), head(L"B")}, {line(L"2")})) == L"[A]12[B]"); // without a header: the first group
+    CHECK(names(with_groups({line(L"1")}, {head(L"A"), line(L"2")})) == L"1[A]2");
+}
+
+TEST_CASE("settings: one value in a list of them changes alone") {
+    constexpr std::wstring_view kList = L"SwapEffectUpgradeEnable=1;VRROptimizeEnable=0;";
+    CHECK(part_of(kList, L"VRROptimizeEnable") == L"0");
+    CHECK_FALSE(part_of(kList, L"VRR")); // a name counts as a whole
+    CHECK_FALSE(part_of(L"", L"GpuPreference"));
+    CHECK(with_part(kList, L"VRROptimizeEnable", L"1") == L"SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;");
+    CHECK(with_part(kList, L"GpuPreference", L"2") == L"SwapEffectUpgradeEnable=1;VRROptimizeEnable=0;GpuPreference=2;");
+    CHECK(with_part(kList, L"SwapEffectUpgradeEnable", L"") == L"VRROptimizeEnable=0;");
+    CHECK(with_part(L"A=1;A=2;B", L"A", L"3") == L"A=3;B;"); // twice in it, and a part without a value
+    CHECK(with_part(L"", L"A", L"1") == L"A=1;");
+}
+
+TEST_CASE("settings: an accent colour gets lighter and darker tones") {
+    const auto tones = accent_tones(0, 120, 215); // Windows' own blue
+    CHECK(tones[12] == 0);
+    CHECK(tones[13] == 120);
+    CHECK(tones[14] == 215);
+    for (std::size_t tone = 1; tone < 7; ++tone) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(tones[tone * 4 + i] <= tones[(tone - 1) * 4 + i]); // from light to dark
+        }
+        CHECK(tones[tone * 4 + 3] == 0);
+    }
+    const auto black = accent_tones(0, 0, 0), white = accent_tones(255, 255, 255);
+    CHECK(black[24] == 0);
+    CHECK(white[0] == 255);
+}
+
+TEST_CASE("settings: a program is named from the record of its use") {
+    CHECK(name_of_use(L"C:#Tools#cam.exe") == L"cam.exe");
+    CHECK(name_of_use(L"Microsoft.WindowsCamera_8wekyb3d8bbwe") == L"WindowsCamera");
+    CHECK(name_of_use(L"MSTeams_8wekyb3d8bbwe") == L"MSTeams");
+    CHECK(name_of_use(L"") == L"");
+    CHECK(span_of(90061) == Span{1, 1, 1});
+    CHECK(span_of(59) == Span{});
+}
+
+TEST_CASE("settings: name servers are known by their addresses") {
+    CHECK(name_servers_index(L"") == 0); // those of the network
+    CHECK(name_servers_index(L"1.1.1.1,1.0.0.1") == 1);
+    CHECK(name_servers_index(L"1.1.1.1 1.0.0.1") == 1);
+    CHECK_FALSE(name_servers_index(L"192.168.0.5,192.168.0.6"));
+    CHECK_FALSE(name_servers_index(L"1.1.1.1"));
+}
+
+TEST_CASE("settings: only checked jobs reach the process with administrator rights") {
+    const std::wstring id = L"{01234567-89AB-CDEF-0123-456789ABCDEF}";
+    const MachineJob good[] = {{Machine::fast_startup, 1}, {Machine::graphics_queue, 0}, {Machine::newest_updates, 1}, {Machine::pause_updates, 35}, {Machine::active_hours, 822}, {Machine::name_servers, 2, id},
+        {Machine::private_network, 1, id}, {Machine::pc_name, 0, L"DESK-1"}, {Machine::recovery_menu}};
+    for (const MachineJob& job : good) {
+        const auto line = machine_arguments(job);
+        REQUIRE(line);
+        CHECK(machine_job_from(*line) == job); // the other side reads what was written
+    }
+    const MachineJob bad[] = {{Machine::fast_startup, 2}, {Machine::pause_updates, 36}, {Machine::active_hours, 808}, {Machine::active_hours, 2408}, {Machine::name_servers, 99, id}, {Machine::name_servers, 1},
+        {Machine::name_servers, 1, L"{x}"}, {Machine::private_network, 1, id + L" & calc"}, {Machine::pc_name, 0, L"a b"}, {Machine::recovery_menu, 0, L"x"}};
+    for (const MachineJob& job : bad) {
+        CHECK_FALSE(machine_arguments(job));
+    }
+    for (const wchar_t* line : {L"", L"--machine", L"--machine ", L"--machine fast-startup", L"--machine fast-startup -1", L"--machine fast-startup 1 x", L"--machine format 1", L"--machine pause-updates 99999", L"--clock sync"}) {
+        CHECK_FALSE(machine_job_from(line));
+    }
+}
+
+TEST_CASE("settings: a PC's name and the active hours have Windows' limits") {
+    CHECK(valid_pc_name(L"HOME-PC2"));
+    CHECK(valid_pc_name(L"ABCDEFGHIJKLMNO"));
+    CHECK_FALSE(valid_pc_name(L"ABCDEFGHIJKLMNOP"));
+    CHECK_FALSE(valid_pc_name(L""));
+    CHECK_FALSE(valid_pc_name(L"12345"));
+    CHECK_FALSE(valid_pc_name(L"-PC"));
+    CHECK_FALSE(valid_pc_name(L"PC-"));
+    CHECK_FALSE(valid_pc_name(L"PC\"x"));
+    CHECK(valid_active_hours(8, 17));
+    CHECK(valid_active_hours(22, 6)); // over midnight
+    CHECK(valid_active_hours(6, 0));
+    CHECK_FALSE(valid_active_hours(6, 1));
+    CHECK_FALSE(valid_active_hours(8, 8));
+    CHECK_FALSE(valid_active_hours(-1, 5));
+}
+
+TEST_CASE("settings: a program is offered for change and repair only when it can do that") {
+    const std::wstring id = L"{01234567-89AB-CDEF-0123-456789ABCDEF}";
+    const auto one = [](RawApp raw) {
+        raw.name = L"App";
+        raw.uninstall = L"\"C:\\a\\setup.exe\" /u";
+        const auto apps = installed_apps({std::move(raw)});
+        REQUIRE(apps.size() == 1);
+        return apps[0];
+    };
+    const App product = one({.key = id, .windows_installer = true});
+    CHECK(product.change == L"MsiExec.exe /I" + id);
+    CHECK(product.repair == L"MsiExec.exe /f" + id);
+    CHECK(product.uninstall == L"\"C:\\a\\setup.exe\" /u"); // its own uninstaller goes before Windows Installer
+    CHECK(one({.key = id, .windows_installer = true, .no_modify = true}).change.empty());
+    CHECK(one({.key = id, .windows_installer = true, .no_repair = true}).repair.empty());
+    CHECK(one({.key = L"App", .windows_installer = true}).repair.empty()); // no product id
+
+    CHECK(one({.key = L"App", .modify = L" \"C:\\a\\setup.exe\" /modify "}).change == L"\"C:\\a\\setup.exe\" /modify");
+    CHECK(one({.key = L"App", .modify = L"\"C:\\a\\setup.exe\" /modify"}).repair.empty());
+    CHECK(one({.key = L"App", .modify = L"\"C:\\a\\setup.exe\" /modify", .no_modify = true}).change.empty());
+    // what would remove the program is no change
+    CHECK(one({.key = L"App", .modify = L"\"C:\\a\\setup.exe\" /u"}).change.empty());
+    CHECK(one({.key = L"App", .modify = L"\"C:\\a\\Uninstall.exe\""}).change.empty());
+    CHECK(one({.key = L"App", .modify = L"MsiExec.exe /X" + id}).change.empty());
+    CHECK(one({.key = L"App", .modify = L"C:\\a\\setup.exe --Remove"}).change.empty());
+    // Windows Installer writes the same command, which changes, into both values
+    const auto both = installed_apps({{.key = id, .name = L"App", .uninstall = L"MsiExec.exe /I" + id, .modify = L"MsiExec.exe /I" + id, .windows_installer = true}});
+    REQUIRE(both.size() == 1);
+    CHECK(both[0].uninstall == L"MsiExec.exe /X" + id);
+    CHECK(both[0].change == L"MsiExec.exe /I" + id);
+    CHECK(one({.key = L"App", .no_remove = true}).uninstall.empty()); // listed, but not to be removed
+}
+
+TEST_CASE("settings: the Store itself stays") {
+    CHECK(store_app_stays(L"Microsoft.WindowsStore"));
+    CHECK(store_app_stays(L"Microsoft.DesktopAppInstaller"));
+    CHECK_FALSE(store_app_stays(L"Microsoft.WindowsStoreGames"));
+    CHECK_FALSE(store_app_stays(L"SpotifyAB.SpotifyMusic"));
+}
+
+TEST_CASE("settings: what is typed cannot leave winget's command line") {
+    CHECK(search_arguments(L" vlc ") == L"search --query \"vlc\" --source winget --count 400 --disable-interactivity");
+    CHECK(search_arguments(L"a\" --source \"b")->find(L"--query \"a --source b\" --source winget") != std::wstring::npos);
+    CHECK(search_arguments(L"vlc\\ \\\\")->find(L"\"vlc\" ") != std::wstring::npos); // else the quote would be part of the text
+    CHECK_FALSE(search_arguments(L""));
+    CHECK_FALSE(search_arguments(L" v "));
+    CHECK_FALSE(search_arguments(L"\"\\\""));
+    CHECK(search_arguments(L"\x7B14"));
+
+    CHECK(install_arguments(L"Notepad++.Notepad++")->starts_with(L"install --id \"Notepad++.Notepad++\" --exact --source winget "));
+    CHECK_FALSE(install_arguments(L""));
+    CHECK(install_arguments(L"Allen&Heath.SQMixPad"));
+    CHECK_FALSE(install_arguments(L"a.b\\"));
+    CHECK_FALSE(install_arguments(L"NoDot"));
+    CHECK_FALSE(install_arguments(L"-a.b"));
+    CHECK_FALSE(install_arguments(L"a.b --override x"));
+    CHECK_FALSE(install_arguments(L"a.b\""));
+    CHECK_FALSE(install_arguments(L".b"));
+}
+
+TEST_CASE("settings: the packages are read from winget's table") {
+    const auto found = found_packages("\r   - \r                    \rName       Id            Version  Match   Source\r\n"
+                                      "------------------------------------------------\r\n"
+                                      "Two Words  Some.App      1.2 beta Tag: x  winget\r\n"
+                                      "\xE7\xAC\x94\xE8\xAE\xB0 Pro   Other.App     Unknown          winget\r\n" // two characters, four columns
+                                      "Two Words  Some.App      1.2 beta Tag: x  winget\r\n"
+                                      "Cut        Cut.Off");
+    REQUIRE(found.size() == 2);
+    CHECK(found[0] == Package{L"Two Words", L"Some.App", L"1.2"});
+    CHECK(found[1] == Package{L"\x7B14\x8BB0 Pro", L"Other.App", L"Unknown"});
+
+    // a heading of two words: the ids stand under the first of them
+    const auto korean = found_packages("\xEC\x9D\xB4\xEB\xA6\x84  \xEC\x9E\xA5\xEC\xB9\x98 ID  \xEB\xB2\x84\xEC\xA0\x84\n"
+                                       "--------------------\n"
+                                       "App   Some.App 1.0\n");
+    REQUIRE(korean.size() == 1);
+    CHECK(korean[0] == Package{L"App", L"Some.App", L"1.0"});
+
+    const auto languages = found_packages("Name Id        Version\n----------------------\n"
+                                          "Fox  A.Fox     1\nFox  A.Fox.de  1\nFox  A.Fox.fr  1\nFox  A.Fox.ach 1\nFox  A.Fox.ptt 1\nFox  A.Fox.ESR 1\nBox  A.Box     1\nBox  A.Box.dev 1\n");
+    std::vector<std::wstring> ids;
+    for (const Package& one : languages) {
+        ids.push_back(one.id);
+    }
+    CHECK(ids == std::vector<std::wstring>{L"A.Fox", L"A.Fox.ESR", L"A.Box", L"A.Box.dev"});
+
+    CHECK(found_packages("").empty());
+    CHECK(found_packages("No package found.\n").empty());
+    CHECK(found_packages("----\n----\n").empty());
+    CHECK(found_packages("Name Id\n-------\n\xF0\x9F").empty());
+}
+
+TEST_CASE("settings: what winget's exit code means") {
+    CHECK(install_result(0) == Install::done);
+    CHECK(install_result(3010) == Install::restart);
+    CHECK(install_result(0x8A150109) == Install::restart);
+    CHECK(install_result(0x8A15002B) == Install::already);
+    CHECK(install_result(0x8A15010C) == Install::cancelled);
+    CHECK(install_result(0x800704C7) == Install::cancelled); // No to the question for administrator rights
+    CHECK(install_result(0x8A15010A) == Install::failed); // a restart is needed before it can be installed
+    CHECK(install_result(1) == Install::failed);
+    CHECK(page_for(L"addapps") == Page::add);
+}
+
+TEST_CASE("settings: a list that grows keeps its rows under the pointer and the keyboard") {
+    const auto row = [](std::wstring label, std::wstring value) { return Row{RowKind::action, std::move(label), std::move(value), false, true, 1}; };
+    const std::vector<Row> before = {row(L"b", L"1"), row(L"d", L"1"), row(L"d", L"2"), row(L"f", L"1")};
+    const std::vector<Row> after = {row(L"a", L"1"), row(L"b", L"1"), row(L"c", L"1"), row(L"d", L"1"), row(L"d", L"2")};
+    CHECK(row_again(before, 0, after) == 1U);
+    CHECK(row_again(before, 1, after) == 3U);
+    CHECK(row_again(before, 2, after) == 4U); // the other version
+    CHECK_FALSE(row_again(before, 3, after));
+    CHECK_FALSE(row_again(before, 9, after));
+    CHECK(row_again(before, 1, before) == 1U);
+
+    CHECK(scroll_again(before, 0, after) == 0); // at the top it stays at the top
+    CHECK(scroll_again(before, row_top(before, 1) + 5, after) == row_top(after, 3) + 5);
+    CHECK(scroll_again(before, row_top(before, 1) + 5, before) == row_top(before, 1) + 5);
+    CHECK(scroll_again(before, row_top(before, 3) + 5, after) == row_top(before, 3) + 5); // its row is gone, and all after it
+    CHECK(scroll_again({}, 50, after) == 50);
+
+    // two versions of a program, as the Windows 11 styles hold them: the details are the hint, the header counts
+    const auto head = [](std::wstring label) { return Row{RowKind::header, std::move(label)}; };
+    const auto app = [&](std::wstring label, std::wstring hint) {
+        Row one = row(std::move(label), L"");
+        one.hint = std::move(hint);
+        return one;
+    };
+    const std::vector<Row> few = {head(L"Programs: 2"), app(L"A", L"1"), app(L"A", L"2")};
+    const std::vector<Row> more = {head(L"Programs: 3"), app(L"0", L"1"), app(L"A", L"1"), app(L"A", L"2")};
+    CHECK(row_again(few, 1, more) == 2U);
+    CHECK(row_again(few, 2, more) == 3U);
+    CHECK(row_again(more, 3, few) == 2U);
+    CHECK_FALSE(row_again(few, 2, std::vector<Row>{head(L"Programs: 3"), app(L"A", L"3"), app(L"A", L"4"), app(L"B", L"2")})); // cannot be told
+
+    // the Sound page: output and input have rows of the same names
+    const auto slider = [](std::wstring label) { return Row{RowKind::slider, std::move(label), L"", false, true, 1}; };
+    const std::vector<Row> in = {head(L"Output"), {RowKind::info, L"No device"}, head(L"Input"), slider(L"Volume")};
+    const std::vector<Row> both = {head(L"Output"), slider(L"Volume"), head(L"Input"), slider(L"Volume")};
+    const std::vector<Row> out = {head(L"Output"), slider(L"Volume"), head(L"Input"), {RowKind::info, L"No device"}};
+    CHECK(row_again(in, 3, both) == 3U);
+    CHECK(row_again(both, 1, both) == 1U);
+    CHECK_FALSE(row_again(both, 1, in));
+    CHECK_FALSE(row_again(in, 3, out));
 }
