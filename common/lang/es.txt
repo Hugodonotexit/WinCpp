@@ -921,7 +921,6 @@ fm_m_unzip = Extraer en una carpeta
 fm_undo_nothing = No hay nada que deshacer.
 fm_undo_deleted = Lo último que se hizo fue eliminar. Los archivos eliminados esperan en la Papelera de reciclaje: restáurelos desde allí.
 fm_zip_busy = Aún se está trabajando en otro archivo comprimido.
-fm_zip_failed = No se pudo crear ni extraer el archivo comprimido (tar terminó con el código {0}).
 tm_suspect = Conviene mirar
 tm_col_network = Red
 tm_col_level = Nivel
@@ -1670,3 +1669,12 @@ set_store_removing = Desinstalando…
 
 # settings: changing a program
 set_app_change_ask = ¿Cambiar «{0}»? Se abre su propio instalador.
+
+# files: how far an archive is
+fm_zip_packing = Comprimiendo en {0}
+fm_zip_unpacking = Extrayendo {0}
+fm_zip_counting = Revisando los archivos…
+fm_zip_so_far = {0} de {1}
+fm_zip_left_s = Quedan unos {0} s
+fm_zip_left_m = Quedan unos {0} min
+fm_zip_stopping = Deteniendo…

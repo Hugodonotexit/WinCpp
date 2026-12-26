@@ -105,46 +105,105 @@ wil::com_ptr<IDataObject> data_of(std::span<const std::wstring> paths) {
     return data;
 }
 
-/// Hands every drop on to the drop target the shell has for the folder shown.
+/// The files a data object holds; none for what a program would only make when it is dropped.
+std::vector<std::wstring> files_in(IDataObject* data) {
+    std::vector<std::wstring> out;
+    FORMATETC format = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM medium = {};
+    if (data == nullptr || FAILED(data->GetData(&format, &medium))) {
+        return out;
+    }
+    const auto free_medium = wil::scope_exit([&medium] { ReleaseStgMedium(&medium); });
+    const auto drop = static_cast<HDROP>(medium.hGlobal);
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    for (UINT i = 0; i < count; ++i) {
+        std::wstring path(DragQueryFileW(drop, i, nullptr, 0) + std::size_t{1}, L'\0');
+        path.resize(DragQueryFileW(drop, i, path.data(), static_cast<UINT>(path.size())));
+        out.push_back(std::move(path));
+    }
+    return out;
+}
+
+/// Hands every drop on to the drop target the shell has for the folder under the pointer.
 class FolderDrop : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDropTarget> {
   public:
-    explicit FolderDrop(std::function<std::wstring()> folder) : folder_(std::move(folder)) {}
+    explicit FolderDrop(DropSite site) : site_(std::move(site)) {}
 
     IFACEMETHODIMP DragEnter(IDataObject* data, DWORD keys, POINTL at, DWORD* effect) override {
+        data_ = data;
+        folder_.clear();
         inner_.reset();
-        const std::wstring folder = folder_();
-        wil::com_ptr<IShellItem> item;
-        if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(&item))) &&
-            SUCCEEDED(item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&inner_)))) {
-            return inner_->DragEnter(data, keys, at, effect);
-        }
-        inner_.reset();
-        *effect = DROPEFFECT_NONE;
-        return S_OK;
+        return follow(keys, at, effect);
     }
-    IFACEMETHODIMP DragOver(DWORD keys, POINTL at, DWORD* effect) override {
-        if (inner_) {
-            return inner_->DragOver(keys, at, effect);
-        }
-        *effect = DROPEFFECT_NONE;
-        return S_OK;
-    }
+    IFACEMETHODIMP DragOver(DWORD keys, POINTL at, DWORD* effect) override { return follow(keys, at, effect); }
     IFACEMETHODIMP DragLeave() override {
-        const wil::com_ptr<IDropTarget> inner = std::move(inner_);
-        return inner ? inner->DragLeave() : S_OK;
+        leave();
+        data_.reset();
+        site_.left();
+        return S_OK;
     }
     IFACEMETHODIMP Drop(IDataObject* data, DWORD keys, POINTL at, DWORD* effect) override {
-        const wil::com_ptr<IDropTarget> inner = std::move(inner_);
-        if (inner) {
-            return inner->Drop(data, keys, at, effect);
+        const DWORD buttons = keys_; // none is down any more: the last move says which it was
+        DWORD last = *effect;
+        if (at.x != at_.x || at.y != at_.y) { // else it goes where the mark was: asking again could scroll
+            follow(keys_, at, &last);
         }
-        *effect = DROPEFFECT_NONE;
-        return S_OK;
+        const wil::com_ptr<IDropTarget> inner = std::move(inner_);
+        const std::wstring folder = std::move(folder_);
+        folder_.clear();
+        data_.reset();
+        site_.left();
+        if (!inner) {
+            *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        const std::vector<std::wstring> paths = files_in(data);
+        // with Ctrl it is a copy beside the first, with Alt a shortcut, and the right button asks
+        const bool stays = (keys & (MK_CONTROL | kAltKey)) == 0 && (buttons & MK_RBUTTON) == 0 && drop_stays(paths, folder);
+        site_.dropped(paths, folder, {at.x, at.y}, stays);
+        if (stays) {
+            *effect = DROPEFFECT_NONE;
+            return inner->DragLeave();
+        }
+        return inner->Drop(data, keys, at, effect);
     }
 
   private:
-    std::function<std::wstring()> folder_;
+    HRESULT follow(DWORD keys, POINTL at, DWORD* effect) {
+        keys_ = keys;
+        at_ = at;
+        std::wstring folder = site_.folder({at.x, at.y});
+        if (folder == folder_ && inner_) {
+            return inner_->DragOver(keys, at, effect);
+        }
+        if (folder != folder_) {
+            leave();
+            folder_ = std::move(folder);
+            wil::com_ptr<IShellItem> item;
+            if (!folder_.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder_.c_str(), nullptr, IID_PPV_ARGS(&item))) &&
+                SUCCEEDED(item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&inner_)))) {
+                return inner_->DragEnter(data_.get(), keys, at, effect);
+            }
+            inner_.reset();
+        }
+        *effect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+    void leave() {
+        if (const wil::com_ptr<IDropTarget> inner = std::move(inner_)) {
+            inner->DragLeave();
+        }
+        inner_.reset();
+        folder_.clear();
+    }
+
+    static constexpr DWORD kAltKey = 0x20; // of the OLE headers of old
+    DropSite site_;
+    wil::com_ptr<IDataObject> data_;
+    std::wstring folder_; // inner_ is the target of this one
     wil::com_ptr<IDropTarget> inner_;
+    DWORD keys_ = 0; // of the last move, and where it was
+    POINTL at_ = {};
 };
 
 } // namespace
@@ -301,8 +360,8 @@ void drag(HWND owner, std::span<const std::wstring> paths) {
     }
 }
 
-void accept_drops(HWND window, std::function<std::wstring()> folder) {
-    const auto target = Microsoft::WRL::Make<FolderDrop>(std::move(folder));
+void accept_drops(HWND window, DropSite site) {
+    const auto target = Microsoft::WRL::Make<FolderDrop>(std::move(site));
     if (target) {
         RegisterDragDrop(window, target.Get()); // the window keeps it alive until refuse_drops
     }
@@ -532,7 +591,7 @@ void new_shortcut(HWND owner, const std::wstring& folder, const std::wstring& na
 
 } // namespace
 
-std::optional<std::wstring> make_new(HWND owner, const std::wstring& folder, const NewKind& kind) {
+std::optional<std::wstring> make_new(HWND owner, const std::wstring& folder, const NewKind& kind, bool ask) {
     if (folder.empty()) {
         return std::nullopt;
     }
@@ -544,7 +603,7 @@ std::optional<std::wstring> make_new(HWND owner, const std::wstring& folder, con
         new_shortcut(owner, folder, free_name(wanted, taken));
         return std::nullopt;
     }
-    auto name = ui::prompt(owner, is_folder ? t(Text::fm_m_new_folder) : std::wstring_view(kind.label), free_name(wanted, taken));
+    auto name = ask ? ui::prompt(owner, is_folder ? t(Text::fm_m_new_folder) : std::wstring_view(kind.label), free_name(wanted, taken)) : std::optional(free_name(wanted, taken));
     if (!name) {
         return std::nullopt;
     }
@@ -568,6 +627,30 @@ std::optional<std::wstring> make_new(HWND owner, const std::wstring& folder, con
         ui::info(owner, io_error(join(folder, *name), static_cast<unsigned long>(hr)).message);
     }
     return std::nullopt;
+}
+
+LetFinish::LetFinish() {
+    if (SUCCEEDED(SHCreateThreadRef(&count_, &ours_))) {
+        SHSetThreadRef(ours_);
+        SHSetInstanceExplorer(ours_);
+    }
+}
+
+LetFinish::~LetFinish() {
+    if (ours_ == nullptr) {
+        return;
+    }
+    SHSetThreadRef(nullptr);
+    SHSetInstanceExplorer(nullptr);
+    ours_->Release();
+    while (InterlockedCompareExchange(&count_, 0, 0) > 0) {
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT);
+        MSG m{};
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
 }
 
 void open_terminal(HWND owner, const std::wstring& folder) {

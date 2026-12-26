@@ -295,6 +295,44 @@ Places after_drop(const std::vector<Icon>& icons, const std::vector<Place>& wher
     return out;
 }
 
+Places after_arrival(const std::vector<Icon>& icons, const Places& stood, std::span<const std::size_t> arrived, Place at, std::span<const Grid> grids) {
+    Places out;
+    std::set<Place> taken;
+    for (std::size_t i = 0; i < icons.size(); ++i) {
+        const auto place = stood.find(place_key(icons[i].path));
+        if (place != stood.end() && std::find(arrived.begin(), arrived.end(), i) == arrived.end()) {
+            out.insert(*place);
+            taken.insert(place->second);
+        }
+    }
+    if (at.screen < 0 || static_cast<std::size_t>(at.screen) >= grids.size()) {
+        return out;
+    }
+    const Grid& grid = grids[static_cast<std::size_t>(at.screen)];
+    const int cells = grid.rows * grid.columns;
+    int next = std::clamp(at.cell.column, 0, grid.columns - 1) * grid.rows + std::clamp(at.cell.row, 0, grid.rows - 1), left = cells;
+    for (const std::size_t i : arrived) {
+        for (; left > 0 && i < icons.size(); --left) {
+            const Place place{at.screen, {next / grid.rows, next % grid.rows}};
+            next = (next + 1) % cells; // past the last column it goes on in the first
+            if (taken.insert(place).second) {
+                out[place_key(icons[i].path)] = place;
+                --left;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+void rename_place(Layouts& layouts, std::wstring_view from, std::wstring_view to) {
+    for (auto& [screens, places] : layouts) {
+        if (auto one = places.extract(place_key(from)); !one.empty()) {
+            places[place_key(to)] = one.mapped();
+        }
+    }
+}
+
 int moved(const std::vector<Place>& where, int selected, Move move, int screen) noexcept {
     const bool has = selected >= 0 && static_cast<std::size_t>(selected) < where.size();
     if (has) {

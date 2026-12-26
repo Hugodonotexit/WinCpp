@@ -2,9 +2,9 @@
 // at the left the places every user has, the folders the user pinned, the drives with their free space, and the tree;
 // open, cut, copy, paste, rename, delete into the Recycle Bin and properties, all through the shell's own file
 // operation. A folder is read on a worker thread and read again when something in it changes. Six views, one list
-// control: the icon views draw their own cells, with the pictures from pictures.cpp.
-// shortcut: the view, the order and the columns are the same for every folder; icons by file type (an .exe shows the generic program icon),
-// and no drag and drop yet.
+// control: the icon views draw their own cells, with the pictures from pictures.cpp. Files are dragged to and from the
+// list, the folders in it, the side panel, the tree and the tiles of "This PC"; what arrives is selected.
+// shortcut: the view, the order and the columns are the same for every folder; icons by file type (an .exe shows the generic program icon).
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -46,6 +47,7 @@
 #include "bin.h"
 #include "filecore.h"
 #include "fileops.h"
+#include "packbox.h"
 #include "pictures.h"
 #include "zipfile.h"
 
@@ -61,9 +63,10 @@ constexpr UINT kSide = WM_APP + 3;    // from the side worker: answers wait in g
 constexpr UINT kPlaces = WM_APP + 5;  // from the thread that reads the known folders: they wait in g.early
 constexpr UINT kPictures = WM_APP + 6; // from the thread that makes the pictures of the icon views
 constexpr UINT kChanged = WM_APP + 2; // from the watcher: wParam is the number of the folder it watches
+constexpr UINT kNamed = WM_APP + 7;   // the box for a name lost the focus: lParam is that box
 constexpr UINT_PTR kChangeTimer = 1;
 constexpr UINT_PTR kLateTimer = 2; // once, after the window was drawn: what nobody needs before that
-constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId = 5, kListId = 6, kStatusId = 7, kTreeId = 8, kMoreId = 9, kPlacesId = 10, kHomeId = 11, kPlusId = 2999, kFirstTabId = 3000;
+constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId = 5, kListId = 6, kStatusId = 7, kTreeId = 8, kMoreId = 9, kPlacesId = 10, kHomeId = 11, kNamingId = 12, kPlusId = 2999, kFirstTabId = 3000;
 enum Command : UINT {
     kNewFolder = 1001, kNewWindow, kClose, kCut, kCopy, kPaste, kSelectAll, kRename, kDelete, kDeleteForGood, kHidden, kRefresh, kBack, kForward, kUp, kThisPc, kHome,
     kOpen, kCopyPath, kProperties, kNewTab, kCloseTab, kNextTab, kOpenWith, kUndo, kZip, kUnzip, kPin, kRestore, kEmptyBin,
@@ -178,7 +181,14 @@ struct State {
     std::vector<std::size_t> rows;  // list row -> entry
     std::wstring shown;             // the folder the entries belong to; empty: "This PC"; kBinPlace: the Recycle Bin
     std::vector<fm::bin::Item> bin; // what lies in the Recycle Bin, while it is shown
-    std::wstring select;            // started with a file's path: its name, selected once its folder shows
+    std::vector<std::wstring> select; // selected and scrolled to once the folder is read: the file the window was started for, a new one
+    bool name_next = false;           // and the first of them gets its name typed right away
+    struct {                          // files on their way into the folder shown, dropped there
+        std::wstring folder;
+        std::vector<std::wstring> names, arrived;
+        ULONGLONG since = 0;
+    } awaited;
+    int drop_row = -1; // the folder of the list under files that are dragged
     std::wstring pick;              // started with --pick: the file the picked program's path is written into
     fm::SortBy sort_by = fm::SortBy::name;
     bool descending = false, show_hidden = false, extensions = true;
@@ -554,6 +564,7 @@ void show_status() {
 
 /// Sorts and filters what is loaded and shows it; the rows named in `keep` stay selected.
 void end_box();
+void follow_name();
 
 void show_rows(const std::vector<std::wstring>& keep) {
     end_box(); // the rows it chose from get other numbers
@@ -578,6 +589,7 @@ void show_rows(const std::vector<std::wstring>& keep) {
     show_sort(g.list, sorted != g.columns.end() ? static_cast<int>(sorted - g.columns.begin()) : -1, g.descending);
     InvalidateRect(g.list, nullptr, FALSE);
     show_status();
+    follow_name();
 }
 
 // ---- going places ----
@@ -1227,6 +1239,8 @@ LRESULT find_row(const NMLVFINDITEMW& ask_for) {
     return found ? static_cast<LRESULT>(*found) : -1;
 }
 
+void begin_naming(int row);
+
 void take_folder(unsigned number) {
     std::optional<Folder> folder;
     {
@@ -1266,9 +1280,23 @@ void take_folder(unsigned number) {
             g.watcher = std::jthread(watch, folder->path, number);
         }
     }
+    bool point = !same; // the rows go to what is selected
+    if (auto& awaited = g.awaited; same && !awaited.names.empty() && fm::same_folder(awaited.folder, g.shown)) {
+        // what a drop puts here comes one after the other; once the user picks something else, that stays picked
+        const ULONGLONG waited = GetTickCount64() - awaited.since;
+        const std::vector<std::wstring> fresh = fm::arrivals(g.entries, folder->entries, awaited.names, waited < 3000); // a copy may get another name
+        if (waited > 600'000 || (!awaited.arrived.empty() && std::set(keep.begin(), keep.end()) != std::set(awaited.arrived.begin(), awaited.arrived.end()))) {
+            awaited = {};
+        } else if (!fresh.empty()) {
+            awaited.arrived.insert(awaited.arrived.end(), fresh.begin(), fresh.end());
+            keep = awaited.arrived;
+            point = true;
+        }
+    }
+    const bool naming = std::exchange(g.name_next, false) && g.select.size() == 1;
     if (!g.select.empty()) {
-        keep = {std::move(g.select)};
-        g.select.clear();
+        keep = std::exchange(g.select, {});
+        point = true;
     }
     const bool other_kind = is_bin(g.shown) != is_bin(folder->path);
     g.shown = std::move(folder->path);
@@ -1280,10 +1308,15 @@ void take_folder(unsigned number) {
         layout(); // the bar of commands has other buttons
     }
     show_rows(keep);
-    if (!same) {
-        const int chosen = ListView_GetNextItem(g.list, -1, LVNI_SELECTED); // the file the window was started for
+    const int chosen = ListView_GetNextItem(g.list, -1, LVNI_SELECTED);
+    if (point && (chosen >= 0 || !same)) {
         ListView_EnsureVisible(g.list, std::max(chosen, 0), FALSE);
+    }
+    if (!same) {
+        g.awaited = {};
         follow_tree();
+    } else if (naming && chosen >= 0 && GetFocus() == g.list) { // not while the user types somewhere else
+        begin_naming(chosen);
     }
     InvalidateRect(g.places, nullptr, FALSE); // the mark of where the window is
     ask_disks();                              // and what a copy or a delete left free
@@ -1945,24 +1978,38 @@ void undo() {
     reload();
 }
 
+/// Once the folder is read again, these are selected and the list goes to them; `name_it`: and the name of the one
+/// new thing is typed where it stands. Nothing when the window has gone to another folder meanwhile.
+void show_new(const std::wstring& folder, std::vector<std::wstring> names, bool name_it) {
+    if (in_folder_now() && fm::same_folder(folder, g.shown) && fm::same_folder(g.tabs[g.tab].current(), g.shown)) {
+        g.select = std::move(names);
+        g.name_next = name_it;
+    }
+    reload();
+}
+
 /// One archive packed or unpacked, as the worker hands it back.
 struct Packed {
     DWORD code = 0;
+    std::wstring about; // the archive, for a message
     std::vector<fm::Done> step;
 };
 bool g_packing = false;
 
 /// Runs the work on a thread of its own: a big archive takes minutes, and the window stays usable meanwhile.
 /// `work` gives 0 or an error code; `made` is what it leaves behind, for undo.
-void pack(std::function<DWORD()> work, std::wstring made, fm::Done::Kind kind) {
+void pack(std::function<DWORD(fm::zip::Progress&)> work, std::wstring heading, std::wstring archive, std::wstring made, fm::Done::Kind kind) {
     if (g_packing) {
         info(g.main, t(Text::fm_zip_busy));
         return;
     }
     g_packing = true;
-    std::thread([main = g.main, work = std::move(work), made = std::move(made), kind]() mutable {
+    const auto progress = std::make_shared<fm::zip::Progress>();
+    fm::packbox::open(std::move(heading), progress);
+    std::thread([main = g.main, work = std::move(work), progress, archive = std::move(archive), made = std::move(made), kind]() mutable {
         auto result = std::make_unique<Packed>();
-        result->code = work();
+        result->code = work(*progress);
+        result->about = std::move(archive);
         result->step.push_back({kind, {}, std::move(made)});
         if (PostMessageW(main, kPacked, 0, reinterpret_cast<LPARAM>(result.get()))) {
             (void)result.release(); // the window deletes it
@@ -1992,12 +2039,16 @@ void zip_selected() {
     const std::wstring name = fm::free_name(fm::zip_stem(names, g.shown) + L".zip", [](const std::wstring& candidate) { return exists(fm::join(g.shown, candidate)); });
     const std::wstring zip = fm::join(g.shown, name);
     // our own writer: it packs the files on every core at once
-    pack([folder = g.shown, names, zip] { return fm::zip::pack(folder, names, zip); }, zip, fm::Done::Kind::copied);
+    pack([folder = g.shown, names, zip](fm::zip::Progress& progress) { return fm::zip::pack(folder, names, zip, &progress); }, tf<Text::fm_zip_packing>(name), zip, zip, fm::Done::Kind::copied);
 }
 
 void unzip_selected() {
     const std::vector<std::wstring> names = selected_names();
     if (names.size() != 1 || !in_folder_now()) {
+        return;
+    }
+    if (g_packing) { // before a folder is made for it
+        info(g.main, t(Text::fm_zip_busy));
         return;
     }
     // into a folder of its own, named after the archive: its files never land among those already here
@@ -2007,27 +2058,140 @@ void unzip_selected() {
         os_error(g.main, into, GetLastError());
         return;
     }
-    pack([zip = fm::join(g.shown, names.front()), into] { return fm::zip::unpack(zip, into); }, into, fm::Done::Kind::made);
+    const std::wstring zip = fm::join(g.shown, names.front());
+    pack([zip, into](fm::zip::Progress& progress) { return fm::zip::unpack(zip, into, &progress); }, tf<Text::fm_zip_unpacking>(names.front()), zip, into, fm::Done::Kind::made);
 }
 
-void rename_selected() {
-    const std::vector<std::size_t> picked = selected_rows();
-    const fm::Entry* entry = picked.size() == 1 ? entry_at(picked[0]) : nullptr;
-    if (entry == nullptr || !in_folder_now()) {
+RECT rows_area();
+
+// A name is typed where the file stands: an edit box over it, for Rename and for what was just made. The virtual
+// list has one of its own, but not where we draw the names.
+struct {
+    HWND edit = nullptr;
+    std::wstring folder, name; // of the file
+} g_naming;
+
+/// Where the box goes: over the row's name, as wide as what is typed in it.
+RECT name_place(int row) {
+    const wil::unique_hdc_window dc(GetDC(g.list));
+    const auto font = wil::SelectObject(dc.get(), ui_font());
+    const int high = line_height() + px(4), wide = text_width(dc.get(), text(g_naming.edit)) + px(28);
+    const RECT mark = mark_place(row), area = rows_area();
+    RECT out = {};
+    if (icon_view()) {
+        const int middle = (mark.left + mark.right) / 2, across = std::clamp(wide, px(60), std::max(static_cast<int>(mark.right - mark.left), px(160)));
+        out = {middle - across / 2, mark.top + px(4) + px(fm::picture_size(g.view)), middle + (across + 1) / 2, 0};
+    } else {
+        RECT name = {};
+        int left = mark.left + px(8);
+        if (g.view == fm::View::details && ListView_GetItemRect(g.list, row, &name, LVIR_LABEL)) {
+            left = name.left + (is_fluent(current_style()) ? px(6) : 0) - px(3);
+        } else {
+            int w = 0, h = 0;
+            ImageList_GetIconSize(g.small_icons, &w, &h);
+            left += w + px(1);
+        }
+        out = {left, (mark.top + mark.bottom - high) / 2, left + std::max(wide, px(120)), 0};
+    }
+    out.right = std::min(out.right, area.right - px(4));
+    out.bottom = out.top + high;
+    return out;
+}
+
+/// Keeps the box on its file when the rows moved. It goes when the file is no longer there.
+void follow_name() {
+    if (g_naming.edit == nullptr) {
         return;
     }
-    const std::wstring old_name = entry->name;
-    const auto name = prompt(g.main, t(Text::fm_m_rename), old_name);
-    if (!name || *name == old_name) {
+    if (g.shown == g_naming.folder) {
+        for (std::size_t row = 0; row < g.rows.size(); ++row) {
+            if (g.entries[g.rows[row]].name == g_naming.name) {
+                RECT at = name_place(static_cast<int>(row));
+                const RECT area = rows_area();
+                const bool seen = at.top >= area.top - px(4) && at.bottom <= area.bottom + px(4);
+                MapWindowPoints(g.list, g.main, reinterpret_cast<POINT*>(&at), 2);
+                SetWindowPos(g_naming.edit, HWND_TOP, at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOACTIVATE | (seen ? SWP_SHOWWINDOW : 0U));
+                return;
+            }
+        }
+    }
+    const HWND edit = std::exchange(g_naming.edit, nullptr); // first: losing the focus must not rename anything
+    DestroyWindow(edit);
+}
+
+/// The box goes; with `keep` the file gets the name typed.
+void end_naming(bool keep) {
+    const HWND edit = std::exchange(g_naming.edit, nullptr);
+    if (edit == nullptr) {
         return;
     }
-    if (const auto problem = fm::name_problem(*name)) {
+    const bool focused = GetFocus() == edit;
+    std::wstring name = text(edit);
+    const std::wstring folder = g_naming.folder, old_name = g_naming.name;
+    DestroyWindow(edit);
+    if (focused) {
+        SetFocus(g.list);
+    }
+    name.erase(0, std::min(name.find_first_not_of(L' '), name.size()));
+    while (name.ends_with(L' ')) {
+        name.pop_back();
+    }
+    if (!keep || name.empty() || name == old_name) {
+        return;
+    }
+    if (const auto problem = fm::name_problem(name)) {
         info(g.main, t(*problem));
         return;
     }
-    if (fm::ops::rename(g.main, fm::join(g.shown, old_name), *name)) {
-        remember({{fm::Done::Kind::renamed, fm::join(g.shown, old_name), fm::join(g.shown, *name)}});
-        reload();
+    if (fm::ops::rename(g.main, fm::join(folder, old_name), name)) {
+        remember({{fm::Done::Kind::renamed, fm::join(folder, old_name), fm::join(folder, name)}});
+        show_new(folder, {name}, false);
+    }
+}
+
+LRESULT CALLBACK naming_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_KEYDOWN && (wp == VK_RETURN || wp == VK_ESCAPE)) {
+        end_naming(wp == VK_RETURN);
+        return 0;
+    }
+    if (msg == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB)) {
+        return 0; // no beep
+    }
+    if (msg == WM_KILLFOCUS && g_naming.edit == h) {
+        const LRESULT result = DefSubclassProc(h, msg, wp, lp);
+        PostMessageW(g.main, kNamed, 0, reinterpret_cast<LPARAM>(h)); // not from in here: a rename may ask something
+        return result;
+    }
+    if (msg == WM_MOUSEWHEEL) {
+        return SendMessageW(g.list, msg, wp, lp);
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
+void begin_naming(int row) {
+    end_naming(true);
+    const fm::Entry* entry = entry_at(static_cast<std::size_t>(row));
+    if (entry == nullptr || !in_folder_now()) {
+        return;
+    }
+    ListView_EnsureVisible(g.list, row, FALSE);
+    g_naming.folder = g.shown;
+    g_naming.name = entry->name;
+    g_naming.edit = ctl(g.main, L"EDIT", entry->name, WS_BORDER | WS_CLIPSIBLINGS | ES_AUTOHSCROLL, 0, kNamingId);
+    if (g_naming.edit == nullptr) {
+        return;
+    }
+    SendMessageW(g_naming.edit, EM_LIMITTEXT, 255, 0);
+    SetWindowSubclass(g_naming.edit, naming_proc, 1, 0);
+    follow_name();
+    const std::size_t stem = entry->folder ? entry->name.size() : fm::stem_of(entry->name).size(); // the ending is seldom meant
+    SetFocus(g_naming.edit);
+    SendMessageW(g_naming.edit, EM_SETSEL, 0, static_cast<LPARAM>(stem));
+}
+
+void rename_selected() {
+    if (const std::vector<std::size_t> picked = selected_rows(); picked.size() == 1 && in_folder_now()) {
+        begin_naming(static_cast<int>(picked[0]));
     }
 }
 
@@ -2035,9 +2199,10 @@ void make_new(const fm::NewKind& kind) {
     if (!in_folder_now()) {
         return;
     }
-    if (const auto made = fm::ops::make_new(g.main, g.shown, kind)) {
+    if (const auto made = fm::ops::make_new(g.main, g.shown, kind, false)) {
         remember({{fm::Done::Kind::made, {}, *made}});
-        reload();
+        SetFocus(g.list);
+        show_new(g.shown, {std::wstring(fm::leaf_of(*made))}, true);
     }
 }
 
@@ -2279,7 +2444,7 @@ void command(UINT id) {
         break;
     }
     case kClose:
-        DestroyWindow(g.main);
+        PostMessageW(g.main, WM_CLOSE, 0, 0);
         break;
     case kCut:
     case kCopy:
@@ -2292,15 +2457,17 @@ void command(UINT id) {
             std::vector<fm::ops::Pasted> arrived;
             const bool pasted = fm::ops::paste(g.main, g.shown, &arrived);
             std::vector<fm::Done> step;
+            std::vector<std::wstring> names;
             for (fm::ops::Pasted& one : arrived) {
                 // what lies inside a pasted folder comes and goes with it
                 if (const auto home = fm::parent_of(one.to); home && fm::same_folder(*home, g.shown)) {
+                    names.emplace_back(fm::leaf_of(one.to));
                     step.push_back({one.moved ? fm::Done::Kind::moved : fm::Done::Kind::copied, std::move(one.from), std::move(one.to)});
                 }
             }
             remember(std::move(step));
             if (pasted || !arrived.empty()) {
-                reload();
+                show_new(g.shown, std::move(names), false);
             }
         }
         break;
@@ -2758,6 +2925,18 @@ LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
     if (box_message(h, msg, wp, lp)) {
         return 0;
     }
+    if (msg == WM_PAINT && g.drop_row >= 0) { // a frame around the folder that would take the files
+        const LRESULT result = DefSubclassProc(h, msg, wp, lp);
+        const wil::unique_hdc_window dc(GetDC(h));
+        const RECT mark = mark_place(g.drop_row), area = rows_area();
+        IntersectClipRect(dc.get(), area.left, area.top, area.right, area.bottom);
+        const wil::unique_hpen pen(CreatePen(PS_INSIDEFRAME, px(2), palette().accent));
+        const auto old_pen = wil::SelectObject(dc.get(), pen.get());
+        const auto old_brush = wil::SelectObject(dc.get(), GetStockObject(NULL_BRUSH));
+        const int round = is_fluent(current_style()) ? px(8) : 0;
+        RoundRect(dc.get(), mark.left + px(4), mark.top, mark.right - px(4), mark.bottom, round, round);
+        return result;
+    }
     if (msg == WM_SYSKEYDOWN && (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_UP)) {
         command(wp == VK_LEFT ? kBack : wp == VK_RIGHT ? kForward : kUp);
         return 0;
@@ -2830,6 +3009,108 @@ LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
         return 0; // no beep, and no jump to a name, for the keys handled above
     }
     return DefSubclassProc(h, msg, wp, lp);
+}
+
+/// Marks the folder of the list that files are held over.
+void mark_drop(int row) {
+    if (row != g.drop_row) {
+        g.drop_row = row;
+        InvalidateRect(g.list, nullptr, FALSE);
+    }
+}
+
+/// Files are held near the top or the end of the rows: they scroll, a few steps a second.
+void scroll_under(POINT at) {
+    static ULONGLONG last = 0;
+    const RECT area = rows_area();
+    const int by = at.y >= area.top && at.y < area.top + px(24) ? -1 : at.y < area.bottom && at.y >= area.bottom - px(24) ? 1 : 0;
+    if (by == 0 || g.rows.empty() || g.view == fm::View::list || GetTickCount64() - last < 90) {
+        return;
+    }
+    last = GetTickCount64();
+    const RECT row = mark_place(0);
+    ListView_Scroll(g.list, 0, by * (g.view == fm::View::details ? std::max(static_cast<int>(row.bottom - row.top), 1) : px(24)));
+}
+
+std::wstring list_target(POINT at) {
+    if (!in_folder_now()) {
+        return {};
+    }
+    ScreenToClient(g.list, &at);
+    scroll_under(at);
+    LVHITTESTINFO hit = {};
+    hit.pt = at;
+    const int row = ListView_HitTest(g.list, &hit);
+    const fm::Entry* entry = row >= 0 ? entry_at(static_cast<std::size_t>(row)) : nullptr;
+    const bool into = entry != nullptr && entry->folder && on_name(row, at);
+    mark_drop(into ? row : -1);
+    return into ? fm::join(g.shown, entry->name) : g.shown;
+}
+
+std::wstring side_target(POINT at) {
+    ScreenToClient(g.places, &at);
+    auto row = side_row_at(at.y);
+    std::wstring folder;
+    if (row) {
+        const SideRow& one = g.side_rows[*row];
+        folder = one.kind == SideRow::Kind::bin ? std::wstring(fm::ops::kBinTarget) : one.kind == SideRow::Kind::place || one.kind == SideRow::Kind::disk ? one.path : std::wstring();
+    }
+    if (folder.empty()) {
+        row.reset();
+    }
+    if (row != g.side_hot) {
+        g.side_hot = row;
+        InvalidateRect(g.places, nullptr, FALSE);
+    }
+    return folder;
+}
+
+std::wstring tree_target(POINT at) {
+    TVHITTESTINFO hit = {};
+    hit.pt = at;
+    ScreenToClient(g.tree, &hit.pt);
+    const HTREEITEM item = TreeView_HitTest(g.tree, &hit);
+    const Node* node = item != nullptr && (hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT)) != 0 ? node_of(item) : nullptr;
+    const std::wstring folder = node != nullptr ? node->path : std::wstring();
+    TreeView_SelectDropTarget(g.tree, folder.empty() ? nullptr : item);
+    return folder;
+}
+
+std::wstring home_target(POINT at) {
+    ScreenToClient(g.home, &at);
+    const std::vector<HomeTile> tiles = home_tiles(static_cast<int>(client(g.home).cx));
+    const auto hot = home_tile_at(tiles, at);
+    if (hot != g.home_hot) {
+        g.home_hot = hot;
+        InvalidateRect(g.home, nullptr, FALSE);
+    }
+    return hot ? tiles[*hot].path : std::wstring();
+}
+
+void take_drops() {
+    // what lands in the folder shown is selected when it is there: the shell copies on a thread of its own
+    const auto dropped = [](std::span<const std::wstring> paths, const std::wstring& folder, POINT, bool stays) {
+        if (!stays && in_folder_now() && fm::same_folder(folder, g.shown)) {
+            g.awaited = {g.shown, {}, {}, GetTickCount64()};
+            for (const std::wstring& path : paths) {
+                g.awaited.names.emplace_back(fm::leaf_of(path));
+            }
+        }
+    };
+    fm::ops::accept_drops(g.list, {list_target, [] { mark_drop(-1); }, dropped});
+    fm::ops::accept_drops(g.places, {side_target,
+                                        [] {
+                                            g.side_hot.reset();
+                                            InvalidateRect(g.places, nullptr, FALSE);
+                                        },
+                                        dropped});
+    fm::ops::accept_drops(g.tree, {tree_target, [] { TreeView_SelectDropTarget(g.tree, nullptr); }, dropped});
+    fm::ops::accept_drops(g.home, {home_target,
+                                      [] {
+                                          g.home_hot.reset();
+                                          InvalidateRect(g.home, nullptr, FALSE);
+                                      },
+                                      dropped});
 }
 
 /// Enter in the address box goes there, Esc puts the current place back; Esc in the filter clears it.
@@ -2931,8 +3212,9 @@ void create(HWND h) {
     SendMessageW(g.filter, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::fm_filter).data()));
     const Column columns[] = {{std::wstring(t(Text::fm_col_name)), kColumnWidths[0]}};
     g.list = virtual_list(h, kListId, columns);
-    // the system's icon list is shared by every program: the list must not destroy it
-    SetWindowLongPtrW(g.list, GWL_STYLE, (GetWindowLongPtrW(g.list, GWL_STYLE) | LVS_SHAREIMAGELISTS) & ~static_cast<LONG_PTR>(LVS_SINGLESEL));
+    // the system's icon list is shared by every program: the list must not destroy it. And it must not paint over the
+    // box a name is typed in
+    SetWindowLongPtrW(g.list, GWL_STYLE, (GetWindowLongPtrW(g.list, GWL_STYLE) | LVS_SHAREIMAGELISTS | WS_CLIPSIBLINGS) & ~static_cast<LONG_PTR>(LVS_SINGLESEL));
     SHFILEINFOW info = {};
     const auto system_icons = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L"C:\\", FILE_ATTRIBUTE_DIRECTORY, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES));
     g.small_icons = system_icons;
@@ -3030,6 +3312,9 @@ LRESULT notify(const NMHDR* n) {
     }
     if (g.view != fm::View::details && (n->code == LVN_ITEMCHANGED || n->code == LVN_ODSTATECHANGED || n->code == LVN_ENDSCROLL || n->code == NM_SETFOCUS || n->code == NM_KILLFOCUS)) {
         InvalidateRect(g.list, nullptr, FALSE); // a mark is larger than what the list redraws
+    }
+    if (n->code == LVN_ENDSCROLL) {
+        follow_name();
     }
     if (n->code == LVN_GETDISPINFOW) {
         auto* info = reinterpret_cast<NMLVDISPINFOW*>(const_cast<NMHDR*>(n));
@@ -3177,6 +3462,10 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (HIWORD(wp) == EN_CHANGE) {
                 show_rows({});
             }
+        } else if (LOWORD(wp) == kNamingId) {
+            if (HIWORD(wp) == EN_CHANGE) {
+                follow_name(); // as wide as what is typed
+            }
         } else if (LOWORD(wp) != kAddressId) {
             if (lp != 0 && LOWORD(wp) != kMoreId) {
                 SetFocus(g.list); // a button keeps no focus: the keys go on working on the files
@@ -3187,14 +3476,44 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case kPacked: {
         const std::unique_ptr<Packed> result(reinterpret_cast<Packed*>(lp));
         g_packing = false;
-        if (result->code != 0) {
-            info(h, tf<Text::fm_zip_failed>(result->code));
-        } else {
+        const bool looked = fm::packbox::close();
+        const bool closing = !IsWindowVisible(h);
+        const fm::Done step = result->step.front();
+        const bool there = exists(step.to); // unpacked in part, when it was stopped or failed
+        if (there) {
             remember(result->step);
         }
-        reload();
+        if (result->code != 0 && result->code != ERROR_CANCELLED) {
+            os_error(closing ? nullptr : h, result->about, result->code);
+        }
+        if (closing) { // the user closed the window before: it only waited for this
+            DestroyWindow(h);
+            return 0;
+        }
+        if (looked) {
+            SetForegroundWindow(h);
+            SetFocus(g.list);
+        }
+        if (there) {
+            show_new(fm::parent_of(step.to).value_or(std::wstring()), {std::wstring(fm::leaf_of(step.to))}, result->code == 0);
+        } else {
+            reload();
+        }
         return 0;
     }
+    case WM_CLOSE:
+        if (g_packing) { // an archive cut off half way would be no use to anyone
+            ShowWindow(h, SW_HIDE);
+            fm::packbox::show_now();
+            return 0;
+        }
+        DestroyWindow(h);
+        return 0;
+    case kNamed:
+        if (g_naming.edit != nullptr && g_naming.edit == reinterpret_cast<HWND>(lp) && GetFocus() != g_naming.edit) {
+            end_naming(true);
+        }
+        return 0;
     case kSide:
         take_side();
         return 0;
@@ -3233,12 +3552,13 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == kLateTimer) {
             KillTimer(h, kLateTimer);
             input_method(true);
-            // "This PC" and the Recycle Bin have no folder: nothing can be dropped there
-            fm::ops::accept_drops(g.list, [] { return in_folder_now() ? g.shown : std::wstring(); });
+            take_drops();
         }
         return 0;
     case WM_DESTROY:
-        fm::ops::refuse_drops(g.list);
+        for (const HWND window : {g.list, g.places, g.tree, g.home}) {
+            fm::ops::refuse_drops(window);
+        }
         if (g.menu != nullptr && GetMenu(h) != g.menu) {
             DestroyMenu(g.menu); // the one in the window goes with it
         }
@@ -3307,7 +3627,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         const DWORD attributes = GetFileAttributesW(start->c_str());
         const auto parent = fm::parent_of(*start);
         if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && parent) {
-            g.select = fm::leaf_of(*start);
+            g.select = {std::wstring(fm::leaf_of(*start))};
             g.tabs[g.tab] = fm::History(*parent);
         } else {
             g.tabs[g.tab] = fm::History(*start);
@@ -3319,7 +3639,11 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     SetTimer(main, kLateTimer, USER_TIMER_MINIMUM, nullptr); // timers come after the drawing
     const Key keys[] = {{false, VK_F5, kRefresh}, {true, L'T', kNewTab}, {true, L'W', kCloseTab}, {true, VK_TAB, kNextTab},
         {false, VK_LEFT, kBack, true}, {false, VK_RIGHT, kForward, true}, {false, VK_UP, kUp, true}};
-    const int code = run(main, keys);
+    int code = 0;
+    {
+        const fm::ops::LetFinish copies; // closed while dropped files are still copied: they arrive all the same
+        code = run(main, keys);
+    }
     g.reader = {};
     g.side = {};
     fm::pictures::stop();

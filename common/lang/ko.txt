@@ -921,7 +921,6 @@ fm_m_unzip = 폴더에 압축 풀기
 fm_undo_nothing = 실행 취소할 것이 없습니다.
 fm_undo_deleted = 마지막 작업은 삭제였습니다. 삭제한 파일은 휴지통에 있습니다. 거기서 복원하세요.
 fm_zip_busy = 다른 압축 파일을 아직 처리하는 중입니다.
-fm_zip_failed = 압축 파일을 만들거나 풀 수 없습니다(tar가 코드 {0}(으)로 끝남).
 tm_suspect = 확인해 볼 만함
 tm_col_network = 네트워크
 tm_col_level = 수준
@@ -1670,3 +1669,12 @@ set_store_removing = 제거 중…
 
 # settings: changing a program
 set_app_change_ask = '{0}'을(를) 변경할까요? 해당 프로그램의 설치 관리자가 열립니다.
+
+# files: how far an archive is
+fm_zip_packing = {0}(으)로 압축하는 중
+fm_zip_unpacking = {0} 압축을 푸는 중
+fm_zip_counting = 파일을 확인하는 중…
+fm_zip_so_far = {0} / {1}
+fm_zip_left_s = 약 {0}초 남음
+fm_zip_left_m = 약 {0}분 남음
+fm_zip_stopping = 중지하는 중…

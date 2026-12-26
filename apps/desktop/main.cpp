@@ -38,6 +38,7 @@
 #include <wincpp/text.h>
 #include <wincpp/ui/gpu.h>
 #include <wincpp/ui/ui.h>
+#include <wincpp/utf16.h>
 
 #include "deskcore.h"
 #include "filecore.h"
@@ -104,6 +105,12 @@ struct {
     std::optional<dk::Place> move_to;
     int last_click = -1;
     DWORD last_click_time = 0;
+    struct { // files on their way here: they stand where the user put them
+        std::optional<dk::Place> at;
+        std::vector<std::wstring> names;
+        ULONGLONG since = 0; // whatever comes in the first moments is it too: a copy may get another name
+        bool open = false;   // a paste is still running: it goes on counting as the first moment
+    } awaited;
 } g;
 
 std::wstring known_folder(REFKNOWNFOLDERID id) {
@@ -309,7 +316,49 @@ void reload() {
     }).detach();
 }
 
+/// The places as the icons stand now, by path.
+dk::Places standing() {
+    dk::Places out;
+    for (std::size_t i = 0; i < g.where.size() && i < g.icons.size(); ++i) {
+        out[dk::place_key(g.icons[i].path)] = g.where[i];
+    }
+    return out;
+}
+
+/// The icons `arrived` stand from `at` on, and all others stay; remembered for this arrangement of screens.
+void put_down(const dk::Places& stood, const std::vector<std::size_t>& arrived, dk::Place at) {
+    const std::vector<dk::Grid> grids = grids_now();
+    const std::string layout = dk::layout_key(grids);
+    g.layouts[layout] = dk::after_arrival(g.icons, stood, arrived, at, grids);
+    dk::trim_layouts(g.layouts, layout);
+    save_places();
+}
+
+/// What the user just put on the desktop, once it is there.
+void place_awaited(const dk::Places& stood) {
+    const ULONGLONG waited = GetTickCount64() - g.awaited.since;
+    if (!g.awaited.at || (!g.awaited.open && waited > 600'000)) {
+        g.awaited = {};
+        return;
+    }
+    std::vector<std::size_t> arrived;
+    for (std::size_t i = 0; i < g.icons.size(); ++i) {
+        const std::wstring& path = g.icons[i].path;
+        const auto named = [&path](const std::wstring& name) { return iequals(name, files::leaf_of(path)); };
+        if (!stood.contains(dk::place_key(path)) && (g.awaited.open || waited < 3000 || std::any_of(g.awaited.names.begin(), g.awaited.names.end(), named))) {
+            arrived.push_back(i);
+        }
+    }
+    if (!arrived.empty()) {
+        put_down(stood, arrived, *g.awaited.at);
+        if (arrived.size() == 1) {
+            g.selected = static_cast<int>(arrived.front());
+        }
+    }
+}
+
 void show_loaded(Loaded&& loaded) {
+    const dk::Places stood = standing();
     const std::wstring kept = g.selected >= 0 && static_cast<std::size_t>(g.selected) < g.icons.size() ? g.icons[static_cast<std::size_t>(g.selected)].path : std::wstring();
     g.icons = std::move(loaded.icons);
     g.pictures = std::move(loaded.pictures);
@@ -321,6 +370,9 @@ void show_loaded(Loaded&& loaded) {
     }
     g.moving = false;
     g.move_to.reset();
+    if (g.view.icons && !stood.empty()) {
+        place_awaited(stood);
+    }
     arrange();
     redraw();
 }
@@ -329,6 +381,18 @@ void show_loaded(Loaded&& loaded) {
 std::optional<dk::Place> place_at(HWND window, POINT at) {
     const auto cell = dk::cell_at(grid_of(window), at.x, at.y);
     return cell ? std::optional<dk::Place>(dk::Place{screen_of(window), *cell}) : std::nullopt;
+}
+
+/// The place nearest to a point of the screen, for what is put down there.
+std::optional<dk::Place> place_near(POINT on_screen) {
+    const HWND window = WindowFromPoint(on_screen);
+    if (!ours(window)) {
+        return std::nullopt;
+    }
+    ScreenToClient(window, &on_screen);
+    const dk::Grid grid = grid_of(window);
+    const auto cell = [&grid](int v, int size, int count) { return std::clamp((v - grid.margin) / size, 0, count - 1); };
+    return dk::Place{screen_of(window), {cell(on_screen.x, grid.cell_w, grid.columns), cell(on_screen.y, grid.cell_h, grid.rows)}};
 }
 
 int icon_at(HWND window, POINT at) {
@@ -917,7 +981,10 @@ void rename_icon(HWND owner, int index) {
         info(owner, t(*problem));
         return;
     }
-    if (ops::rename(owner, *path, name)) {
+    const std::wstring renamed = files::join(files::parent_of(*path).value_or(std::wstring()), name), before = *path;
+    if (ops::rename(owner, before, name)) {
+        dk::rename_place(g.layouts, before, renamed);
+        save_places();
         reload();
     }
 }
@@ -957,6 +1024,11 @@ void change_view(const dk::View& view) {
     g.selected = g.hover = -1;
     arrange();
     redraw();
+}
+
+/// The next new thing on the desktop is put there: the menu was opened on that spot.
+void await_at(POINT screen, bool open) {
+    g.awaited = {place_near(screen), {}, GetTickCount64(), open};
 }
 
 void menu(HWND owner, int index, POINT screen) {
@@ -1006,6 +1078,7 @@ void menu(HWND owner, int index, POINT screen) {
     const UINT id = choose(owner, items, screen.x, screen.y);
     if (id >= static_cast<UINT>(make)) {
         if (const std::size_t at = id - static_cast<UINT>(make); at < kinds.size() && ops::make_new(owner, g.own, kinds[at])) {
+            await_at(screen, false);
             reload();
         }
         return;
@@ -1053,9 +1126,12 @@ void menu(HWND owner, int index, POINT screen) {
         reload(); // whatever was picked may have changed the folder
         break;
     case paste:
+        await_at(screen, true);
         if (ops::paste(owner, g.own)) {
             reload();
         }
+        g.awaited.open = false;
+        g.awaited.since = GetTickCount64();
         break;
     case refresh:
         load_wallpaper();
@@ -1127,6 +1203,52 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 
 /// The first window covers the main screen; every other screen gets a window of its own, in the order of their
 /// place from the left (then from the top), so that a screen keeps its number while nothing is plugged in or out.
+/// Files are dropped on the desktop, or into a folder that stands on it. On the desktop they stay where they are let go.
+ops::DropSite desktop_site() {
+    const auto folder = [](POINT at) {
+        const HWND window = WindowFromPoint(at);
+        ScreenToClient(window, &at);
+        const int index = ours(window) ? icon_at(window, at) : -1;
+        const bool into = index >= 0 && g.icons[static_cast<std::size_t>(index)].folder;
+        if (const int hover = into ? index : -1; hover != g.hover) {
+            g.hover = hover;
+            redraw();
+        }
+        return into ? g.icons[static_cast<std::size_t>(index)].path : g.own;
+    };
+    const auto left = [] {
+        if (g.hover != -1) {
+            g.hover = -1;
+            redraw();
+        }
+    };
+    const auto dropped = [](std::span<const std::wstring> paths, const std::wstring& into, POINT at, bool stays) {
+        const auto place = place_near(at);
+        if (!files::same_folder(into, g.own) || !place) {
+            return;
+        }
+        if (!stays) {
+            g.awaited = {place, {}, GetTickCount64(), false};
+            for (const std::wstring& path : paths) {
+                g.awaited.names.emplace_back(files::leaf_of(path));
+            }
+            return;
+        }
+        std::vector<std::size_t> here; // they are on the desktop already: only their icons go there
+        for (std::size_t i = 0; i < g.icons.size() && g.view.icons; ++i) {
+            if (std::any_of(paths.begin(), paths.end(), [i](const std::wstring& path) { return iequals(path, g.icons[i].path); })) {
+                here.push_back(i);
+            }
+        }
+        if (!here.empty()) {
+            put_down(standing(), here, *place);
+            arrange();
+            redraw();
+        }
+    };
+    return {folder, left, dropped};
+}
+
 void cover_screens() {
     while (g_surfaces.size() > 1) {
         const HWND side = g_surfaces.back().window;
@@ -1159,7 +1281,7 @@ void cover_screens() {
         paints_itself(side);
         g_surfaces.push_back({side, {}, {}, false});
         SetWindowPos(side, stand_under(), other.left, other.top, other.right - other.left, other.bottom - other.top, SWP_NOACTIVATE);
-        ops::accept_drops(side, [] { return g.own; });
+        ops::accept_drops(side, desktop_site());
         ShowWindow(side, SW_SHOWNOACTIVATE);
     }
     make_canvases();
@@ -1542,7 +1664,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     reload();
     watch_folders();
     SetTimer(g.main, kRest, g.whole ? 60'000 : 15'000, nullptr); // the desktop waits most of the day: see rest_memory()
-    ops::accept_drops(g.main, [] { return g.own; });
+    ops::accept_drops(g.main, desktop_site());
     ShowWindow(g.main, g.whole ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
     MSG m{};
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {

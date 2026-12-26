@@ -921,7 +921,6 @@ fm_m_unzip = Extraire dans un dossier
 fm_undo_nothing = Il n'y a rien à annuler.
 fm_undo_deleted = La dernière action était une suppression. Les fichiers supprimés attendent dans la Corbeille : restaurez-les depuis là.
 fm_zip_busy = Une autre archive est encore en cours de traitement.
-fm_zip_failed = L'archive n'a pas pu être créée ou extraite (tar s'est terminé avec le code {0}).
 tm_suspect = À regarder
 tm_col_network = Réseau
 tm_col_level = Niveau
@@ -1670,3 +1669,12 @@ set_store_removing = Désinstallation…
 
 # settings: changing a program
 set_app_change_ask = Modifier « {0} » ? Son propre programme d'installation s'ouvre.
+
+# files: how far an archive is
+fm_zip_packing = Compression dans {0}
+fm_zip_unpacking = Extraction de {0}
+fm_zip_counting = Lecture des fichiers…
+fm_zip_so_far = {0} sur {1}
+fm_zip_left_s = Environ {0} s restantes
+fm_zip_left_m = Environ {0} min restantes
+fm_zip_stopping = Arrêt…

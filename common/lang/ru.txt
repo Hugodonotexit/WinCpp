@@ -913,7 +913,6 @@ fm_m_unzip = Извлечь в папку
 fm_undo_nothing = Отменять нечего.
 fm_undo_deleted = Последним действием было удаление. Удалённые файлы лежат в Корзине: восстановите их оттуда.
 fm_zip_busy = Другой архив ещё обрабатывается.
-fm_zip_failed = Не удалось создать или распаковать архив (tar завершился с кодом {0}).
 tm_suspect = Стоит взглянуть
 tm_col_network = Сеть
 tm_col_level = Уровень
@@ -1662,3 +1661,12 @@ set_store_removing = Удаление…
 
 # settings: changing a program
 set_app_change_ask = Изменить «{0}»? Откроется его собственный установщик.
+
+# files: how far an archive is
+fm_zip_packing = Сжатие в {0}
+fm_zip_unpacking = Извлечение {0}
+fm_zip_counting = Просмотр файлов…
+fm_zip_so_far = {0} из {1}
+fm_zip_left_s = Осталось около {0} с
+fm_zip_left_m = Осталось около {0} мин
+fm_zip_stopping = Остановка…

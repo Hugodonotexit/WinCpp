@@ -921,7 +921,6 @@ fm_m_unzip = 解壓縮到資料夾
 fm_undo_nothing = 沒有可復原的動作。
 fm_undo_deleted = 上一個動作是刪除。刪除的檔案在資源回收筒中: 請從那裡還原。
 fm_zip_busy = 另一個壓縮檔仍在處理中。
-fm_zip_failed = 無法建立或解壓縮該壓縮檔 (tar 以代碼 {0} 結束)。
 tm_suspect = 值得檢查
 tm_col_network = 網路
 tm_col_level = 等級
@@ -1670,3 +1669,12 @@ set_store_removing = 正在解除安裝…
 
 # settings: changing a program
 set_app_change_ask = 要變更「{0}」嗎？將開啟它自己的安裝程式。
+
+# files: how far an archive is
+fm_zip_packing = 正在壓縮到 {0}
+fm_zip_unpacking = 正在解壓縮 {0}
+fm_zip_counting = 正在查看檔案…
+fm_zip_so_far = {0} / {1}
+fm_zip_left_s = 大約還剩 {0} 秒
+fm_zip_left_m = 大約還剩 {0} 分鐘
+fm_zip_stopping = 正在停止…

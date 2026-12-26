@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <zlib.h>
@@ -492,4 +493,58 @@ TEST_CASE("how long packing a folder takes", "[.zipbench]") {
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::printf("run %d: %.3f s, code %lu, %.1f MB\n", run, seconds, code, static_cast<double>(std::filesystem::file_size(made)) / (1 << 20));
     }
+}
+
+TEST_CASE("packing and unpacking say how far they are, and stop when they are told to", "[zip]") {
+    const test::TempDir dir;
+    std::string text;
+    while (text.size() < (9U << 20)) { // one that goes piece by piece, beside small ones
+        text += "a line of text " + std::to_string(text.size()) + "\n";
+    }
+    std::filesystem::create_directories(dir.path / L"in");
+    test::write_text(dir.path / L"in" / L"big.txt", text);
+    for (int i = 0; i < 20; ++i) {
+        test::write_text(dir.path / L"in" / (std::to_wstring(i) + L".txt"), "123");
+    }
+    const std::vector<std::wstring> names = {L"in"};
+    const std::wstring archive = (dir.path / L"a.zip").native();
+    zip::Progress packing;
+    REQUIRE(zip::pack(dir.path.native(), names, archive, &packing) == 0);
+    CHECK(packing.total == text.size() + 60);
+    CHECK(packing.done == packing.total);
+    std::filesystem::create_directories(dir.path / L"out");
+    zip::Progress unpacking;
+    REQUIRE(zip::unpack(archive, (dir.path / L"out").native(), &unpacking) == 0);
+    CHECK(unpacking.total == text.size() + 60);
+    CHECK(unpacking.done == unpacking.total);
+
+    zip::Progress stopped;
+    stopped.cancel = true;
+    CHECK(zip::pack(dir.path.native(), names, (dir.path / L"b.zip").native(), &stopped) == ERROR_CANCELLED);
+    CHECK(!std::filesystem::exists(dir.path / L"b.zip"));
+    std::filesystem::create_directories(dir.path / L"none");
+    CHECK(zip::unpack(archive, (dir.path / L"none").native(), &stopped) == ERROR_CANCELLED);
+    CHECK(files_under(dir.path / L"none") <= 1); // its folder at most
+    // told in the middle of it
+    zip::Progress midway;
+    std::thread stopper([&midway] {
+        while (midway.done == 0) {
+            std::this_thread::yield();
+        }
+        midway.cancel = true;
+    });
+    const DWORD code = zip::pack(dir.path.native(), names, (dir.path / L"c.zip").native(), &midway);
+    stopper.join();
+    CHECK((code == ERROR_CANCELLED || midway.done == midway.total));
+    CHECK(std::filesystem::exists(dir.path / L"c.zip") == (code == 0));
+}
+
+TEST_CASE("the time left is told once it can be", "[zip]") {
+    CHECK(!zip::seconds_left(0, 100, 5000));
+    CHECK(!zip::seconds_left(10, 100, 1999)); // too early to say
+    CHECK(!zip::seconds_left(100, 100, 5000));
+    CHECK(!zip::seconds_left(120, 100, 5000));
+    CHECK(zip::seconds_left(50, 100, 10'000) == 11);
+    CHECK(zip::seconds_left(1, 3, 2000) == 5);
+    CHECK(!zip::seconds_left(1, ~0ULL, 2000));
 }

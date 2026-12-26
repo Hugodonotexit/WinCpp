@@ -101,6 +101,11 @@ std::size_t after_move(std::size_t active, std::size_t from, std::size_t to) noe
 
 /// The same folder under any case, with or without a backslash at its end.
 bool same_folder(std::wstring_view a, std::wstring_view b) noexcept;
+/// Whether a drop of these files on `folder` would leave everything where it is: all lie in it already, or it is one
+/// of them.
+bool drop_stays(std::span<const std::wstring> paths, std::wstring_view folder);
+/// The names in `now` that were not in `before`, as far as they are in `awaited` (any case); all of them with `any`.
+std::vector<std::wstring> arrivals(std::span<const Entry> before, std::span<const Entry> now, std::span<const std::wstring> awaited, bool any);
 /// The way down to a folder for the tree: This PC, the drive or share, then each folder: "", "C:\\", "C:\\Users".
 std::vector<std::wstring> chain(std::wstring_view path);
 /// Files whose icon is their own and not their type's: programs, shortcuts, icons. `extension` as extension_of gives it.

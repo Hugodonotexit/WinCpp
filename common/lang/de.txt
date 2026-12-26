@@ -921,7 +921,6 @@ fm_m_unzip = In einen Ordner entpacken
 fm_undo_nothing = Es gibt nichts rückgängig zu machen.
 fm_undo_deleted = Zuletzt wurde gelöscht. Gelöschte Dateien warten im Papierkorb: von dort wiederherstellen.
 fm_zip_busy = Ein anderes Archiv ist noch in Arbeit.
-fm_zip_failed = Das Archiv ließ sich nicht erstellen oder entpacken (tar endete mit Code {0}).
 tm_suspect = Einen Blick wert
 tm_col_network = Netzwerk
 tm_col_level = Stufe
@@ -1670,3 +1669,12 @@ set_store_removing = Wird deinstalliert…
 
 # settings: changing a program
 set_app_change_ask = „{0}“ ändern? Das eigene Installationsprogramm wird geöffnet.
+
+# files: how far an archive is
+fm_zip_packing = Wird in {0} komprimiert
+fm_zip_unpacking = {0} wird entpackt
+fm_zip_counting = Dateien werden gezählt…
+fm_zip_so_far = {0} von {1}
+fm_zip_left_s = Noch etwa {0} s
+fm_zip_left_m = Noch etwa {0} min
+fm_zip_stopping = Wird abgebrochen…

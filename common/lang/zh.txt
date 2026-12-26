@@ -921,7 +921,6 @@ fm_m_unzip = 解压到文件夹
 fm_undo_nothing = 没有可撤销的操作。
 fm_undo_deleted = 上一个操作是删除。删除的文件在回收站中: 请从那里还原。
 fm_zip_busy = 另一个压缩文件仍在处理中。
-fm_zip_failed = 无法创建或解压该压缩文件 (tar 以代码 {0} 结束)。
 tm_suspect = 值得检查
 tm_col_network = 网络
 tm_col_level = 级别
@@ -1670,3 +1669,12 @@ set_store_removing = 正在卸载…
 
 # settings: changing a program
 set_app_change_ask = 更改“{0}”吗？将打开它自己的安装程序。
+
+# files: how far an archive is
+fm_zip_packing = 正在压缩到 {0}
+fm_zip_unpacking = 正在解压 {0}
+fm_zip_counting = 正在查看文件…
+fm_zip_so_far = {0} / {1}
+fm_zip_left_s = 大约还剩 {0} 秒
+fm_zip_left_m = 大约还剩 {0} 分钟
+fm_zip_stopping = 正在停止…

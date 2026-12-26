@@ -2,6 +2,7 @@
 // are compressed while they are written. The layout of the archive is made by functions that touch no file, so the
 // tests can check it byte by byte.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -34,9 +35,18 @@ std::vector<std::uint8_t> local_header(const Entry& entry, bool wide);
 /// ones too when there are more than 65,534 entries or the archive passes 4 GB).
 std::vector<std::uint8_t> directory(std::span<const Entry> entries, std::uint64_t at);
 
+/// How far the work is, written by it and read by whoever shows it. `cancel` stops it at the next piece.
+struct Progress {
+    std::atomic<std::uint64_t> total{0}, done{0}; // bytes of the files, unpacked; `total` is 0 until they are counted
+    std::atomic<bool> cancel{false};
+};
+/// How long the rest takes at the pace so far, in seconds; nothing while that would be a guess.
+std::optional<std::uint64_t> seconds_left(std::uint64_t done, std::uint64_t total, std::uint64_t elapsed_ms) noexcept;
+
 /// Packs `names` of `folder`, folders with everything inside them, into the new file `zip`. 0, or the Windows
 /// error code of what went wrong; a half-written archive is deleted. A file that is the archive itself is left out.
-DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, const std::wstring& zip);
+/// ERROR_CANCELLED when `progress` was told to stop.
+DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, const std::wstring& zip, Progress* progress = nullptr);
 
 /// Where an archive's list is, as its closing records say.
 struct End {
@@ -57,7 +67,7 @@ std::optional<std::wstring> place_of(std::string_view name);
 /// Windows error code of what went wrong: ERROR_FILE_CORRUPT for an archive that is none or is damaged,
 /// ERROR_INVALID_NAME for an entry that would land outside `into` (nothing is written then), ERROR_NOT_SUPPORTED
 /// for a password or a way of packing other than "stored" and "deflated", ERROR_CRC for bytes that do not match
-/// their checksum. What was unpacked before an error stays.
-DWORD unpack(const std::wstring& zip, const std::wstring& into);
+/// their checksum. ERROR_CANCELLED when `progress` was told to stop. What was unpacked before an error stays.
+DWORD unpack(const std::wstring& zip, const std::wstring& into, Progress* progress = nullptr);
 
 } // namespace wincpp::files::zip

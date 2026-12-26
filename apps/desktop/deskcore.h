@@ -106,6 +106,12 @@ int icon_on(const std::vector<Place>& where, Place place) noexcept;
 /// one gets the new one, and an icon that stood there takes the moved one's old place.
 Places after_drop(const std::vector<Icon>& icons, const std::vector<Place>& where, std::size_t moved, Place to);
 
+/// The places to remember after files arrived where the user let them go: the icons `arrived` stand from `at` on, down
+/// the column and then in the next ones, on cells nobody has; every other icon keeps the place `stood` has for it.
+Places after_arrival(const std::vector<Icon>& icons, const Places& stood, std::span<const std::size_t> arrived, Place at, std::span<const Grid> grids);
+/// A file got another path: its icon keeps its place, in every arrangement of screens.
+void rename_place(Layouts& layouts, std::wstring_view from, std::wstring_view to);
+
 enum class Move { up, down, left, right, first, last };
 /// Where an arrow key takes the selection: the nearest icon in that direction on the selected icon's screen. Up and
 /// down stay in the column; left and right go to the nearest column that has an icon, to the icon nearest in row.

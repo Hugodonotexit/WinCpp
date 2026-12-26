@@ -481,3 +481,26 @@ TEST_CASE("the kinds this PC registers can all be made", "[files][system]") {
         CHECK((kind.what != fm::NewKind::What::copy || std::filesystem::is_regular_file(kind.pattern)));
     }
 }
+
+TEST_CASE("a drop that would change nothing is seen", "[files]") {
+    using Paths = std::vector<std::wstring>;
+    CHECK(fm::drop_stays(Paths{L"C:\\a\\x.txt", L"c:\\A\\y"}, L"C:\\a"));
+    CHECK(fm::drop_stays(Paths{L"C:\\a\\x.txt"}, L"C:\\a\\"));
+    CHECK(fm::drop_stays(Paths{L"C:\\x.txt"}, L"C:\\"));
+    CHECK(fm::drop_stays(Paths{L"C:\\a\\in"}, L"C:\\a\\IN")); // a folder onto itself
+    CHECK(!fm::drop_stays(Paths{L"C:\\a\\x.txt", L"C:\\b\\y"}, L"C:\\a"));
+    CHECK(!fm::drop_stays(Paths{L"C:\\a\\x.txt"}, L"C:\\a\\in"));
+    CHECK(!fm::drop_stays(Paths{L"C:\\a\\x.txt"}, L"C:\\"));
+    CHECK(!fm::drop_stays(Paths{L"D:\\"}, L"C:\\"));
+    CHECK(!fm::drop_stays(Paths{L"C:\\a\\x.txt"}, L"::{645FF040-5081-101B-9F08-00AA002F954E}"));
+    CHECK(!fm::drop_stays(Paths{}, L"C:\\a"));
+}
+
+TEST_CASE("what arrived in a folder is told from what was there", "[files]") {
+    const std::vector<fm::Entry> before{file(L"a.txt"), file(L"B.txt")}, now{file(L"A.TXT"), file(L"b.txt"), file(L"c.txt"), file(L"d.txt")};
+    const std::vector<std::wstring> awaited{L"C.txt", L"a.txt"};
+    CHECK(fm::arrivals(before, now, awaited, false) == std::vector<std::wstring>{L"c.txt"});
+    CHECK(fm::arrivals(before, now, awaited, true) == std::vector<std::wstring>{L"c.txt", L"d.txt"});
+    CHECK(fm::arrivals(now, before, awaited, true).empty());
+    CHECK(fm::arrivals({}, now, {}, false).empty());
+}

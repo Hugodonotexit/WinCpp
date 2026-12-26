@@ -54,7 +54,7 @@ The same from a terminal opened as administrator, with `wincpp-setup.exe` from t
 | `dock` | `wincpp-dock` | The taskbar's look: bar or floating dock, glass or solid, tint |
 | `desktop` | `wincpp-desktop` | Desktop icons over a picture or video wallpaper |
 | `shell` | `wincpp-shell` | The shell Windows starts at sign-in in place of Explorer: starts the two above and your startup programs, and brings Explorer back if they fail |
-| `files` | `wincpp-files` | File manager with tabs, six views from details to extra large icons with previews, Quick access with your own pinned folders, and drives with their free space; deletes go to the Recycle Bin |
+| `files` | `wincpp-files` | File manager with tabs, six views from details to extra large icons with previews, Quick access with your own pinned folders, and drives with their free space; files are dragged onto folders and drives, packed and unpacked with a progress window; deletes go to the Recycle Bin |
 | `taskmgr` | `wincpp-taskmgr` | Task manager: processes, performance, startup, services, rules, and a Boost page |
 | `settings` | `wincpp-settings` | Settings, in the areas you know from Windows 11: display, sound, notifications, power, storage, Bluetooth, mouse, keyboard, printers, network, personalization, apps (uninstall, repair, or add one with `winget`), accounts, time and language, gaming, accessibility, privacy, security and updates, with a search over all of them |
 | `search` | `wincpp-search` | File search by name and inside files, with an index of every NTFS drive |

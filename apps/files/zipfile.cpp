@@ -43,7 +43,20 @@ struct Source {
     bool folder = false;
 };
 
-DWORD walk(const std::wstring& path, const std::string& name, const std::wstring& skip, std::vector<Source>& out, int depth) {
+bool stopped(const Progress* progress) {
+    return progress != nullptr && progress->cancel;
+}
+
+void advance(Progress* progress, std::uint64_t bytes) {
+    if (progress != nullptr) {
+        progress->done += bytes;
+    }
+}
+
+DWORD walk(const std::wstring& path, const std::string& name, const std::wstring& skip, std::vector<Source>& out, int depth, const Progress* progress) {
+    if (stopped(progress)) {
+        return ERROR_CANCELLED;
+    }
     WIN32_FILE_ATTRIBUTE_DATA facts{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &facts)) {
         return GetLastError();
@@ -73,7 +86,7 @@ DWORD walk(const std::wstring& path, const std::string& name, const std::wstring
         const std::wstring child = path + L"\\" + std::wstring(leaf);
         const std::string child_name = name + "/" + to_utf8(leaf);
         if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-            if (const DWORD code = walk(child, child_name, skip, out, depth + 1); code != 0) {
+            if (const DWORD code = walk(child, child_name, skip, out, depth + 1, progress); code != 0) {
                 return code;
             }
         } else if (_wcsicmp(child.c_str(), skip.c_str()) != 0) {
@@ -229,7 +242,7 @@ struct Writer {
 };
 
 /// A big file: compressed piece by piece as it is written, its header filled in afterwards.
-DWORD pack_stream(const Source& source, Writer& to, Entry& entry) {
+DWORD pack_stream(const Source& source, Writer& to, Entry& entry, Progress* progress) {
     entry = entry_of(source);
     entry.offset = to.at;
     entry.method = 8;
@@ -247,6 +260,12 @@ DWORD pack_stream(const Source& source, Writer& to, Entry& entry) {
     std::vector<std::uint8_t> plain(1U << 20), small(1U << 20);
     uLong crc = crc32(0, nullptr, 0);
     for (bool last = false; !last;) {
+        if (stopped(progress)) {
+            return ERROR_CANCELLED;
+        }
+        if (to.error != 0) {
+            return to.error; // a full disk: no use in reading the rest
+        }
         DWORD got = 0;
         if (!ReadFile(file.get(), plain.data(), static_cast<DWORD>(plain.size()), &got, nullptr)) {
             return GetLastError();
@@ -254,6 +273,7 @@ DWORD pack_stream(const Source& source, Writer& to, Entry& entry) {
         last = got == 0;
         crc = crc32(crc, plain.data(), got);
         entry.size += got;
+        advance(progress, got);
         stream.next_in = plain.data();
         stream.avail_in = got;
         do {
@@ -361,14 +381,22 @@ std::vector<std::uint8_t> directory(std::span<const Entry> entries, std::uint64_
     return out;
 }
 
-DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, const std::wstring& zip) {
+std::optional<std::uint64_t> seconds_left(std::uint64_t done, std::uint64_t total, std::uint64_t elapsed_ms) noexcept {
+    if (done == 0 || done >= total || elapsed_ms < 2000) {
+        return std::nullopt;
+    }
+    const double left = static_cast<double>(elapsed_ms) / 1000.0 * static_cast<double>(total - done) / static_cast<double>(done);
+    return left > 359'999.0 ? std::nullopt : std::optional(static_cast<std::uint64_t>(left) + 1);
+}
+
+DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, const std::wstring& zip, Progress* progress) {
     std::vector<Source> sources;
     const std::wstring base = folder.ends_with(L'\\') ? folder.substr(0, folder.size() - 1) : folder;
     for (const std::wstring& name : names) {
         if (name.empty() || name.find_first_of(L"\\/:") != std::wstring::npos || name == L"." || name == L"..") {
             return ERROR_INVALID_NAME; // a name of this folder, never a way out of it
         }
-        if (const DWORD code = walk(base + L"\\" + name, to_utf8(name), zip, sources, 0); code != 0) {
+        if (const DWORD code = walk(base + L"\\" + name, to_utf8(name), zip, sources, 0, progress); code != 0) {
             return code;
         }
     }
@@ -377,6 +405,13 @@ DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, cons
     }
     if (std::any_of(sources.begin(), sources.end(), [](const Source& s) { return s.name.size() > 0xFFFF; })) {
         return ERROR_FILENAME_EXCED_RANGE;
+    }
+    if (progress != nullptr) {
+        std::uint64_t total = 0;
+        for (const Source& source : sources) {
+            total += source.size;
+        }
+        progress->total = total;
     }
     Writer to;
     to.file.reset(CreateFileW(zip.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -431,6 +466,10 @@ DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, cons
         std::size_t turn = 0; // into `small`
         for (std::size_t i = 0; i < sources.size() && error == 0; ++i) {
             const Source& source = sources[i];
+            if (stopped(progress)) {
+                error = ERROR_CANCELLED;
+                break;
+            }
             if (source.folder) {
                 Entry entry = entry_of(source);
                 entry.offset = to.at;
@@ -438,7 +477,7 @@ DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, cons
                 entries.push_back(std::move(entry));
             } else if (source.size > kInMemory) {
                 Entry entry;
-                error = pack_stream(source, to, entry);
+                error = pack_stream(source, to, entry, progress);
                 entries.push_back(std::move(entry));
             } else {
                 Packed& one = packed[turn];
@@ -451,6 +490,7 @@ DWORD pack(const std::wstring& folder, std::span<const std::wstring> names, cons
                     one.entry.offset = to.at;
                     to.write(local_header(one.entry, false));
                     to.write(one.bytes);
+                    advance(progress, source.size);
                     entries.push_back(std::move(one.entry));
                 }
                 std::vector<std::uint8_t>().swap(one.bytes);
@@ -570,7 +610,7 @@ struct Unbench {
 };
 
 /// One file of the archive `from`, `size` bytes long, into the new file `path`.
-DWORD unpack_one(HANDLE from, std::uint64_t size, const Entry& entry, const std::wstring& path, Unbench& bench) {
+DWORD unpack_one(HANDLE from, std::uint64_t size, const Entry& entry, const std::wstring& path, Unbench& bench, Progress* progress) {
     std::uint8_t head[kLocalBytes] = {};
     if (entry.offset > size || size - entry.offset < kLocalBytes || !read_at(from, entry.offset, head, kLocalBytes) || get<std::uint32_t>(head, 0) != kLocalMark) {
         return ERROR_FILE_CORRUPT;
@@ -591,6 +631,10 @@ DWORD unpack_one(HANDLE from, std::uint64_t size, const Entry& entry, const std:
     }
     bool ended = entry.method != 8 || entry.packed == 0; // nothing packed: an empty file, or the sizes will not match
     while (code == 0 && (left > 0 || !ended)) {
+        if (stopped(progress)) {
+            code = ERROR_CANCELLED;
+            break;
+        }
         const auto take = static_cast<std::size_t>(std::min<std::uint64_t>(left, bench.packed.size()));
         if (take == 0 && entry.method == 8) {
             code = ERROR_FILE_CORRUPT; // the packed bytes ran out before their end mark
@@ -605,6 +649,7 @@ DWORD unpack_one(HANDLE from, std::uint64_t size, const Entry& entry, const std:
         if (entry.method != 8) {
             crc = crc32(crc, bench.packed.data(), static_cast<uInt>(take));
             made += take;
+            advance(progress, take);
             code = write_all(out.get(), bench.packed.data(), take) ? 0 : GetLastError();
             continue;
         }
@@ -621,6 +666,7 @@ DWORD unpack_one(HANDLE from, std::uint64_t size, const Entry& entry, const std:
             const std::size_t got = bench.plain.size() - bench.stream.avail_out;
             crc = crc32(crc, bench.plain.data(), static_cast<uInt>(got));
             made += got;
+            advance(progress, got);
             if (got > 0 && !write_all(out.get(), bench.plain.data(), got)) {
                 code = GetLastError();
             }
@@ -758,7 +804,7 @@ std::optional<std::wstring> place_of(std::string_view name) {
     return out.empty() ? std::nullopt : std::optional<std::wstring>(std::move(out));
 }
 
-DWORD unpack(const std::wstring& zip, const std::wstring& into) {
+DWORD unpack(const std::wstring& zip, const std::wstring& into, Progress* progress) {
     const wil::unique_hfile file = open(zip);
     LARGE_INTEGER length{};
     if (!file || !GetFileSizeEx(file.get(), &length)) {
@@ -842,6 +888,13 @@ DWORD unpack(const std::wstring& zip, const std::wstring& into) {
         }
         files.resize(kept);
     }
+    if (progress != nullptr) {
+        std::uint64_t total = 0;
+        for (const File& file_of : files) {
+            total += (*entries)[file_of.entry].size;
+        }
+        progress->total = total;
+    }
     std::atomic<std::size_t> next{0};
     std::atomic<DWORD> failed{0};
     const auto work = [&] {
@@ -853,7 +906,11 @@ DWORD unpack(const std::wstring& zip, const std::wstring& into) {
             return;
         }
         for (std::size_t i = next++; i < files.size() && failed == 0; i = next++) {
-            if (const DWORD code = unpack_one(mine.get(), size, (*entries)[files[i].entry], files[i].path, bench); code != 0) {
+            if (stopped(progress)) {
+                failed = ERROR_CANCELLED;
+                return;
+            }
+            if (const DWORD code = unpack_one(mine.get(), size, (*entries)[files[i].entry], files[i].path, bench, progress); code != 0) {
                 DWORD none = 0;
                 failed.compare_exchange_strong(none, code);
             }

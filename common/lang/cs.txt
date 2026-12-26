@@ -921,7 +921,6 @@ fm_m_unzip = Rozbalit do složky
 fm_undo_nothing = Není co vracet.
 fm_undo_deleted = Poslední akcí bylo odstranění. Odstraněné soubory čekají v Koši: obnovte je odtamtud.
 fm_zip_busy = Jiný archiv se ještě zpracovává.
-fm_zip_failed = Archiv se nepodařilo vytvořit ani rozbalit (tar skončil s kódem {0}).
 tm_suspect = Stojí za kontrolu
 tm_col_network = Síť
 tm_col_level = Úroveň
@@ -1670,3 +1669,12 @@ set_store_removing = Odinstalovává se…
 
 # settings: changing a program
 set_app_change_ask = Změnit „{0}“? Otevře se jeho vlastní instalátor.
+
+# files: how far an archive is
+fm_zip_packing = Komprimuje se do {0}
+fm_zip_unpacking = Extrahuje se {0}
+fm_zip_counting = Procházejí se soubory…
+fm_zip_so_far = {0} z {1}
+fm_zip_left_s = Zbývá asi {0} s
+fm_zip_left_m = Zbývá asi {0} min
+fm_zip_stopping = Zastavuje se…

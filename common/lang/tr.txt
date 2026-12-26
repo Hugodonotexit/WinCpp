@@ -921,7 +921,6 @@ fm_m_unzip = Klasöre çıkar
 fm_undo_nothing = Geri alınacak bir şey yok.
 fm_undo_deleted = Son yapılan işlem bir silmeydi. Silinen dosyalar Geri Dönüşüm Kutusu'nda bekliyor: oradan geri yükleyin.
 fm_zip_busy = Başka bir arşiv hâlâ işleniyor.
-fm_zip_failed = Arşiv oluşturulamadı ya da çıkarılamadı (tar {0} koduyla bitti).
 tm_suspect = Bakmaya değer
 tm_col_network = Ağ
 tm_col_level = Düzey
@@ -1670,3 +1669,12 @@ set_store_removing = Kaldırılıyor…
 
 # settings: changing a program
 set_app_change_ask = '{0}' değiştirilsin mi? Kendi yükleyicisi açılır.
+
+# files: how far an archive is
+fm_zip_packing = {0} dosyasına sıkıştırılıyor
+fm_zip_unpacking = {0} çıkarılıyor
+fm_zip_counting = Dosyalara bakılıyor…
+fm_zip_so_far = {0} / {1}
+fm_zip_left_s = Yaklaşık {0} sn kaldı
+fm_zip_left_m = Yaklaşık {0} dk kaldı
+fm_zip_stopping = Durduruluyor…

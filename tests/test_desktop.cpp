@@ -108,6 +108,39 @@ TEST_CASE("a dropped icon takes its new place, and one that stood there takes th
     CHECK(after_drop(icons, {}, 0, {0, {1, 1}}).empty());
 }
 
+TEST_CASE("files stand where they were let go, and the other icons stay", "[desktop]") {
+    const std::vector<Grid> grids{grid(500, 350, 100, 110, 10), grid(300, 240, 100, 110, 10)}; // 4 x 3 and 2 x 2
+    const std::vector<Icon> before{{L"C:\\d\\B", L"B"}, {L"C:\\d\\D", L"D"}, {L"C:\\d\\E", L"E"}};
+    Places stood;
+    const auto old = arrange(before, {}, grids);
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        stood[place_key(before[i].path)] = old[i];
+    }
+    // A and C arrive, in between by name; B and D keep their cells all the same
+    const std::vector<Icon> now{{L"C:\\d\\A", L"A"}, {L"C:\\d\\B", L"B"}, {L"C:\\d\\C", L"C"}, {L"C:\\d\\D", L"D"}, {L"C:\\d\\E", L"E"}};
+    const std::vector<std::size_t> both{0, 2};
+    CHECK(arrange(now, after_arrival(now, stood, both, {0, {2, 2}}, grids), grids) == std::vector<Place>{{0, {2, 2}}, {0, {0, 0}}, {0, {3, 0}}, {0, {0, 1}}, {0, {0, 2}}});
+    // on a cell that is taken: the next free one
+    CHECK(arrange(now, after_arrival(now, stood, both, {0, {0, 1}}, grids), grids) == std::vector<Place>{{0, {1, 0}}, {0, {0, 0}}, {0, {1, 1}}, {0, {0, 1}}, {0, {0, 2}}});
+    // on the last cell of the second screen: the second file goes on in the first column
+    CHECK(arrange(now, after_arrival(now, stood, both, {1, {1, 1}}, grids), grids) == std::vector<Place>{{1, {1, 1}}, {0, {0, 0}}, {1, {0, 0}}, {0, {0, 1}}, {0, {0, 2}}});
+    // icons that were there already and are put elsewhere leave their old cells
+    const std::vector<std::size_t> own{0, 1};
+    CHECK(arrange(before, after_arrival(before, stood, own, {0, {0, 1}}, grids), grids) == std::vector<Place>{{0, {0, 1}}, {0, {1, 0}}, {0, {0, 2}}});
+    // more files than cells, a screen that is not there, an index past the end
+    const std::vector<std::size_t> five{0, 1, 2, 3, 4};
+    CHECK(after_arrival(now, {}, five, {1, {0, 0}}, grids).size() == 4);
+    CHECK(after_arrival(now, stood, both, {2, {0, 0}}, grids) == stood);
+    CHECK(after_arrival(now, stood, both, {-1, {0, 0}}, grids) == stood);
+    CHECK(after_arrival(now, stood, std::vector<std::size_t>{9}, {0, {3, 0}}, grids) == stood);
+}
+
+TEST_CASE("a renamed file keeps its place", "[desktop]") {
+    Layouts layouts{{"one", {{L"c:\\d\\a", {0, {1, 1}}}, {L"c:\\d\\b", {0, {2, 2}}}}}, {"two", {{L"c:\\d\\b", {1, {0, 0}}}}}};
+    rename_place(layouts, L"C:\\d\\A", L"C:\\d\\New");
+    CHECK(layouts == Layouts{{"one", {{L"c:\\d\\new", {0, {1, 1}}}, {L"c:\\d\\b", {0, {2, 2}}}}}, {"two", {{L"c:\\d\\b", {1, {0, 0}}}}}});
+}
+
 TEST_CASE("places are kept for each arrangement of screens by itself", "[desktop]") {
     const std::vector<Grid> big{grid(2560, 1440, 96, 108, 10), grid(1920, 1080, 96, 108, 10)};
     const std::vector<Grid> window{grid(1100, 700, 96, 108, 10)};

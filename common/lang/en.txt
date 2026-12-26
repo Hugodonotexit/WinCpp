@@ -925,7 +925,6 @@ fm_m_unzip = Extract into a folder
 fm_undo_nothing = There is nothing to undo.
 fm_undo_deleted = The last thing done was a delete. Deleted files wait in the Recycle Bin: restore them from there.
 fm_zip_busy = Another archive is still being worked on.
-fm_zip_failed = The archive could not be made or unpacked (tar ended with code {0}).
 tm_suspect = Worth a look
 tm_col_network = Network
 tm_col_level = Level
@@ -1674,3 +1673,12 @@ set_store_removing = Uninstalling…
 
 # settings: changing a program
 set_app_change_ask = Change '{0}'? Its own installer opens.
+
+# files: how far an archive is
+fm_zip_packing = Compressing to {0}
+fm_zip_unpacking = Extracting {0}
+fm_zip_counting = Looking at the files…
+fm_zip_so_far = {0} of {1}
+fm_zip_left_s = About {0} s left
+fm_zip_left_m = About {0} min left
+fm_zip_stopping = Stopping…

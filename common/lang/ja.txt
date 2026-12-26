@@ -921,7 +921,6 @@ fm_m_unzip = フォルダーに展開
 fm_undo_nothing = 元に戻すものはありません。
 fm_undo_deleted = 最後の操作は削除でした。削除したファイルはごみ箱にあります。そこから元に戻してください。
 fm_zip_busy = 別のアーカイブをまだ処理中です。
-fm_zip_failed = アーカイブを作成または展開できませんでした (tar がコード {0} で終了)。
 tm_suspect = 確認する価値あり
 tm_col_network = ネットワーク
 tm_col_level = レベル
@@ -1670,3 +1669,12 @@ set_store_removing = アンインストール中…
 
 # settings: changing a program
 set_app_change_ask = 「{0}」を変更しますか? そのインストーラーが開きます。
+
+# files: how far an archive is
+fm_zip_packing = {0} に圧縮しています
+fm_zip_unpacking = {0} を展開しています
+fm_zip_counting = ファイルを確認しています…
+fm_zip_so_far = {0} / {1}
+fm_zip_left_s = 残り約 {0} 秒
+fm_zip_left_m = 残り約 {0} 分
+fm_zip_stopping = 中止しています…

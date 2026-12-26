@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <windows.h>
+#include <unknwn.h>
 
 #include <wincpp/ui/ui.h>
 
@@ -40,7 +41,21 @@ std::vector<NewKind> new_kinds();
 std::vector<ui::MenuLine> new_lines(std::span<const NewKind> kinds, UINT first);
 /// Asks for a name, starting from a free one, and makes it in `folder`. The value is its path. For a shortcut
 /// Windows' own assistant opens instead, which asks for everything: nothing is known of it here.
-std::optional<std::wstring> make_new(HWND owner, const std::wstring& folder, const NewKind& kind);
+/// `ask` false: under that free name at once, for a caller that lets the user name it where it stands.
+std::optional<std::wstring> make_new(HWND owner, const std::wstring& folder, const NewKind& kind, bool ask = true);
+/// While this lives, the threads on which the shell copies and moves dropped files keep the program alive: at its end
+/// it waits for them. Without it, closing the window would cut a copy off.
+class LetFinish {
+  public:
+    LetFinish();
+    ~LetFinish();
+    LetFinish(const LetFinish&) = delete;
+    LetFinish& operator=(const LetFinish&) = delete;
+
+  private:
+    LONG count_ = 0;
+    IUnknown* ours_ = nullptr;
+};
 /// Windows Terminal in the folder, or the command prompt where there is none.
 void open_terminal(HWND owner, const std::wstring& folder);
 /// Windows' own menu for the files, with everything other programs added to it, at a screen position; all of
@@ -57,9 +72,21 @@ void open_with(HWND owner, const std::wstring& path);
 inline constexpr std::wstring_view kPickOption = L"--pick ";
 /// Drags the files out of the window, to any program that takes files. Returns when the button is released.
 void drag(HWND owner, std::span<const std::wstring> paths);
-/// Lets files be dropped on `window`: they go to the folder `folder` names at that moment, through the shell's own
-/// drop handling (copy, move with Shift, its progress and conflict dialogs). An empty folder takes no drop.
-void accept_drops(HWND window, std::function<std::wstring()> folder);
+/// Where files may be dropped in a window. The points are on the screen.
+struct DropSite {
+    /// The folder under the pointer, asked again as it moves: the place to show a mark too. Empty: no drop there.
+    /// kBinTarget stands for the Recycle Bin.
+    std::function<std::wstring(POINT)> folder;
+    /// The pointer is gone, or the files were dropped: any mark goes.
+    std::function<void()> left;
+    /// Files were let go; what the shell does with them comes after. `stays`: they are in that folder already (or it
+    /// is one of them), so the shell is not asked and nothing is moved. `paths` is empty for what are no files yet.
+    std::function<void(std::span<const std::wstring> paths, const std::wstring& folder, POINT at, bool stays)> dropped;
+};
+inline constexpr std::wstring_view kBinTarget = L"::{645FF040-5081-101B-9F08-00AA002F954E}";
+/// Lets files be dropped on `window`: they go to the folder the site names, through the shell's own drop handling
+/// (copy, move with Shift, a menu for the right button, its progress and conflict dialogs).
+void accept_drops(HWND window, DropSite site);
 void refuse_drops(HWND window);
 
 } // namespace wincpp::files::ops

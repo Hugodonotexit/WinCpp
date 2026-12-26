@@ -1,6 +1,8 @@
 #include "filecore.h"
 
 #include <algorithm>
+#include <set>
+#include <cwctype>
 #include <iterator>
 
 #include <wincpp/index.h>
@@ -365,6 +367,43 @@ bool add_bookmark(std::vector<std::wstring>& folders, std::wstring_view folder) 
     }
     folders.push_back(*path);
     return true;
+}
+
+bool drop_stays(std::span<const std::wstring> paths, std::wstring_view folder) {
+    if (paths.empty()) {
+        return false;
+    }
+    if (std::any_of(paths.begin(), paths.end(), [folder](const std::wstring& one) { return same_folder(one, folder); })) {
+        return true;
+    }
+    return std::all_of(paths.begin(), paths.end(), [folder](const std::wstring& one) {
+        const auto home = parent_of(one);
+        return home && !home->empty() && same_folder(*home, folder);
+    });
+}
+
+std::vector<std::wstring> arrivals(std::span<const Entry> before, std::span<const Entry> now, std::span<const std::wstring> awaited, bool any) {
+    const auto lower = [](std::wstring_view name) {
+        std::wstring out(name);
+        for (wchar_t& c : out) {
+            c = static_cast<wchar_t>(std::towlower(c));
+        }
+        return out;
+    };
+    std::set<std::wstring> known, wanted;
+    for (const Entry& one : before) {
+        known.insert(lower(one.name));
+    }
+    for (const std::wstring& name : awaited) {
+        wanted.insert(lower(name));
+    }
+    std::vector<std::wstring> out;
+    for (const Entry& one : now) {
+        if (const std::wstring name = lower(one.name); !known.contains(name) && (any || wanted.contains(name))) {
+            out.push_back(one.name);
+        }
+    }
+    return out;
 }
 
 bool remove_bookmark(std::vector<std::wstring>& folders, std::wstring_view folder) {
