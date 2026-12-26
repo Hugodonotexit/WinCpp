@@ -21,7 +21,7 @@ namespace wincpp::settings {
 
 namespace {
 
-using DeviceList = wil::unique_any_handle_invalid<decltype(\&SetupDiDestroyDeviceInfoList), SetupDiDestroyDeviceInfoList>;
+using DeviceList = wil::unique_any_handle_invalid<decltype(&SetupDiDestroyDeviceInfoList), SetupDiDestroyDeviceInfoList>;
 
 } // namespace
 
