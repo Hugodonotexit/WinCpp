@@ -77,7 +77,7 @@ std::uint64_t mark_of(const std::uint8_t* bytes, std::size_t count) noexcept;
 
 /// Win+R and Win+I belong to Explorer; as the taskbar we answer them ourselves. The keyboard hook asks this for
 /// every key. It must stay tiny: all typing of the session passes through it.
-enum class KeyAction { none, run, settings, start, snip, files, clip };
+enum class KeyAction { none, run, settings, start, snip, files, clip, desktop, minimize_all, restore_all, others_down, notices, number, number_new };
 struct KeyState {
     bool win = false;  // a Windows key is down
     bool used = false; // it was used for one of ours: its release must not open Start
@@ -88,14 +88,21 @@ struct KeyResult {
     KeyAction action = KeyAction::none;
     bool swallow = false;  // the key goes no further
     bool mask_win = false; // send a key that means nothing before this Windows key release
+    unsigned number = 0;   // of KeyAction::number and number_new: which button of the bar, the first is 0
     bool operator==(const KeyResult&) const = default;
+};
+/// The keys that act on windows and that nobody answers without Explorer's taskbar.
+struct ShellKeys {
+    bool numbers = false; // Win+1 to Win+9: the button of that place, with Shift another window of its program
+    bool windows = false; // Win+D, Win+M, Win+Shift+M, Win+Home, and Win+S and Win+Q, which open the search of the Start menu
+    bool notices = false; // Win+N: the list of notifications
 };
 /// `other_modifiers`: Ctrl, Shift or Alt is down (Win+Shift+R is not ours). `can_run`, `can_settings`: our program
 /// for it is installed; without it the key is Windows' as before. A Windows key pressed and released by itself
 /// opens our Start menu (KeyAction::start) and is masked, so that Windows' own stays shut. `shift_alone`: of the
 /// three only Shift is down; Win+Shift+S is the screen snip, which Explorer answers while it is the shell.
 KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings, bool shift_alone = false,
-    bool can_files = false, bool can_clip = false) noexcept; // Win+E: our file manager, Win+V: our clipboard list, when installed
+    bool can_files = false, bool can_clip = false, ShellKeys shell = {}) noexcept; // Win+E: our file manager, Win+V: our clipboard list, when installed
 
 // ---- pinned programs ----
 
@@ -149,7 +156,11 @@ struct TrayMessage {
     TrayOp op = TrayOp::add;
     bool has_callback = false, has_icon = false, has_tip = false, has_state = false;
     TrayIcon icon;
+    bool has_balloon = false; // a notification to show; without a text the program takes its last one back
+    std::wstring balloon_title, balloon_text;
 };
+/// One argument of a command line, quoted so that a C program reads it back as it is, whatever is in it.
+std::wstring quoted(std::wstring_view argument);
 inline constexpr std::size_t kMaxTrayIcons = 64, kTrayBytes = 8 + 152 + 256; // signature, message, and the icon data up to its state
 /// Nothing for bytes that are no tray message.
 std::optional<TrayMessage> parse_tray(std::string_view bytes);

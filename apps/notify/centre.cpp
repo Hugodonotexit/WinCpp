@@ -120,6 +120,7 @@ void load(HWND h) {
             all = to_wide(*bytes.value());
         }
     }
+    all = merged(all, other_programs());
     g.entries = entries(all, stamp().substr(0, 10), stamp(1).substr(0, 10), t(Text::nt_today), t(Text::nt_yesterday));
     SendMessageW(g.list, WM_SETREDRAW, FALSE, 0);
     SendMessageW(g.list, LB_RESETCONTENT, 0, 0);
@@ -163,6 +164,7 @@ void clear_all(HWND h) {
     if (const auto file = history_file()) {
         DeleteFileW(file->c_str());
     }
+    forget_other_programs();
     load(h);
 }
 

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <objbase.h>
+#include <shellapi.h>
 
 #include <wincpp/utf16.h>
 
@@ -288,6 +289,74 @@ TEST_CASE("the same picture has the same mark, and a changed pixel another", "[t
     CHECK(mark_of(picture.data(), picture.size()) != mark);
     CHECK(mark_of(picture.data(), 0) == 0);
     CHECK(mark_of(nullptr, 16) == 0);
+}
+
+TEST_CASE("the balloon of a tray icon is read, cut and cleaned", "[taskbar]") {
+    const auto put = [](std::string& bytes, std::size_t at, std::wstring_view text) {
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            bytes[at + 2 * i] = static_cast<char>(text[i] & 0xFF);
+            bytes[at + 2 * i + 1] = static_cast<char>(text[i] >> 8);
+        }
+    };
+    constexpr std::size_t kText = 296, kTitle = 812;
+    std::string bytes = tray_bytes(1, 0x5000, 7, 0x10);
+    put(bytes, kText, L"It is safe\nto go");
+    put(bytes, kTitle, L"USB");
+    const auto got = parse_tray(bytes);
+    REQUIRE(got);
+    CHECK(got->has_balloon);
+    CHECK(got->balloon_title == L"USB");
+    CHECK(got->balloon_text == L"It is safe to go");
+    // the flag decides, not what lies in the bytes; and a message that is too short has none
+    put32(bytes, 20, 4);
+    CHECK(!parse_tray(bytes)->has_balloon);
+    put32(bytes, 20, 0x10);
+    CHECK(!parse_tray(bytes.substr(0, 700))->has_balloon);
+    // no end marks: the texts stop at their fields
+    put(bytes, kText, std::wstring(256, L'x'));
+    put(bytes, kTitle, std::wstring(64, L'y'));
+    CHECK(parse_tray(bytes)->balloon_text == std::wstring(255, L'x'));
+    CHECK(parse_tray(bytes)->balloon_title == std::wstring(63, L'y'));
+}
+
+TEST_CASE("an argument from another program stays one argument", "[taskbar]") {
+    CHECK(quoted(L"") == L"\"\"");
+    CHECK(quoted(L"two words") == L"\"two words\"");
+    for (const std::wstring text : {LR"(say "hi" --open x)", LR"(C:\dir\)", LR"(a\\"b)", LR"(\")"}) {
+        int count = 0;
+        const std::wstring line = L"x.exe " + wincpp::taskbar::quoted(text) + L" end";
+        wchar_t** parts = CommandLineToArgvW(line.c_str(), &count);
+        REQUIRE(parts != nullptr);
+        CHECK(count == 3);
+        CHECK(std::wstring(parts[1]) == text);
+        LocalFree(parts);
+    }
+}
+
+TEST_CASE("without Explorer the keys for windows are ours", "[taskbar]") {
+    constexpr unsigned kWin = 0x5B;
+    constexpr ShellKeys kAll{true, true, true};
+    const auto press = [](unsigned vk, bool others, bool shift, ShellKeys shell) {
+        KeyState s;
+        on_key(s, kWin, true, false, true, true);
+        return on_key(s, vk, true, others, true, true, shift, true, true, shell);
+    };
+    CHECK(press('1', false, false, kAll) == KeyResult{KeyAction::number, true, false, 0});
+    CHECK(press('9', false, false, kAll) == KeyResult{KeyAction::number, true, false, 8});
+    CHECK(press('3', true, true, kAll) == KeyResult{KeyAction::number_new, true, false, 2});
+    CHECK(press('0', false, false, kAll) == KeyResult{});
+    CHECK(press('D', false, false, kAll) == KeyResult{KeyAction::desktop, true, false});
+    CHECK(press('M', false, false, kAll) == KeyResult{KeyAction::minimize_all, true, false});
+    CHECK(press('M', true, true, kAll) == KeyResult{KeyAction::restore_all, true, false});
+    CHECK(press(0x24, false, false, kAll) == KeyResult{KeyAction::others_down, true, false});
+    CHECK(press('N', false, false, kAll) == KeyResult{KeyAction::notices, true, false});
+    CHECK(press('S', false, false, kAll) == KeyResult{KeyAction::start, true, false});
+    CHECK(press('D', true, false, kAll) == KeyResult{}); // Win+Ctrl+D makes a virtual desktop
+    CHECK(press('N', true, false, kAll) == KeyResult{});
+    // with Explorer there they stay Explorer's
+    for (const unsigned vk : {unsigned{'1'}, unsigned{'D'}, unsigned{'M'}, unsigned{'N'}, unsigned{'S'}, 0x24U}) {
+        CHECK(press(vk, false, false, {}) == KeyResult{});
+    }
 }
 
 TEST_CASE("Win+R and Win+I are ours only when they can be, and Start stays shut after them", "[taskbar]") {

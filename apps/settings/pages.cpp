@@ -182,13 +182,100 @@ constexpr Tool kTools[] = {
     {Page::about, Text::sq_more, Text::sq_variables, L'\xE943', kRunDll, L"sysdm.cpl,EditEnvironmentVariables"},
     {Page::about, Text::sq_more, Text::sq_remote, L'\xE8AF', L"SystemPropertiesRemote.exe", L"", Text::sq_remote_hint},
     {Page::about, Text::sq_more, Text::sq_manage_pc, L'\xEC7A', kConsole, L"compmgmt.msc"},
+    // the pages of Windows' own Settings, for what ours does not have
+    {Page::display, Text::sw_group, Text::sw_page, L'\xE7F4', L"ms-settings:display", L""},
+    {Page::display, Text::sw_group, Text::sw_display_more, L'\xE9E9', L"ms-settings:display-advanced", L""},
+    {Page::display, Text::sw_group, Text::sw_hdr, L'\xE706', L"ms-settings:display-hdr", L""},
+    {Page::display, Text::sw_group, Text::sw_project, L'\xEBC6', L"ms-settings:project", L""},
+    {Page::sound, Text::sw_group, Text::sw_page, L'\xE767', L"ms-settings:sound", L""},
+    {Page::sound, Text::sw_group, Text::sw_sound_devices, L'\xE7F6', L"ms-settings:sound-devices", L""},
+    {Page::notify, Text::sw_group, Text::sw_page, L'\xEA8F', L"ms-settings:notifications", L""},
+    {Page::notify, Text::sw_group, Text::sw_focus, L'\xE708', L"ms-settings:quiethours", L""},
+    {Page::power, Text::sw_group, Text::sw_page, L'\xE945', L"ms-settings:powersleep", L""},
+    {Page::power, Text::sw_group, Text::sw_energy, L'\xE8BE', L"ms-settings:energyrecommendations", L""},
+    {Page::storage, Text::sw_group, Text::sw_page, L'\xEDA2', L"ms-settings:storagesense", L""},
+    {Page::storage, Text::sw_group, Text::sw_cleanup, L'\xE74D', L"ms-settings:storagerecommendations", L""},
+    {Page::storage, Text::sw_group, Text::sw_save_places, L'\xE74E', L"ms-settings:savelocations", L""},
+    {Page::storage, Text::sw_group, Text::sw_volumes, L'\xEDA2', L"ms-settings:disksandvolumes", L""},
+    {Page::storage, Text::sw_group, Text::sw_backup, L'\xE753', L"ms-settings:backup", L""},
+    {Page::multitask, Text::sw_group, Text::sw_page, L'\xE7C4', L"ms-settings:multitasking", L""},
+    {Page::multitask, Text::sw_group, Text::sw_nearby, L'\xE72D', L"ms-settings:crossdevice", L""},
+    {Page::recovery, Text::sw_group, Text::sw_page, L'\xE777', L"ms-settings:recovery", L""},
+    {Page::recovery, Text::sw_group, Text::sw_troubleshoot, L'\xE90F', L"ms-settings:troubleshoot", L""},
+    {Page::about, Text::sw_group, Text::sw_page, L'\xE946', L"ms-settings:about", L""},
+    {Page::about, Text::sw_group, Text::sw_activation, L'\xE8D7', L"ms-settings:activation", L""},
+    {Page::about, Text::sw_group, Text::sw_components, L'\xE74C', L"ms-settings:systemcomponents", L""},
+    {Page::about, Text::sw_group, Text::sw_developers, L'\xE943', L"ms-settings:developers", L""},
+    {Page::bluetooth, Text::sw_group, Text::sw_page, L'\xE702', L"ms-settings:bluetooth", L""},
+    {Page::bluetooth, Text::sw_group, Text::sw_devices, L'\xE772', L"ms-settings:connecteddevices", L""},
+    {Page::bluetooth, Text::sw_group, Text::sw_phone, L'\xE8EA', L"ms-settings:mobile-devices", L""},
+    {Page::mouse, Text::sw_group, Text::sw_page, L'\xE962', L"ms-settings:mousetouchpad", L""},
+    {Page::mouse, Text::sw_group, Text::sw_touch, L'\xE815', L"ms-settings:devices-touch", L""},
+    {Page::mouse, Text::sw_group, Text::sw_pen, L'\xE76D', L"ms-settings:pen", L""},
+    {Page::keyboard, Text::sw_group, Text::sw_page, L'\xE765', L"ms-settings:typing", L""},
+    {Page::keyboard, Text::sw_group, Text::sw_text_input, L'\xE765', L"ms-settings:personalization-textinput", L""},
+    {Page::printers, Text::sw_group, Text::sw_page, L'\xE749', L"ms-settings:printers", L""},
+    {Page::printers, Text::sw_group, Text::sw_cameras, L'\xE722', L"ms-settings:camera", L""},
+    {Page::printers, Text::sw_group, Text::sw_usb, L'\xE88E', L"ms-settings:usb", L""},
+    {Page::network, Text::sw_group, Text::sw_page, L'\xE774', L"ms-settings:network-status", L""},
+    {Page::network, Text::sw_group, Text::sw_ethernet, L'\xE839', L"ms-settings:network-ethernet", L""},
+    {Page::network, Text::sw_group, Text::sw_vpn, L'\xE705', L"ms-settings:network-vpn", L""},
+    {Page::network, Text::sw_group, Text::sw_dialup, L'\xE717', L"ms-settings:network-dialup", L""},
+    {Page::network, Text::sw_group, Text::sw_data, L'\xE9D2', L"ms-settings:datausage", L""},
+    {Page::network, Text::sw_group, Text::sw_net_more, L'\xE713', L"ms-settings:network-advancedsettings", L""},
+    {Page::wifi, Text::sw_group, Text::sw_page, L'\xE701', L"ms-settings:network-wifi", L""},
+    {Page::wifi, Text::sw_group, Text::sw_known, L'\xE701', L"ms-settings:network-wifisettings", L""},
+    {Page::personalization, Text::sw_group, Text::sw_page, L'\xE771', L"ms-settings:personalization", L""},
+    {Page::personalization, Text::sw_group, Text::sw_themes, L'\xE790', L"ms-settings:themes", L""},
+    {Page::personalization, Text::sw_group, Text::sw_lock, L'\xE72E', L"ms-settings:lockscreen", L""},
+    {Page::personalization, Text::sw_group, Text::sw_lighting, L'\xE781', L"ms-settings:personalization-lighting", L""},
+    {Page::taskbar, Text::sw_group, Text::sw_page, L'\xE90E', L"ms-settings:taskbar", L""},
+    {Page::taskbar, Text::sw_group, Text::sw_start, L'\xE8FC', L"ms-settings:personalization-start", L""},
+    {Page::apps, Text::sw_group, Text::sw_page, L'\xE71D', L"ms-settings:appsfeatures", L""},
+    {Page::programs, Text::sw_group, Text::sw_optional, L'\xE74C', L"ms-settings:optionalfeatures", L""},
+    {Page::programs, Text::sw_group, Text::sw_websites, L'\xE774', L"ms-settings:appsforwebsites", L""},
+    {Page::programs, Text::sw_group, Text::sw_maps, L'\xE707', L"ms-settings:maps", L""},
+    {Page::programs, Text::sw_group, Text::sw_video, L'\xE714', L"ms-settings:videoplayback", L""},
+    {Page::defaults, Text::sw_group, Text::sw_page, L'\xE71D', L"ms-settings:defaultapps", L""},
+    {Page::startup, Text::sw_group, Text::sw_page, L'\xE7B5', L"ms-settings:startupapps", L""},
+    {Page::accounts, Text::sw_group, Text::sw_page, L'\xE77B', L"ms-settings:yourinfo", L""},
+    {Page::accounts, Text::sw_group, Text::sw_signin, L'\xE8D7', L"ms-settings:signinoptions", L""},
+    {Page::accounts, Text::sw_group, Text::sw_passkeys, L'\xE8D7', L"ms-settings:savedpasskeys", L""},
+    {Page::accounts, Text::sw_group, Text::sw_mail, L'\xE715', L"ms-settings:emailandaccounts", L""},
+    {Page::accounts, Text::sw_group, Text::sw_family, L'\xE716', L"ms-settings:family-group", L""},
+    {Page::accounts, Text::sw_group, Text::sw_work, L'\xE821', L"ms-settings:workplace", L""},
+    {Page::time, Text::sw_group, Text::sw_page, L'\xE823', L"ms-settings:dateandtime", L""},
+    {Page::time, Text::sw_group, Text::sw_language, L'\xE775', L"ms-settings:regionlanguage", L""},
+    {Page::time, Text::sw_group, Text::sw_speech, L'\xE720', L"ms-settings:speech", L""},
+    {Page::gaming, Text::sw_group, Text::sw_game_bar, L'\xE7FC', L"ms-settings:gaming-gamebar", L""},
+    {Page::gaming, Text::sw_group, Text::sw_captures, L'\xE722', L"ms-settings:gaming-gamedvr", L""},
+    {Page::access, Text::sw_group, Text::sw_page, L'\xE776', L"ms-settings:easeofaccess", L""},
+    {Page::access, Text::sw_group, Text::sw_filters, L'\xE790', L"ms-settings:easeofaccess-colorfilter", L""},
+    {Page::access, Text::sw_group, Text::sw_pointer, L'\xE8B0', L"ms-settings:easeofaccess-mousepointer", L""},
+    {Page::access, Text::sw_group, Text::sw_effects, L'\xE771', L"ms-settings:easeofaccess-visualeffects", L""},
+    {Page::access, Text::sw_group, Text::sw_hearing, L'\xE7F6', L"ms-settings:easeofaccess-hearingaids", L""},
+    {Page::access, Text::sw_group, Text::sw_eye, L'\xE7B3', L"ms-settings:easeofaccess-eyecontrol", L""},
+    {Page::access, Text::sw_group, Text::sw_voice, L'\xE720', L"ms-settings:easeofaccess-speechrecognition", L""},
+    {Page::privacy, Text::sw_group, Text::sw_page, L'\xE72E', L"ms-settings:privacy", L""},
+    {Page::privacy, Text::sw_group, Text::sw_search, L'\xE721', L"ms-settings:search-permissions", L""},
+    {Page::privacy, Text::sw_group, Text::sw_activity, L'\xE81C', L"ms-settings:privacy-activityhistory", L""},
+    {Page::security, Text::sw_group, Text::sw_page, L'\xEA18', L"ms-settings:windowsdefender", L""},
+    {Page::security, Text::sw_group, Text::sw_find, L'\xE707', L"ms-settings:findmydevice", L""},
+    {Page::security, Text::sw_group, Text::sw_encryption, L'\xE72E', L"ms-settings:deviceencryption", L""},
+    {Page::update, Text::sw_group, Text::sw_page, L'\xE895', L"ms-settings:windowsupdate", L""},
+    {Page::update, Text::sw_group, Text::sw_updates, L'\xE81C', L"ms-settings:windowsupdate-history", L""},
+    {Page::update, Text::sw_group, Text::sw_update_more, L'\xE713', L"ms-settings:windowsupdate-options", L""},
+    {Page::update, Text::sw_group, Text::sw_delivery, L'\xE896', L"ms-settings:delivery-optimization", L""},
 };
 
-/// Where a tool lies; empty when this PC does not have it. Ours are beside this program, or each in a folder of its
+/// Where a tool lies; empty when this PC does not have it. An address of Windows' Settings stays as it is. Ours are beside this program, or each in a folder of its
 /// own as they are installed.
 std::filesystem::path tool_file(const wchar_t* name) {
     std::error_code ec;
     wchar_t folder[MAX_PATH] = {};
+    if (std::wstring_view(name).starts_with(L"ms-settings:")) {
+        return name;
+    }
     if (const std::wstring_view file = name; file.starts_with(L"wincpp-")) {
         const std::filesystem::path here = exe_path().parent_path(), own = file.substr(7, file.size() - 11);
         for (const std::filesystem::path& place : {here / name, here.parent_path() / own / name}) {
@@ -1262,7 +1349,7 @@ std::vector<Setting> more_settings() {
         out.push_back({std::wstring(t(one.name)), {}, one.page});
     }
     for (const Tool& tool : kTools) {
-        if (!tool_file(tool.file).empty()) {
+        if (tool.label != Text::sw_page && !tool_file(tool.file).empty()) {
             out.push_back({std::wstring(t(tool.label)), {}, tool.page});
         }
     }

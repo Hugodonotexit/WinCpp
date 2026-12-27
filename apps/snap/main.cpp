@@ -52,7 +52,7 @@ struct {
 
 /// Windows 11 has a card of its own, drawn by Explorer, unless the user switched it off.
 [[nodiscard]] bool windows_has_its_own() {
-    if (FindWindowW(L"Shell_TrayWnd", nullptr) == nullptr) {
+    if (!explorer_has_taskbar()) { // our own taskbar has a window of that class too, for the tray
         return false; // Explorer is not the shell
     }
     wchar_t build[16] = {};

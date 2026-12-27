@@ -49,7 +49,7 @@ constexpr std::size_t kMostNetworks = 5;
 constexpr int kTime = 60, kDate = 28, kHead = 44, kDays = 28, kWeek = 38, kEvent = 44;
 constexpr std::size_t kMostEvents = 4; // of one day, in sight
 
-enum class Spot { none, wifi, bluetooth, airplane, mute, volume, brightness, status, network, settings, earlier, later, today, day };
+enum class Spot { none, wifi, bluetooth, airplane, mute, volume, brightness, status, network, settings, notices, earlier, later, today, day };
 struct Zone {
     RECT r{};
     Spot spot = Spot::none;
@@ -61,6 +61,7 @@ struct {
     bool clock = false;
     bool stay = false;           // --stay: for a look at it; it takes no keyboard and stays when another window is clicked
     POINT corner{};              // the window's lower right corner, on the screen
+    std::filesystem::path notices; // the program that lists the notifications, empty without it
     std::vector<Zone> zones;     // of the picture as it was last laid out
     Spot hover = Spot::none;
     std::size_t hover_index = 0;
@@ -183,7 +184,11 @@ int lay_out(int width, std::vector<Zone>& zones) {
         g.list_top = y;
         const std::size_t count = pn::events_on(g.events, g.picked).size();
         y += px(kLine) + static_cast<int>(std::clamp<std::size_t>(count, 1, kMostEvents)) * px(kEvent) + (count > kMostEvents ? px(kLine) : 0);
-        return y + pad;
+        if (g.notices.empty()) {
+            return y + pad;
+        }
+        zones.push_back({{pad, y + gap, width - pad, y + gap + px(kFoot)}, Spot::notices, 0});
+        return y + gap + px(kFoot) + pad / 2;
     }
     std::vector<Spot> tiles;
     if (g.wifi_radio || (g.radios && g.radios->wifi)) {
@@ -219,6 +224,9 @@ int lay_out(int width, std::vector<Zone>& zones) {
     for (std::size_t i = 0; i < shown; ++i) {
         zones.push_back({{pad, y, width - pad, y + px(kRow)}, Spot::network, g.scroll + i});
         y += px(kRow);
+    }
+    if (!g.notices.empty()) {
+        zones.push_back({{pad, y, width - pad - px(140) - gap, y + px(kFoot)}, Spot::notices, 0});
     }
     zones.push_back({{width - pad - px(140), y, width - pad, y + px(kFoot)}, Spot::settings, 0});
     return y + px(kFoot) + pad / 2;
@@ -327,6 +335,16 @@ void draw_events(HDC dc, const RECT& all) {
     }
 }
 
+/// The way to the notifications, in the calendar and at the foot of the quick settings.
+void draw_notices(HDC dc, const Zone& zone) {
+    const Palette& p = palette();
+    if (hot(zone)) {
+        round_rect(dc, zone.r, px(8), p.hover);
+    }
+    glyph(dc, L"\xEA8F", {zone.r.left, zone.r.top, zone.r.left + px(36), zone.r.bottom}, p.text, 11);
+    label(dc, t(Text::nt_title), {zone.r.left + px(36), zone.r.top, zone.r.right, zone.r.bottom}, p.text, kLeft);
+}
+
 void draw_clock(HDC dc, const RECT& all) {
     const Palette& p = palette();
     const int pad = px(kPad);
@@ -351,6 +369,8 @@ void draw_clock(HDC dc, const RECT& all) {
             const auto old = wil::SelectObject(dc, g.strong.get());
             label(dc, month, zone.r, hot(zone) ? p.accent : p.text, kLeft);
             y = zone.r.bottom;
+        } else if (zone.spot == Spot::notices) {
+            draw_notices(dc, zone);
         } else if (zone.spot != Spot::day) {
             if (hot(zone)) {
                 round_rect(dc, zone.r, px(8), p.hover);
@@ -438,6 +458,9 @@ void draw(HDC dc, const RECT& all) {
             label(dc, t(state), {zone.r.right - state_width, zone.r.top, zone.r.right - px(8), zone.r.bottom}, n.connected ? p.accent : p.dim, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             break;
         }
+        case Spot::notices:
+            draw_notices(dc, zone);
+            break;
         case Spot::settings:
             if (hot(zone)) {
                 round_rect(dc, zone.r, px(8), p.hover);
@@ -550,6 +573,10 @@ void click(const Zone& zone) {
             }
         }
         break;
+    case Spot::notices:
+        ShellExecuteW(nullptr, L"open", g.notices.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        DestroyWindow(g.main);
+        return;
     case Spot::settings: {
         const std::filesystem::path settings = our_program(L"settings", L"wincpp-settings.exe");
         ShellExecuteW(nullptr, L"open", settings.empty() ? L"ms-settings:" : settings.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -840,6 +867,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR argu
         return 1;
     }
     g.corner = corner_now();
+    g.notices = our_program(L"notify", L"wincpp-notify.exe");
     g.main = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kClass, std::wstring(t(Text::qp_title)).c_str(), WS_POPUP, g.corner.x - px(kWidth), g.corner.y - px(200), px(kWidth), px(200), nullptr,
         nullptr, instance, nullptr);
     if (g.main == nullptr) {

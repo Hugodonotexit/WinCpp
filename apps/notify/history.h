@@ -33,4 +33,17 @@ inline constexpr std::size_t kShown = 300;
 /// The newest `kShown` lines of the history, newest first, a day heading before each day.
 std::vector<Entry> entries(std::wstring_view all, std::wstring_view today, std::wstring_view yesterday, std::wstring_view today_text, std::wstring_view yesterday_text);
 
+/// The title of a line for another program: "Program · title", or only the program where the title says no more.
+std::wstring headed(std::wstring_view app, std::wstring_view title);
+
+/// The lines of both histories by time, oldest first; at the same time ours come first.
+std::wstring merged(std::wstring_view own, std::wstring_view others);
+
+struct Toast {
+    std::wstring title, text;
+    bool operator==(const Toast&) const = default;
+};
+/// What a Windows notification says: the texts of the first <binding> of its XML, without the "via ..." line.
+Toast toast_text(std::wstring_view payload);
+
 } // namespace wincpp::notify

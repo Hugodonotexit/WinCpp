@@ -50,19 +50,19 @@ The same from a terminal opened as administrator, with `wincpp-setup.exe` from t
 |---|---|---|
 | `taskbar` | `wincpp-taskbar` | Taskbar with Start menu (search, recent programs, all apps by letter), pinned programs, tray, clock; optional glass |
 | `windowsstart` | none | Keeps the Windows Start menu (`StartMenuExperienceHost`) from running in the background, as the taskbar above has its own; removing it lets it run again |
-| `windowssearch` | none | Keeps the Windows search window (`SearchHost`) and its six Edge WebView2 processes from running, as the Start menu above searches; Win+S opens nothing then. Removing it lets them run again |
+| `windowssearch` | none | Keeps the Windows search window (`SearchHost`) and its six Edge WebView2 processes from running, as the Start menu above searches; Win+S opens nothing then, or with `shell` the Start menu. Removing it lets them run again |
 | `dock` | `wincpp-dock` | The taskbar's look: bar or floating dock, glass or solid, tint |
 | `desktop` | `wincpp-desktop` | Desktop icons over a picture or video wallpaper |
 | `shell` | `wincpp-shell` | The shell Windows starts at sign-in in place of Explorer: starts the two above and your startup programs, and brings Explorer back if they fail |
 | `files` | `wincpp-files` | File manager with tabs, six views from details to extra large icons with previews, Quick access with your own pinned folders, and drives with their free space; files are dragged onto folders and drives, packed and unpacked with a progress window; deletes go to the Recycle Bin |
 | `taskmgr` | `wincpp-taskmgr` | Task manager: processes, performance, startup, services, rules, and a Boost page |
-| `settings` | `wincpp-settings` | Settings, in the areas you know from Windows 11: display, sound, notifications, power, storage, Bluetooth, mouse, keyboard, printers, network, personalization, apps (uninstall, repair, or add one with `winget`), accounts, time and language, gaming, accessibility, privacy, security and updates, with a search over all of them |
+| `settings` | `wincpp-settings` | Settings, in the areas you know from Windows 11: display, sound, notifications, power, storage, Bluetooth, mouse, keyboard, printers, network, personalization, apps (uninstall, repair, or add one with `winget`), accounts, time and language, gaming, accessibility, privacy, security and updates, with a search over all of them; what it does not have itself is a row that opens the page in Windows' own Settings |
 | `search` | `wincpp-search` | File search by name and inside files, with an index of every NTFS drive |
 | `notepad` | `wincpp-notepad` | Text editor with tabs that keeps a file's encoding and line ends |
 | `calc` | `wincpp-calc` | Calculator: scientific, programmer, unit converter |
 | `photo` | `wincpp-photo` | Picture viewer |
 | `player` | `wincpp-player` | Audio and video player with playlists and subtitles |
-| `notify` | `wincpp-notify` | Notification cards and a notification centre |
+| `notify` | `wincpp-notify` | Notification centre with the notifications of all apps (Win+N with `shell`), and cards for the messages of tray icons |
 | `panel` | `wincpp-panel` | Quick panel from the taskbar's network, volume and clock: Wi-Fi, Bluetooth, airplane mode, brightness, volume, networks, and a calendar with the events of the calendars Windows keeps |
 | `clip` | `wincpp-clip` | Clipboard history on Win+V: the last texts and pictures copied, kept in memory only |
 | `snip` | `wincpp-snip` | Screenshot of a part of the screen on Win+Shift+S: to the clipboard and into Pictures\Screenshots |

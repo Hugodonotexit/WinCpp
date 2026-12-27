@@ -106,8 +106,8 @@ bool desktop_class(std::wstring_view name) noexcept {
     return name == L"Progman" || name == L"WorkerW" || name.starts_with(L"WinCppDesktop");
 }
 
-KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings, bool shift_alone, bool can_files, bool can_clip) noexcept {
-    constexpr unsigned kLeftWin = 0x5B, kRightWin = 0x5C;
+KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, bool can_run, bool can_settings, bool shift_alone, bool can_files, bool can_clip, ShellKeys shell) noexcept {
+    constexpr unsigned kLeftWin = 0x5B, kRightWin = 0x5C, kHome = 0x24;
     if (vk == kLeftWin || vk == kRightWin) {
         KeyResult out;
         if (!down) {
@@ -128,7 +128,20 @@ KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, 
         state.alone = false;
     }
     const bool snip = vk == 'S' && shift_alone;
-    const KeyAction wanted = snip ? KeyAction::snip : vk == 'R' && can_run ? KeyAction::run : vk == 'I' && can_settings ? KeyAction::settings : vk == 'E' && can_files ? KeyAction::files : vk == 'V' && can_clip ? KeyAction::clip : KeyAction::none;
+    KeyAction wanted = snip ? KeyAction::snip : vk == 'R' && can_run ? KeyAction::run : vk == 'I' && can_settings ? KeyAction::settings : vk == 'E' && can_files ? KeyAction::files : vk == 'V' && can_clip ? KeyAction::clip : KeyAction::none;
+    bool with_shift = snip;
+    if (shell.numbers && vk >= '1' && vk <= '9') {
+        wanted = shift_alone ? KeyAction::number_new : KeyAction::number;
+        with_shift = shift_alone;
+    } else if (shell.windows && vk == 'M') {
+        wanted = shift_alone ? KeyAction::restore_all : KeyAction::minimize_all;
+        with_shift = shift_alone;
+    } else if (shell.windows && wanted == KeyAction::none) {
+        wanted = vk == 'D' ? KeyAction::desktop : vk == kHome ? KeyAction::others_down : vk == 'S' || vk == 'Q' ? KeyAction::start : KeyAction::none;
+    }
+    if (shell.notices && vk == 'N') {
+        wanted = KeyAction::notices;
+    }
     if (!down) {
         const bool ours = state.held == vk && state.held != 0;
         if (ours) {
@@ -136,13 +149,14 @@ KeyResult on_key(KeyState& state, unsigned vk, bool down, bool other_modifiers, 
         }
         return {KeyAction::none, ours, false}; // the release of a key we took is taken too
     }
-    if (wanted == KeyAction::none || (other_modifiers && !snip)) {
+    if (wanted == KeyAction::none || (other_modifiers && !with_shift)) {
         return {};
     }
     const bool first = state.held != vk;
     state.held = vk;
     state.used = true;
-    return {first ? wanted : KeyAction::none, true, false};
+    const bool numbered = first && (wanted == KeyAction::number || wanted == KeyAction::number_new);
+    return {first ? wanted : KeyAction::none, true, false, numbered ? vk - '1' : 0};
 }
 
 std::optional<std::vector<std::wstring>> parse_pins(std::string_view text) {
@@ -260,7 +274,33 @@ std::uint32_t u32(std::string_view bytes, std::size_t at) noexcept {
     return out;
 }
 
+/// The text of at most `most` characters at `at`, up to its end mark; the character after them is the end mark, whatever the sender wrote.
+std::wstring text_at(std::string_view bytes, std::size_t at, std::size_t most) {
+    std::wstring out;
+    for (std::size_t i = 0; i < most && at + 2 * i + 1 < bytes.size(); ++i) {
+        const auto c = static_cast<wchar_t>(static_cast<unsigned char>(bytes[at + 2 * i]) | (static_cast<unsigned char>(bytes[at + 2 * i + 1]) << 8));
+        if (c == 0) {
+            break;
+        }
+        out += c < 0x20 ? L' ' : c;
+    }
+    return out;
+}
+
 } // namespace
+
+std::wstring quoted(std::wstring_view argument) {
+    std::wstring out = L"\"";
+    std::size_t slashes = 0;
+    for (const wchar_t c : argument) {
+        if (c == L'"') {
+            out.append(slashes + 1, L'\\'); // the ones before a quote count double, and the quote needs one of its own
+        }
+        slashes = c == L'\\' ? slashes + 1 : 0;
+        out += c;
+    }
+    return out.append(slashes, L'\\') + L'"';
+}
 
 std::optional<TrayMessage> parse_tray(std::string_view bytes) {
     // DWORD signature, DWORD message, then NOTIFYICONDATA with 32-bit handles: cbSize, hWnd, uID, uFlags,
@@ -287,13 +327,12 @@ std::optional<TrayMessage> parse_tray(std::string_view bytes) {
     out.icon.callback = u32(bytes, kData + 16);
     out.icon.icon = u32(bytes, kData + 20);
     if (out.has_tip) {
-        for (std::size_t i = 0; i < 127; ++i) { // the last of the 128 is the end mark, whatever the sender wrote
-            const auto c = static_cast<wchar_t>(static_cast<unsigned char>(bytes[kTip + 2 * i]) | (static_cast<unsigned char>(bytes[kTip + 2 * i + 1]) << 8));
-            if (c == 0) {
-                break;
-            }
-            out.icon.tip += c < 0x20 ? L' ' : c;
-        }
+        out.icon.tip = text_at(bytes, kTip, 127);
+    }
+    if ((out.op == TrayOp::add || out.op == TrayOp::modify) && (flags & 0x10) != 0 && bytes.size() >= kState + 8 + 512 + 4 + 128) { // NIF_INFO
+        out.has_balloon = true;
+        out.balloon_text = text_at(bytes, kState + 8, 255);
+        out.balloon_title = text_at(bytes, kState + 8 + 512 + 4, 63); // after uTimeout
     }
     if (out.has_state) {
         const std::uint32_t state = u32(bytes, kState), mask = u32(bytes, kState + 4);
@@ -331,7 +370,7 @@ bool apply_tray(std::vector<TrayIcon>& icons, const TrayMessage& message) {
         fresh.window = message.icon.window;
         fresh.id = message.icon.id;
         icons.push_back(std::move(fresh));
-        return apply_tray(icons, TrayMessage{TrayOp::modify, message.has_callback, message.has_icon, message.has_tip, message.has_state, message.icon}), true;
+        return apply_tray(icons, TrayMessage{TrayOp::modify, message.has_callback, message.has_icon, message.has_tip, message.has_state, message.icon, false, {}, {}}), true;
     }
     if (message.op == TrayOp::add) {
         return false; // it is there already: Windows refuses a second add too

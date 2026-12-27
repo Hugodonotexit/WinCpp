@@ -10,7 +10,7 @@
 // The notification area works only with --replace: programs give their icons to the first "Shell_TrayWnd" they find,
 // which is ours then. The preview shows network, volume, battery and the clock, and no tray icons.
 // shortcut: one bar on the primary screen; a button per window and per pinned program, no Start of its own yet; tray icons have no
-// tooltips and no balloons.
+// tooltips; their notifications are shown by wincpp-notify.
 #include <algorithm>
 #include <filesystem>
 #include <map>
@@ -59,6 +59,7 @@ namespace {
 
 constexpr wchar_t kClass[] = L"WinCppTaskbar";
 constexpr UINT kAppBar = WM_APP + 1, kKey = WM_APP + 2; // kKey: the keyboard hook asks for wparam = a KeyAction
+constexpr UINT kBalloon = WM_APP + 3;                    // the card of the notification with the number wparam is gone
 constexpr UINT_PTR kRefresh = 1, kTick = 2, kTip = 3, kGlass = 4, kPeek = 5, kInputLook = 6; // kTip: the mouse rested long enough for a tooltip; kGlass: what is behind the bars may have changed
 constexpr int kHeight = 44, kGap = 4, kStart = 44, kClock = 96, kMinButton = 44, kTrayIcon = 28, kStatus = 34, kBattery = 58, kInput = 40;
 constexpr wchar_t kTrayClass[] = L"Shell_TrayWnd";
@@ -102,7 +103,7 @@ struct {
     tb::inputs::Now input; // what the window with the keyboard types with; its target is the last window that was not ours
     int ticks = 0;
     tb::KeyState keys;
-    std::filesystem::path settings, files, clip, snip; // our programs for Win+I, Win+E, Win+V and Win+Shift+S, empty when not installed
+    std::filesystem::path settings, files, clip, snip, notify; // our programs for Win+I, Win+E, Win+V, Win+Shift+S and Win+N, empty when not installed
     bool stepped_aside = false;               // hidden while a full-screen window is in front
 } g;
 
@@ -1200,9 +1201,14 @@ LRESULT CALLBACK key_hook(int code, WPARAM wp, LPARAM lp) {
             const bool shift_alone = GetAsyncKeyState(VK_SHIFT) < 0 && GetAsyncKeyState(VK_CONTROL) >= 0 && GetAsyncKeyState(VK_MENU) >= 0;
             // Explorer opens the Run box when it is the shell; without it nobody does. Asked at Win+R only
             const bool no_run_box = down && g.keys.win && key->vkCode == 'R' && !explorer_has_taskbar();
-            const tb::KeyResult result = tb::on_key(g.keys, key->vkCode, down, others, no_run_box, !g.settings.empty(), shift_alone, !g.files.empty(), !g.clip.empty());
+            // the same for the keys that put windows away. The numbers mean the buttons one sees, and those are ours
+            const DWORD vk = key->vkCode;
+            const bool window_key = vk == 'D' || vk == 'M' || vk == VK_HOME || vk == 'S' || vk == 'Q' || vk == 'N';
+            const bool nobody = down && g.keys.win && window_key && !explorer_has_taskbar();
+            const tb::ShellKeys shell{true, nobody, nobody && !g.notify.empty()};
+            const tb::KeyResult result = tb::on_key(g.keys, vk, down, others, no_run_box, !g.settings.empty(), shift_alone, !g.files.empty(), !g.clip.empty(), shell);
             if (result.action != tb::KeyAction::none) {
-                PostMessageW(g.main, kKey, static_cast<WPARAM>(result.action), 0);
+                PostMessageW(g.main, kKey, static_cast<WPARAM>(result.action), static_cast<LPARAM>(result.number));
             }
             if (result.mask_win) {
                 // a key that means nothing, between Win down and Win up: Windows then does not open Start
@@ -1229,26 +1235,85 @@ void open_run_box() {
     }
 }
 
-/// "Show the desktop": every open window goes down; asked again while they are still down, the same ones come back.
-void show_desktop() {
-    static std::vector<HWND> lowered;
-    const bool back = !lowered.empty() && std::all_of(lowered.begin(), lowered.end(), [](HWND one) { return !IsWindow(one) || IsIconic(one) != FALSE; });
-    if (back) {
-        for (auto one = lowered.rbegin(); one != lowered.rend(); ++one) { // the last one lowered was at the back
-            if (IsWindow(*one)) {
-                ShowWindowAsync(*one, SW_SHOWNOACTIVATE);
-            }
+std::vector<HWND> g_lowered; // the windows put away together, the front one first
+
+/// Brings back what was put away together and is still down.
+void raise_all() {
+    for (auto one = g_lowered.rbegin(); one != g_lowered.rend(); ++one) { // the last one lowered was at the back
+        if (IsWindow(*one) && IsIconic(*one)) {
+            ShowWindowAsync(*one, SW_SHOWNOACTIVATE);
         }
-        lowered.clear();
-        return;
     }
-    lowered.clear();
+    g_lowered.clear();
+}
+
+/// Puts every open window away but `except`. What an earlier call put away and is still down stays on the list.
+void lower_all(HWND except) {
+    std::vector<HWND> before = std::exchange(g_lowered, {});
     for (HWND one = GetTopWindow(nullptr); one != nullptr; one = GetWindow(one, GW_HWNDNEXT)) { // from the front to the back
         const bool listed = std::any_of(g.windows.begin(), g.windows.end(), [one](const Entry& e) { return e.window == one; });
-        if (listed && IsIconic(one) == FALSE && (GetWindowLongPtrW(one, GWL_STYLE) & WS_MINIMIZEBOX) != 0) {
-            lowered.push_back(one);
+        if (listed && one != except && IsIconic(one) == FALSE && (GetWindowLongPtrW(one, GWL_STYLE) & WS_MINIMIZEBOX) != 0) {
+            g_lowered.push_back(one);
             ShowWindowAsync(one, SW_SHOWMINNOACTIVE);
         }
+    }
+    for (HWND one : before) {
+        if (IsWindow(one) && IsIconic(one) && std::find(g_lowered.begin(), g_lowered.end(), one) == g_lowered.end()) {
+            g_lowered.push_back(one);
+        }
+    }
+}
+
+[[nodiscard]] bool all_down() {
+    return !g_lowered.empty() && std::all_of(g_lowered.begin(), g_lowered.end(), [](HWND one) { return !IsWindow(one) || IsIconic(one) != FALSE; });
+}
+
+/// "Show the desktop": every open window goes down; asked again while they are still down, the same ones come back.
+void show_desktop() {
+    const bool open = std::any_of(g.windows.begin(), g.windows.end(), [](const Entry& e) {
+        return IsWindow(e.window) && !IsIconic(e.window) && (GetWindowLongPtrW(e.window, GWL_STYLE) & WS_MINIMIZEBOX) != 0;
+    });
+    if (all_down() && !open) {
+        raise_all();
+    } else {
+        lower_all(nullptr);
+    }
+}
+
+/// Win+Home: everything but the window in use goes down, and comes back the second time.
+void lower_others() {
+    const HWND front = GetForegroundWindow();
+    const bool open = std::any_of(g.windows.begin(), g.windows.end(), [front](const Entry& e) {
+        return e.window != front && IsWindow(e.window) && !IsIconic(e.window) && (GetWindowLongPtrW(e.window, GWL_STYLE) & WS_MINIMIZEBOX) != 0;
+    });
+    if (all_down() && !open) {
+        raise_all();
+    } else {
+        lower_all(front);
+    }
+}
+
+/// Win+1 to Win+9: the program of that button. Not running, it starts; with several windows each press shows the next.
+void press_number(std::size_t place, bool another) {
+    if (place >= g.items.size()) {
+        return;
+    }
+    const tb::Item item = g.items[place];
+    const std::vector<HWND> all = windows_of(item);
+    if (another || all.empty()) {
+        const std::wstring what = item.pin >= 0 ? g.pins[static_cast<std::size_t>(item.pin)].path
+            : item.window >= 0                  ? std::wstring(g.windows[static_cast<std::size_t>(item.window)].program)
+                                                : std::wstring();
+        if (!what.empty()) {
+            ShellExecuteW(nullptr, L"open", what.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        return;
+    }
+    const auto in_use = std::find(all.begin(), all.end(), GetForegroundWindow());
+    if (all.size() == 1 || in_use == all.end()) {
+        activate(front_of(item));
+    } else {
+        activate(std::next(in_use) == all.end() ? all.front() : *std::next(in_use));
     }
 }
 
@@ -1548,6 +1613,75 @@ void tray_send(const tb::TrayIcon& icon, bool right) {
     }
 }
 
+// ---- notifications of tray icons ("balloons"): each is a card of wincpp-notify, which ends with 10 when it was clicked ----
+
+struct Balloon {
+    std::uint32_t window = 0, id = 0; // whose
+    wil::unique_process_information card;
+    HANDLE wait = nullptr;
+};
+std::map<std::uint32_t, Balloon> g_balloons; // on screen now
+std::uint32_t g_last_balloon = 0;
+constexpr std::size_t kMaxBalloons = 5; // as many as fit above each other; a program that floods gets no more
+constexpr DWORD kCardClicked = 10;
+
+void tell_balloon(const Balloon& balloon, UINT what) {
+    const auto icon = std::ranges::find_if(g.tray, [&](const tb::TrayIcon& i) { return i.window == balloon.window && i.id == balloon.id; });
+    if (icon != g.tray.end()) {
+        POINT where{};
+        GetCursorPos(&where);
+        const tb::TrayClick click = tb::tray_click(*icon, what, where.x, where.y);
+        PostMessageW(reinterpret_cast<HWND>(static_cast<ULONG_PTR>(icon->window)), click.message, static_cast<WPARAM>(click.wparam), static_cast<LPARAM>(click.lparam));
+    }
+}
+
+/// Takes the cards of this icon away: it has something newer to say, or nothing any more.
+void close_balloons(std::uint32_t window, std::uint32_t id) {
+    for (const auto& [number, balloon] : g_balloons) {
+        if (balloon.window == window && balloon.id == id) {
+            EnumThreadWindows(balloon.card.dwThreadId, [](HWND h, LPARAM) -> BOOL { return PostMessageW(h, WM_CLOSE, 0, 0), TRUE; }, 0);
+        }
+    }
+}
+
+void show_balloon(const tb::TrayMessage& message) {
+    close_balloons(message.icon.window, message.icon.id);
+    if (g.notify.empty() || message.balloon_text.empty() || g_balloons.size() >= kMaxBalloons) {
+        return;
+    }
+    Balloon balloon;
+    balloon.window = message.icon.window;
+    balloon.id = message.icon.id;
+    const std::wstring program = program_of(reinterpret_cast<HWND>(static_cast<ULONG_PTR>(balloon.window)));
+    std::wstring line = tb::quoted(g.notify.native()) + L" --tray " + tb::quoted(program) + L" " + tb::quoted(message.balloon_title) + L" " + tb::quoted(message.balloon_text);
+    STARTUPINFOW start = {};
+    start.cb = sizeof(start);
+    wil::unique_process_information made;
+    if (!CreateProcessW(g.notify.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &made)) {
+        return;
+    }
+    balloon.card = std::move(made);
+    const std::uint32_t number = ++g_last_balloon;
+    const auto ended = [](void* context, BOOLEAN) { PostMessageW(g.main, kBalloon, reinterpret_cast<WPARAM>(context), 0); };
+    if (!RegisterWaitForSingleObject(&balloon.wait, balloon.card.hProcess, ended, reinterpret_cast<void*>(static_cast<ULONG_PTR>(number)), INFINITE, WT_EXECUTEONLYONCE)) {
+        return; // the card shows all the same; only its owner hears nothing of a click
+    }
+    tell_balloon(balloon, 0x0402); // NIN_BALLOONSHOW
+    g_balloons.emplace(number, std::move(balloon));
+}
+
+void balloon_done(std::uint32_t number) {
+    const auto at = g_balloons.find(number);
+    if (at == g_balloons.end()) {
+        return;
+    }
+    DWORD code = 0;
+    GetExitCodeProcess(at->second.card.hProcess, &code);
+    static_cast<void>(UnregisterWait(at->second.wait)); // it has fired: nothing is left to wait for
+    tell_balloon(at->second, code == kCardClicked ? 0x0405 : 0x0404); // NIN_BALLOONUSERCLICK, NIN_BALLOONTIMEOUT
+    g_balloons.erase(at);
+}
+
 // ---- the menu of tray icons: a small window over the arrow ----
 
 constexpr wchar_t kTrayMenuClass[] = L"WinCppTrayMenu";
@@ -1681,6 +1815,9 @@ LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             redraw_all();
+        }
+        if (message->has_balloon) {
+            show_balloon(*message); // after the icon is known: it says how its owner wants to be told of a click
         }
         return TRUE;
     }
@@ -2482,7 +2619,12 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             take_place();
         }
         return 0;
-    case kKey:
+    case kKey: {
+        // Windows gives the front only to who was typed or clicked at, and a hook sees the key without getting it: a
+        // mouse move of no distance counts as ours
+        INPUT nothing = {};
+        nothing.type = INPUT_MOUSE;
+        SendInput(1, &nothing, sizeof(nothing));
         if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::run) {
             open_run_box();
         } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::settings) {
@@ -2500,7 +2642,24 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::start && !g_bars.empty()) {
             call_up_bar();
             tb::start::toggle(g_bars.front().window); // the Windows key: the menu of the main screen's bar
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::desktop) {
+            show_desktop();
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::minimize_all) {
+            lower_all(nullptr);
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::restore_all) {
+            raise_all();
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::others_down) {
+            lower_others();
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::notices) {
+            ShellExecuteW(nullptr, L"open", g.notify.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        } else if (static_cast<tb::KeyAction>(wp) == tb::KeyAction::number || static_cast<tb::KeyAction>(wp) == tb::KeyAction::number_new) {
+            close_preview();
+            press_number(static_cast<std::size_t>(lp), static_cast<tb::KeyAction>(wp) == tb::KeyAction::number_new);
         }
+        return 0;
+    }
+    case kBalloon:
+        balloon_done(static_cast<std::uint32_t>(wp));
         return 0;
     case kAppBar:
         if (wp == ABN_POSCHANGED) {
@@ -2608,6 +2767,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         g.files = our_program(L"files", L"wincpp-files.exe");
         g.clip = our_program(L"clip", L"wincpp-clip.exe");
         g.snip = our_program(L"snip", L"wincpp-snip.exe");
+        g.notify = our_program(L"notify", L"wincpp-notify.exe");
         keyboard.reset(SetWindowsHookExW(WH_KEYBOARD_LL, key_hook, GetModuleHandleW(nullptr), 0));
     }
     start_tips();

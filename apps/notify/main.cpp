@@ -1,6 +1,7 @@
 // wincpp-notify <title> <text…> [--open <file or link>] shows a card in the screen corner and records it;
 // wincpp-notify alone opens the notification centre. "Do not disturb" there keeps the record and shows nothing.
-// Only WinCpp's own notifications: reading other apps' toasts needs a Store package identity.
+// Windows shows the notifications of Store and newer programs itself; the centre lists them with ours. `--tray <program> <title>
+// <text>` is the taskbar asking for the card of a tray icon's notification.
 #include <string>
 #include <vector>
 
@@ -54,6 +55,17 @@ std::wstring stamp(int days_back) {
     }
     wchar_t out[32];
     swprintf_s(out, L"%04u-%02u-%02u %02u:%02u", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute);
+    return out;
+}
+
+std::wstring stamp_of(const FILETIME& at) {
+    SYSTEMTIME utc{};
+    SYSTEMTIME local{};
+    if (!FileTimeToSystemTime(&at, &utc) || !SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) {
+        return {};
+    }
+    wchar_t out[32];
+    swprintf_s(out, L"%04u-%02u-%02u %02u:%02u", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute);
     return out;
 }
 
@@ -126,6 +138,11 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     const std::vector<std::wstring> args = notify::arguments();
     if (args.empty()) {
         return notify::show_centre();
+    }
+    if (args[0] == L"--tray" && args.size() == 4) { // all that follows is another program's text: nothing in it is an option
+        const std::wstring app = notify::program_name(args[1]);
+        notify::record(notify::line(notify::stamp(), notify::headed(app, args[2]), args[3], L""));
+        return notify::quiet() ? 0 : notify::show_card(args[2].empty() ? app : args[2], args[3], std::nullopt, app);
     }
     const notify::Request request = notify::split_open(std::span(args).subspan(1));
     notify::record(notify::line(notify::stamp(), args[0], request.text, request.open.value_or(L"")));

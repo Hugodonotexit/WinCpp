@@ -73,3 +73,25 @@ TEST_CASE("dates are labelled", "[notify]") {
     CHECK(date_label(L"2026-01-02", L"2026-12-14", L"2026-12-13", L"Today", L"Yesterday") == L"02.01.2026");
     CHECK(date_label(L"garbage", L"a", L"b", L"T", L"Y") == L"garbage");
 }
+
+TEST_CASE("notifications of other programs stand between ours, by time", "[notify]") {
+    CHECK(headed(L"Mail", L"Hello") == L"Mail \u00b7 Hello");
+    CHECK(headed(L"Mail", L"") == L"Mail");
+    CHECK(headed(L"Mail", L"Mail") == L"Mail");
+    CHECK(headed(L"", L"Hello") == L"Hello");
+    const std::wstring own = L"2026-12-14 10:00\ta\t\t\n2026-12-14 12:00\tc\t\t\n";
+    CHECK(merged(own, L"2026-12-14 11:00\tb\t\t\n2026-12-14 12:00\td\t\t\n") == L"2026-12-14 10:00\ta\t\t\n2026-12-14 11:00\tb\t\t\n2026-12-14 12:00\tc\t\t\n2026-12-14 12:00\td\t\t\n");
+    CHECK(merged(own, L"") == own);
+    CHECK(merged(L"", L"").empty());
+}
+
+TEST_CASE("the words of a Windows notification are read from its XML", "[notify]") {
+    CHECK(toast_text(L"<toast><visual><binding template=\"ToastGeneric\"><text>New mail</text><text hint-maxLines=\"2\">Tea &amp; cake &lt;3</text><text>today</text></binding></visual></toast>")
+          == Toast{L"New mail", L"Tea & cake <3 today"});
+    CHECK(toast_text(L"<binding><text/><text placement=\"attribution\">via Web</text><text>One</text></binding><binding><text>Two</text></binding>") == Toast{L"One", L""});
+    CHECK(toast_text(L"<binding><textbox>no</textbox><text><![CDATA[a < b]]></text></binding>") == Toast{L"a < b", L""});
+    CHECK(toast_text(L"") == Toast{});
+    CHECK(toast_text(L"no markup at all") == Toast{});
+    CHECK(toast_text(L"<binding><text") == Toast{});
+    CHECK(toast_text(L"<binding><text>cut sho") == Toast{L"cut sho", L""});
+}

@@ -104,7 +104,7 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
   WinCpp taskbar ends the Windows Start menu (`StartMenuExperienceHost`) and the Windows search window (`SearchHost`,
   with its six Edge WebView2 processes; 63 MB together on the PC this was written on). Windows starts them again a few
   times and then gives up. If something keeps asking for one, the taskbar lets it be after twenty ends, for the rest of
-  ten minutes. Without `SearchHost`, Win+S opens nothing. Removing the taskbar removes both first. Up to 0.2.6.0 there
+  ten minutes. Without `SearchHost`, Win+S opens nothing, or with `shell` the Start menu. Removing the taskbar removes both first. Up to 0.2.6.0 there
   was only the value, which Windows 11 does not heed for its Start menu.
 - **`launcher`**, the Alt+Space search card of versions up to 0.2.5, is gone, and with it the Lua mods. Where it is
   installed, the next install or update check of a newer version removes it. Programs are found in the Start menu,
@@ -116,6 +116,9 @@ Your own settings are in `%APPDATA%\WinCpp` and `%LOCALAPPDATA%\WinCpp`. Uninsta
   that list into a file and changes nothing. Not started: programs that ask for administrator rights at their
   start (Windows does not start those at sign-in either), the machine-wide `RunOnce` list, and the startup tasks
   of Store apps.
+  The taskbar then also answers the keys Explorer did: Win+D shows the desktop, Win+M and Win+Shift+M put all windows
+  down and back, Win+Home all but the one in front, Win+S and Win+Q open the Start menu to search, and Win+N opens the
+  list of notifications if `notify` is installed. Messages of tray icons come up as cards of `notify`.
   A taskbar or desktop of ours that goes away is started again; if it will not stay up, Explorer is. By hand:
   Ctrl+Alt+Del, Task Manager, Run new task, `wincpp-shell --restore`. Uninstalling the component writes the old
   `Shell` value back. Installed into a running session, it ends Explorer's taskbar and desktop once ours are up.

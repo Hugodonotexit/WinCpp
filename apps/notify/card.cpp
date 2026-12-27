@@ -31,7 +31,8 @@ struct Geometry {
 };
 
 struct Card {
-    std::wstring title, body;
+    std::wstring title, body, app;
+    bool clicked = false;
     std::optional<std::wstring> open;
     Geometry geo;
     Phase phase = Phase::in;
@@ -99,7 +100,7 @@ void paint(HDC dc, const RECT& r) {
                             button_font = make_font(L"Segoe UI", 10, FW_SEMIBOLD);
     {
         const auto old = wil::SelectObject(dc, tiny.get());
-        label(dc, L"WinCpp", {px(42), px(12), px(260), px(36)}, p.dim, DT_LEFT | DT_NOPREFIX);
+        label(dc, g.app.empty() ? L"WinCpp" : g.app, {px(42), px(12), px(260), px(36)}, p.dim, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     if (g.hover) {
         if (g.hot == Hot::close) {
@@ -238,8 +239,13 @@ LRESULT CALLBACK card_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_LBUTTONUP:
-        if (hit(point(lp)) != Hot::close && g.open) {
-            open_target(h, *g.open);
+        if (hit(point(lp)) != Hot::close) {
+            g.clicked = true;
+            if (g.open) {
+                open_target(h, *g.open);
+            } else if (!g.app.empty()) {
+                AllowSetForegroundWindow(ASFW_ANY); // the program answers the click with a window; ours is the click, so ours is the say
+            }
         }
         leave(h);
         return 0;
@@ -265,11 +271,12 @@ std::optional<int> highest_card() {
 
 } // namespace
 
-int show_card(const std::wstring& title, const std::wstring& body, const std::optional<std::wstring>& open) {
+int show_card(const std::wstring& title, const std::wstring& body, const std::optional<std::wstring>& open, const std::wstring& app) {
     const std::optional<int> above = highest_card(); // before this card's own window exists
     g.title = title;
     g.body = body;
     g.open = open;
+    g.app = app;
     g.geo = geometry(body, open.has_value());
     const HWND h = window(kClass, title, kWidth, 100, card_proc, WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED);
     if (h == nullptr) {
@@ -296,7 +303,7 @@ int show_card(const std::wstring& title, const std::wstring& body, const std::op
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
         DispatchMessageW(&m);
     }
-    return 0;
+    return g.clicked && !g.app.empty() ? kClicked : 0;
 }
 
 } // namespace wincpp::notify
