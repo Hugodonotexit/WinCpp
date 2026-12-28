@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "setmodel.h"
 #include "setsecurity.h"
 
 namespace wincpp::settings {
@@ -28,10 +29,6 @@ struct InstallRun {
 InstallRun install_updates(bool picked, const std::vector<std::wstring>& picks);
 
 /// What Windows Update did, newest first; from its own record, without asking the internet.
-struct PastUpdate {
-    std::wstring title, date;
-    bool ok = false;
-};
 std::vector<PastUpdate> past_updates(long most);
 
 } // namespace wincpp::settings

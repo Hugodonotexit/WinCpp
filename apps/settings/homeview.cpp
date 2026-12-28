@@ -21,8 +21,8 @@ constexpr ULONGLONG kRiseMs = 320, kStaggerMs = 22; // each tile starts a little
 
 struct State {
     std::wstring heading;
-    std::vector<Tile> tiles;
-    std::optional<std::size_t> hover, focus;
+    std::vector<Tile> tiles, facts;
+    std::optional<std::size_t> hover, focus, over_fact;
     bool tracking = false;
     ULONGLONG opened = 0; // tick of the opening motion's start
     bool rising = false;
@@ -34,14 +34,20 @@ int logical(int device) noexcept {
     return MulDiv(device, 1000, std::max(px(1000), 1));
 }
 
-std::vector<TileBox> boxes(HWND h) {
+HomePlan boxes(HWND h) {
     RECT r{};
     GetClientRect(h, &r);
-    return home_layout(g.tiles.size(), logical(r.right));
+    return home_plan(g.facts.size(), g.tiles.size(), logical(r.right), logical(r.bottom));
 }
 
-std::optional<std::size_t> tile_under(HWND h, LPARAM lp) {
-    return home_at(boxes(h), logical(GET_X_LPARAM(lp)), logical(GET_Y_LPARAM(lp)));
+struct Under {
+    std::optional<std::size_t> tile, fact;
+};
+
+Under under(HWND h, LPARAM lp) {
+    const HomePlan plan = boxes(h);
+    const int x = logical(GET_X_LPARAM(lp)), y = logical(GET_Y_LPARAM(lp));
+    return {home_at(plan.tiles, x, y), home_at(plan.facts, x, y)};
 }
 
 bool motion_wanted() {
@@ -65,12 +71,27 @@ void paint(HWND h, HDC dc, const RECT& r) {
     const std::wstring face(font_face(current_style()));
     fill(dc, r, p.bg);
     SetBkMode(dc, TRANSPARENT);
-    const auto heading_font = make_font(face, 20, FW_SEMIBOLD), title_font = make_font(face, 11, FW_SEMIBOLD), hint_font = make_font(face, 9);
+    const auto heading_font = make_font(face, 20, FW_SEMIBOLD), title_font = make_font(face, 11, FW_SEMIBOLD), hint_font = make_font(face, 9), fact_font = make_font(face, 10, FW_SEMIBOLD);
     const HGDIOBJ before = SelectObject(dc, heading_font.get());
     label(dc, g.heading, RECT{px(kHomeMargin), px(20), r.right - px(kHomeMargin), px(60)}, p.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    const std::vector<TileBox> layout = boxes(h);
+    const HomePlan plan = boxes(h);
+    const std::vector<TileBox>& layout = plan.tiles;
     const bool fluent = is_fluent(current_style());
     const int radius = fluent ? px(card_radius(current_style()) * 2) : is_square(current_style()) ? 0 : px(12);
+    constexpr UINT kLine = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+    for (std::size_t i = 0; i < plan.facts.size() && i < g.facts.size(); ++i) {
+        const TileBox& b = plan.facts[i];
+        const Tile& fact = g.facts[i];
+        const RECT box{px(b.x), px(b.y), px(b.x + b.w), px(b.y + b.h)};
+        if (g.over_fact == i) {
+            round_rect(dc, box, radius, p.hover, p.hover);
+        }
+        glyph(dc, fact.glyph, RECT{box.left + px(12), box.top, box.left + px(44), box.bottom}, p.accent, 16);
+        SelectObject(dc, hint_font.get());
+        label(dc, fact.title, RECT{box.left + px(54), box.top + px(12), box.right - px(8), box.top + px(32)}, p.dim, kLine);
+        SelectObject(dc, fact_font.get());
+        label(dc, fact.hint, RECT{box.left + px(54), box.top + px(32), box.right - px(8), box.top + px(54)}, p.text, kLine);
+    }
     for (std::size_t i = 0; i < layout.size() && i < g.tiles.size(); ++i) {
         const float shown = progress(i);
         if (shown <= 0.0F) {
@@ -94,9 +115,9 @@ void paint(HWND h, HDC dc, const RECT& r) {
     SelectObject(dc, before);
 }
 
-void pick(HWND h, std::size_t index) {
-    if (index < g.tiles.size()) {
-        PostMessageW(GetParent(h), kTilePicked, g.tiles[index].id, 0);
+void pick(HWND h, const std::vector<Tile>& from, std::size_t index) {
+    if (index < from.size()) {
+        PostMessageW(GetParent(h), kTilePicked, from[index].id, 0);
     }
 }
 
@@ -130,8 +151,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, h, 0};
             g.tracking = TrackMouseEvent(&track) != FALSE;
         }
-        if (const auto now = tile_under(h, lp); now != g.hover) {
-            g.hover = now;
+        if (const Under now = under(h, lp); now.tile != g.hover || now.fact != g.over_fact) {
+            g.hover = now.tile;
+            g.over_fact = now.fact;
             InvalidateRect(h, nullptr, FALSE);
         }
         return 0;
@@ -139,14 +161,17 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSELEAVE:
         g.tracking = false;
         g.hover.reset();
+        g.over_fact.reset();
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_LBUTTONDOWN:
         SetFocus(h);
         return 0;
     case WM_LBUTTONUP:
-        if (const auto tile = tile_under(h, lp)) {
-            pick(h, *tile);
+        if (const Under at = under(h, lp); at.tile) {
+            pick(h, g.tiles, *at.tile);
+        } else if (at.fact) {
+            pick(h, g.facts, *at.fact);
         }
         return 0;
     case WM_GETDLGCODE:
@@ -163,7 +188,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             const HomeKey key = wp == VK_LEFT ? HomeKey::left : wp == VK_RIGHT ? HomeKey::right : wp == VK_UP ? HomeKey::up : HomeKey::down;
             g.focus = home_move(g.focus, key, columns, g.tiles.size());
         } else if ((wp == VK_RETURN || wp == VK_SPACE) && g.focus) {
-            pick(h, *g.focus);
+            pick(h, g.tiles, *g.focus);
         } else {
             return DefWindowProcW(h, msg, wp, lp);
         }
@@ -197,10 +222,16 @@ void set_tiles(HWND view, std::wstring heading, std::vector<Tile> tiles) {
     InvalidateRect(view, nullptr, FALSE);
 }
 
+void set_facts(HWND view, std::vector<Tile> facts) {
+    g.facts = std::move(facts);
+    InvalidateRect(view, nullptr, FALSE);
+}
+
 void show_home(HWND view, bool on) {
     KillTimer(view, kRiseTimer);
     g.rising = on && motion_wanted();
     g.hover.reset();
+    g.over_fact.reset();
     if (g.rising) {
         g.opened = GetTickCount64();
         SetTimer(view, kRiseTimer, 15, nullptr);

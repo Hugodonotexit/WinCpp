@@ -237,10 +237,14 @@ void paint(HWND h, HDC dc, const RECT& area) {
                 value = t(row.on ? Text::ui_on : Text::ui_off); // Windows 11 says it in words beside the switch
             }
         } else if (row.kind == RowKind::choice && row.combo) { // a box with an arrow: a list opens under the pointer
-            const int width = std::min(text_width(dc, value) + px(50), static_cast<int>(r.right - r.left) / 2), middle = (r.top + r.bottom) / 2;
+            const int lead = row.swatch ? px(24) : 0;
+            const int width = std::min(text_width(dc, value) + px(50) + lead, static_cast<int>(r.right - r.left) / 2), middle = (r.top + r.bottom) / 2;
             const RECT box = {r.right - side - width, middle - px(16), r.right - side, middle + px(16)};
             round_rect(dc, box, px(8), mix(p.hover, p.text, !row.enabled ? 0.02F : hot ? 0.1F : 0.06F), mix(p.hover, p.text, 0.12F));
-            label(dc, value, {box.left + px(12), box.top, box.right - px(34), box.bottom}, ink, DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            if (row.swatch) {
+                round_rect(dc, {box.left + px(12), middle - px(8), box.left + px(28), middle + px(8)}, px(4), *row.swatch, mix(p.hover, p.text, 0.25F));
+            }
+            label(dc, value, {box.left + px(12) + lead, box.top, box.right - px(34), box.bottom}, ink, DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
             glyph(dc, L"\xE70D", {box.right - px(32), box.top, box.right - px(8), box.bottom}, p.dim, 8);
             name_it(box.left - px(12));
             continue;

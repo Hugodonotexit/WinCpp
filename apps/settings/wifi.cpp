@@ -187,6 +187,29 @@ bool wifi_connect(const std::wstring& profile, const std::array<std::uint8_t, 16
     return false; // the adapter went away
 }
 
+std::vector<Network> wifi_known() {
+    std::vector<Network> out;
+    const Client client;
+    for (const GUID& adapter : client.adapters) {
+        WLAN_PROFILE_INFO_LIST* list = nullptr;
+        if (WlanGetProfileList(client.handle, &adapter, nullptr, &list) != ERROR_SUCCESS || list == nullptr) {
+            continue;
+        }
+        for (DWORD i = 0; i < list->dwNumberOfItems; ++i) {
+            const std::wstring name = list->ProfileInfo[i].strProfileName;
+            if (std::none_of(out.begin(), out.end(), [&name](const Network& one) { return one.name == name; })) {
+                Network known;
+                known.name = name;
+                known.profile = name;
+                known.adapter = id_of(adapter);
+                out.push_back(std::move(known));
+            }
+        }
+        WlanFreeMemory(list);
+    }
+    return out;
+}
+
 bool wifi_disconnect() {
     const Client client;
     bool any = false;

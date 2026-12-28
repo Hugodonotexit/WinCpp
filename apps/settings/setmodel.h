@@ -38,6 +38,7 @@ struct Row {
     // set by as_cards(), for the Windows 11 styles
     std::wstring hint{};  // a line of explanation under the name
     bool combo = false;   // choice: the click opens a list, so the value is drawn as a drop-down box
+    std::optional<unsigned long> swatch{}; // a colour (COLORREF) shown before the value in that box
     int height = 0;       // logical pixels; 0: what its kind has
     float step = 0.02F;   // slider: what an arrow key moves it by
     bool joins_above = false, joins_below = false; // one card with its neighbour, a line between them
@@ -145,9 +146,22 @@ int scroll_again(std::span<const Row> before, int scroll, std::span<const Row> a
 /// The next clickable row from `from` in direction +1 or -1, for the arrow keys; `from` itself when there is none.
 std::optional<std::size_t> next_clickable(std::span<const Row> rows, std::optional<std::size_t> from, int direction) noexcept;
 
+// ---- what Windows Update did ----
+
+struct PastUpdate {
+    std::wstring title, date;
+    bool ok = false;
+    int times = 1; // how many entries of the record this one stands for
+};
+/// The name of an update as people know it: a Store app is recorded as "9WZDNCRFJ3TJ-4DF9E0F8.Netflix".
+std::wstring update_title(std::wstring_view title);
+/// At most `most` entries, newest first; entries that differ only in the version (Defender's daily definitions)
+/// become one with the newest date.
+std::vector<PastUpdate> fold_updates(const std::vector<PastUpdate>& updates, std::size_t most);
+
 // ---- the home grid, in logical pixels ----
 
-inline constexpr int kHomeMargin = 24, kHomeGap = 12, kHomeTop = 72, kHomeTileHeight = 124;
+inline constexpr int kHomeMargin = 24, kHomeGap = 12, kHomeTop = 72, kHomeTileHeight = 124, kHomeFactHeight = 64;
 struct TileBox {
     int x = 0, y = 0, w = 0, h = 0;
     bool operator==(const TileBox&) const = default;
@@ -155,7 +169,12 @@ struct TileBox {
 /// One to four columns, by the room there is.
 std::size_t home_columns(int width) noexcept;
 /// Where each of `count` tiles lies in a view of that width, row by row.
-std::vector<TileBox> home_layout(std::size_t count, int width);
+std::vector<TileBox> home_layout(std::size_t count, int width, int top = kHomeTop);
+/// The strip of facts (this PC, network, ...) and the tiles under it. Without room for both, the strip is left out.
+struct HomePlan {
+    std::vector<TileBox> facts, tiles;
+};
+HomePlan home_plan(std::size_t facts, std::size_t tiles, int width, int height);
 std::optional<std::size_t> home_at(std::span<const TileBox> boxes, int x, int y) noexcept;
 enum class HomeKey { left, right, up, down };
 /// The tile an arrow key leads to; the first one when none is picked yet. Stays put at an edge.

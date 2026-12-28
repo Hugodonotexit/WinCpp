@@ -132,6 +132,38 @@ LRESULT CALLBACK field_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DW
         RedrawWindow(h, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
         return result;
     }
+    if ((msg == WM_PAINT || msg == WM_PRINTCLIENT) && one_line && GetWindowTextLengthW(h) == 0) {
+        // Windows writes the hint of an empty box in a fixed grey that is hard to read on a dark one: ours goes over it
+        const LRESULT result = DefSubclassProc(h, msg, wp, lp);
+        wchar_t cue[128] = {};
+        if (SendMessageW(h, EM_GETCUEBANNER, reinterpret_cast<WPARAM>(cue), static_cast<LPARAM>(std::size(cue))) == FALSE || cue[0] == L'\0') {
+            return result;
+        }
+        const HDC dc = msg == WM_PAINT ? GetDC(h) : reinterpret_cast<HDC>(wp);
+        if (dc == nullptr) {
+            return result;
+        }
+        const bool caret = HideCaret(h) != FALSE;
+        RECT all{}, line{};
+        GetClientRect(h, &all);
+        SendMessageW(h, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&line));
+        FillRect(dc, &all, field_brush());
+        const auto font = reinterpret_cast<HFONT>(SendMessageW(h, WM_GETFONT, 0, 0));
+        const HGDIOBJ before = font != nullptr ? SelectObject(dc, font) : nullptr;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, palette().dim);
+        DrawTextW(dc, cue, -1, &line, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (before != nullptr) {
+            SelectObject(dc, before);
+        }
+        if (caret) {
+            ShowCaret(h);
+        }
+        if (msg == WM_PAINT) {
+            ReleaseDC(h, dc);
+        }
+        return result;
+    }
     return DefSubclassProc(h, msg, wp, lp);
 }
 

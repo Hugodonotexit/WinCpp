@@ -160,7 +160,7 @@ constexpr Tool kTools[] = {
     {Page::mouse, Text::sq_pointer_group, Text::sq_mouse_panel, L'\xE962', kControl, L"main.cpl", Text::sq_mouse_panel_hint},
     {Page::keyboard, Text::set_keyboard, Text::sq_osk, L'\xE765', L"osk.exe", L"", {}, Text::tm_start},
     {Page::printers, Text::sq_connected, Text::sq_devices, L'\xE772', L"wincpp-devices.exe", L""},
-    {Page::personalization, Text::sq_lock_group, Text::sq_screensaver, L'\xE7F4', kControl, L"desk.cpl,,@screensaver"},
+    {Page::personalization, Text::sq_saver_group, Text::sq_screensaver, L'\xE7F4', kControl, L"desk.cpl,,@screensaver"},
     {Page::personalization, Text::sq_effects_group, Text::sq_fonts, L'\xE8D2', L"explorer.exe", L"shell:fonts"},
     {Page::personalization, Text::sq_effects_group, Text::sq_performance_options, L'\xE9F5', L"SystemPropertiesPerformance.exe", L""},
     {Page::programs, Text::sq_windows_parts, Text::sq_features, L'\xE74C', L"OptionalFeatures.exe", L"", Text::sq_features_hint},
@@ -185,7 +185,6 @@ constexpr Tool kTools[] = {
     // the pages of Windows' own Settings, for what ours does not have
     {Page::display, Text::sw_group, Text::sw_page, L'\xE7F4', L"ms-settings:display", L""},
     {Page::display, Text::sw_group, Text::sw_display_more, L'\xE9E9', L"ms-settings:display-advanced", L""},
-    {Page::display, Text::sw_group, Text::sw_hdr, L'\xE706', L"ms-settings:display-hdr", L""},
     {Page::display, Text::sw_group, Text::sw_project, L'\xEBC6', L"ms-settings:project", L""},
     {Page::sound, Text::sw_group, Text::sw_page, L'\xE767', L"ms-settings:sound", L""},
     {Page::sound, Text::sw_group, Text::sw_sound_devices, L'\xE7F6', L"ms-settings:sound-devices", L""},
@@ -216,7 +215,6 @@ constexpr Tool kTools[] = {
     {Page::keyboard, Text::sw_group, Text::sw_text_input, L'\xE765', L"ms-settings:personalization-textinput", L""},
     {Page::printers, Text::sw_group, Text::sw_page, L'\xE749', L"ms-settings:printers", L""},
     {Page::printers, Text::sw_group, Text::sw_cameras, L'\xE722', L"ms-settings:camera", L""},
-    {Page::printers, Text::sw_group, Text::sw_usb, L'\xE88E', L"ms-settings:usb", L""},
     {Page::network, Text::sw_group, Text::sw_page, L'\xE774', L"ms-settings:network-status", L""},
     {Page::network, Text::sw_group, Text::sw_ethernet, L'\xE839', L"ms-settings:network-ethernet", L""},
     {Page::network, Text::sw_group, Text::sw_vpn, L'\xE705', L"ms-settings:network-vpn", L""},
@@ -235,7 +233,6 @@ constexpr Tool kTools[] = {
     {Page::programs, Text::sw_group, Text::sw_optional, L'\xE74C', L"ms-settings:optionalfeatures", L""},
     {Page::programs, Text::sw_group, Text::sw_websites, L'\xE774', L"ms-settings:appsforwebsites", L""},
     {Page::programs, Text::sw_group, Text::sw_maps, L'\xE707', L"ms-settings:maps", L""},
-    {Page::programs, Text::sw_group, Text::sw_video, L'\xE714', L"ms-settings:videoplayback", L""},
     {Page::defaults, Text::sw_group, Text::sw_page, L'\xE71D', L"ms-settings:defaultapps", L""},
     {Page::startup, Text::sw_group, Text::sw_page, L'\xE7B5', L"ms-settings:startupapps", L""},
     {Page::accounts, Text::sw_group, Text::sw_page, L'\xE77B', L"ms-settings:yourinfo", L""},
@@ -257,7 +254,6 @@ constexpr Tool kTools[] = {
     {Page::access, Text::sw_group, Text::sw_eye, L'\xE7B3', L"ms-settings:easeofaccess-eyecontrol", L""},
     {Page::access, Text::sw_group, Text::sw_voice, L'\xE720', L"ms-settings:easeofaccess-speechrecognition", L""},
     {Page::privacy, Text::sw_group, Text::sw_page, L'\xE72E', L"ms-settings:privacy", L""},
-    {Page::privacy, Text::sw_group, Text::sw_search, L'\xE721', L"ms-settings:search-permissions", L""},
     {Page::privacy, Text::sw_group, Text::sw_activity, L'\xE81C', L"ms-settings:privacy-activityhistory", L""},
     {Page::security, Text::sw_group, Text::sw_page, L'\xEA18', L"ms-settings:windowsdefender", L""},
     {Page::security, Text::sw_group, Text::sw_find, L'\xE707', L"ms-settings:findmydevice", L""},
@@ -733,6 +729,7 @@ std::vector<Row> personalization_more() {
     swprintf_s(code, L"#%02X%02X%02X", GetRValue(now), GetGValue(now), GetBValue(now));
     const auto known = std::find_if(std::begin(kAccents), std::end(kAccents), [now](const Named& one) { return one.colour == now; });
     rows.push_back(made(RowKind::choice, Text::sq_accent, known != std::end(kAccents) ? std::wstring(t(known->name)) : code, kAccent, L'\xE790', Text::sq_accent_hint));
+    rows.back().swatch = now;
     rows.push_back(header(Text::sq_lock_group));
     rows.push_back(doing(Text::sq_lock_picture, Text::sq_do_choose, kLockPicture, L'\xE72E'));
     return rows;
@@ -983,7 +980,14 @@ std::vector<Row> update_more() {
         rows.push_back(fact(std::wstring(t(Text::sq_none)), L""));
     } else {
         for (const PastUpdate& one : *g.history) {
-            rows.push_back(fact(one.title, one.ok ? one.date : one.date + L" \xB7 " + std::wstring(t(Text::sq_not_installed))));
+            std::wstring note = one.date;
+            if (one.times > 1) {
+                note += L" \xB7 " + tf<Text::sq_upd_times>(std::to_wstring(one.times));
+            }
+            if (!one.ok) {
+                note += L" \xB7 " + std::wstring(t(Text::sq_not_installed));
+            }
+            rows.push_back(fact(one.title, note));
         }
     }
     return rows;
@@ -1139,7 +1143,7 @@ std::vector<Row> own_rows(Page page, wchar_t point) {
 
 /// Which pages show their own rows before those of the table: the lists they are about.
 bool own_first(Page page) noexcept {
-    return page == Page::printers || page == Page::accounts || page == Page::recovery || page == Page::about || page == Page::personalization || page == Page::sound || page == Page::storage || page == Page::network;
+    return page == Page::display || page == Page::printers || page == Page::accounts || page == Page::recovery || page == Page::about || page == Page::personalization || page == Page::sound || page == Page::storage || page == Page::network;
 }
 
 void own_clicked(HWND main, unsigned id, POINT at) {
@@ -1257,7 +1261,7 @@ void more_opened(HWND main, Page page) {
         panel::bright::start(main, kMoreBright);
     }
     if (page == Page::update && !g.history) {
-        later(main, []() -> std::function<void(HWND)> { return [found = past_updates(25)](HWND) { g.history = found; }; });
+        later(main, []() -> std::function<void(HWND)> { return [found = fold_updates(past_updates(80), 25)](HWND) { g.history = found; }; });
     }
 }
 

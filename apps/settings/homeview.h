@@ -8,7 +8,7 @@
 
 namespace wincpp::settings {
 
-/// Posted to the parent: wParam is the tile's id.
+/// Posted to the parent: wParam is the id of the tile or the fact.
 inline constexpr UINT kTilePicked = WM_APP + 22;
 
 struct Tile {
@@ -20,6 +20,8 @@ struct Tile {
 HWND create_home_view(HWND parent);
 /// The heading and the tiles; also after the language changed.
 void set_tiles(HWND view, std::wstring heading, std::vector<Tile> tiles);
+/// The strip over the tiles: `title` is what it is about, `hint` what is known. Shown where there is room for it.
+void set_facts(HWND view, std::vector<Tile> facts);
 /// Shows the grid, with its opening motion, or hides it.
 void show_home(HWND view, bool on);
 

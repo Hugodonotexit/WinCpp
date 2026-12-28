@@ -31,6 +31,26 @@ constexpr Page kSystem[] = {Page::display, Page::sound, Page::notify, Page::powe
     kNetwork[] = {Page::wifi}, kLooks[] = {Page::taskbar, Page::menu}, kPrograms[] = {Page::apps, Page::add, Page::defaults, Page::startup}, kPrivate[] = {Page::security};
 constexpr Area kAreas[] = {{Page::system, kSystem}, {Page::devices, kDevices}, {Page::network, kNetwork}, {Page::personalization, kLooks}, {Page::programs, kPrograms}, {Page::privacy, kPrivate}};
 
+/// "Definitions - KB2267602 (Version 1.421.123.0) - Current" without the bracket that holds a version.
+std::wstring without_version(std::wstring_view title) {
+    for (std::size_t open = title.find(L'('); open != std::wstring_view::npos; open = title.find(L'(', open + 1)) {
+        const std::size_t close = title.find(L')', open);
+        if (close == std::wstring_view::npos) {
+            break;
+        }
+        const std::wstring_view inside = title.substr(open, close - open);
+        if (std::ranges::count(inside, L'.') < 2 || std::ranges::none_of(inside, [](wchar_t c) { return c >= L'0' && c <= L'9'; })) {
+            continue;
+        }
+        std::wstring_view before = title.substr(0, open);
+        while (!before.empty() && before.back() == L' ') {
+            before.remove_suffix(1);
+        }
+        return std::wstring(before) + std::wstring(title.substr(close + 1));
+    }
+    return std::wstring(title);
+}
+
 } // namespace
 
 std::span<const Page> pages_in(Page area) noexcept {
@@ -90,15 +110,76 @@ std::vector<Row> with_groups(std::vector<Row> rows, std::vector<Row> more) {
     return rows;
 }
 
-std::vector<TileBox> home_layout(std::size_t count, int width) {
+std::wstring update_title(std::wstring_view title) {
+    constexpr std::size_t kId = 12; // the length of a Store product id
+    if (title.size() <= kId + 1 || title[kId] != L'-') {
+        return std::wstring(title);
+    }
+    const std::wstring_view id = title.substr(0, kId);
+    const auto digit = [](wchar_t c) { return c >= L'0' && c <= L'9'; };
+    if (!std::ranges::all_of(id, [&](wchar_t c) { return digit(c) || (c >= L'A' && c <= L'Z'); }) || std::ranges::none_of(id, digit)) {
+        return std::wstring(title);
+    }
+    const std::wstring_view rest = title.substr(kId + 1);
+    const std::size_t dot = rest.find(L'.'); // the publisher stands before it
+    return std::wstring(dot == std::wstring_view::npos || dot + 1 == rest.size() ? rest : rest.substr(dot + 1));
+}
+
+std::vector<PastUpdate> fold_updates(const std::vector<PastUpdate>& updates, std::size_t most) {
+    struct Kept {
+        std::wstring bare; // the title without its version
+        PastUpdate update;
+    };
+    std::vector<Kept> kept;
+    for (const PastUpdate& one : updates) {
+        PastUpdate now{update_title(one.title), one.date, one.ok, one.times};
+        std::wstring bare = without_version(now.title);
+        const auto same = std::ranges::find_if(kept, [&](const Kept& k) { return k.update.ok == now.ok && k.bare == bare; });
+        if (same == kept.end()) {
+            kept.push_back({std::move(bare), std::move(now)});
+        } else {
+            same->update.times += now.times;
+            same->update.title = same->bare;
+        }
+    }
+    std::vector<PastUpdate> out;
+    for (Kept& k : kept) {
+        if (out.size() == most) {
+            break;
+        }
+        out.push_back(std::move(k.update));
+    }
+    return out;
+}
+
+std::vector<TileBox> home_layout(std::size_t count, int width, int top) {
     const auto columns = static_cast<int>(home_columns(width));
     const int tile = std::max((width - 2 * kHomeMargin - (columns - 1) * kHomeGap) / columns, 40);
     std::vector<TileBox> out;
     out.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         const int column = static_cast<int>(i) % columns, row = static_cast<int>(i) / columns;
-        out.push_back({kHomeMargin + column * (tile + kHomeGap), kHomeTop + row * (kHomeTileHeight + kHomeGap), tile, kHomeTileHeight});
+        out.push_back({kHomeMargin + column * (tile + kHomeGap), top + row * (kHomeTileHeight + kHomeGap), tile, kHomeTileHeight});
     }
+    return out;
+}
+
+HomePlan home_plan(std::size_t facts, std::size_t tiles, int width, int height) {
+    const int columns = home_columns(width) >= 4 ? 4 : 2; // never three and one
+    const int fact = (width - 2 * kHomeMargin - (columns - 1) * kHomeGap) / columns;
+    HomePlan out;
+    if (facts != 0 && home_columns(width) > 1) {
+        const int rows = (static_cast<int>(facts) + columns - 1) / columns;
+        std::vector<TileBox> under = home_layout(tiles, width, kHomeTop + rows * (kHomeFactHeight + kHomeGap));
+        if (under.empty() || under.back().y + under.back().h <= height) {
+            for (int i = 0; i < static_cast<int>(facts); ++i) {
+                out.facts.push_back({kHomeMargin + i % columns * (fact + kHomeGap), kHomeTop + i / columns * (kHomeFactHeight + kHomeGap), fact, kHomeFactHeight});
+            }
+            out.tiles = std::move(under);
+            return out;
+        }
+    }
+    out.tiles = home_layout(tiles, width);
     return out;
 }
 

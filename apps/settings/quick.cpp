@@ -321,6 +321,116 @@ unsigned long set_suggested(int on) {
 
 // ---- the lists ----
 
+// ---- mouse pointer: its size as Windows' own page counts it (1 to 15), and the three sets of pictures Windows ships ----
+
+constexpr wchar_t kCursors[] = L"Control Panel\\Cursors", kReach[] = L"Software\\Microsoft\\Accessibility";
+constexpr UINT kSetPointerSize = 0x2029; // what Windows' own page calls; it has no name in the SDK
+constexpr int kPointerBase = 32, kPointerStep = 16, kPointerSizes = 15;
+
+std::optional<int> get_pointer_size() {
+    const int pixels = static_cast<int>(user_number(kCursors, L"CursorBaseSize").value_or(kPointerBase));
+    return std::clamp((pixels - kPointerBase) / kPointerStep + 1, 1, kPointerSizes);
+}
+unsigned long set_pointer_size(int size) {
+    const int pixels = kPointerBase + (size - 1) * kPointerStep;
+    if (const unsigned long code = set_user_number(kReach, L"CursorSize", static_cast<std::uint32_t>(size)); code != ERROR_SUCCESS) {
+        return code;
+    }
+    // NOLINTNEXTLINE(performance-no-int-to-ptr): that is how the call takes it
+    const bool shown = SystemParametersInfoW(kSetPointerSize, 0, reinterpret_cast<void*>(static_cast<INT_PTR>(pixels)), SPIF_UPDATEINIFILE) != FALSE;
+    const unsigned long code = shown ? ERROR_SUCCESS : GetLastError();
+    return shown ? set_user_number(kCursors, L"CursorBaseSize", static_cast<std::uint32_t>(pixels)) : code;
+}
+
+struct PointerSet {
+    const wchar_t *scheme, *arrow; // its name under HKLM, and how the file of its arrow starts
+};
+constexpr PointerSet kPointerSets[] = {{L"Windows Aero", L"aero_arrow"}, {L"Windows Black", L"arrow_r"}, {L"Windows Inverted", L"arrow_i"}};
+constexpr const wchar_t* kPointerNames[] = {L"Arrow", L"Help", L"AppStarting", L"Wait", L"Crosshair", L"IBeam", L"NWPen", L"No", L"SizeNS",
+                                            L"SizeWE", L"SizeNWSE", L"SizeNESW", L"SizeAll", L"UpArrow", L"Hand", L"Pin", L"Person"}; // in the order of a scheme
+
+std::optional<int> get_pointer_colour() {
+    const std::wstring path = user_text(kCursors, L"Arrow").value_or(L"");
+    const std::wstring file = path.substr(path.find_last_of(L'\\') + 1);
+    for (int i = 0; i < static_cast<int>(std::size(kPointerSets)); ++i) {
+        if (_wcsnicmp(file.c_str(), kPointerSets[i].arrow, wcslen(kPointerSets[i].arrow)) == 0) {
+            return i;
+        }
+    }
+    return -1; // a set from somewhere else, or none at all
+}
+unsigned long set_pointer_colour(int which) {
+    constexpr const wchar_t* kSchemes = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Control Panel\\Cursors\\Schemes";
+    const wchar_t* name = kPointerSets[which].scheme;
+    wchar_t files[4096] = {};
+    DWORD bytes = sizeof(files);
+    if (const LSTATUS code = RegGetValueW(HKEY_LOCAL_MACHINE, kSchemes, name, RRF_RT_REG_SZ, nullptr, files, &bytes); code != ERROR_SUCCESS) {
+        return static_cast<unsigned long>(code);
+    }
+    std::wstring_view rest = files;
+    for (const wchar_t* part : kPointerNames) {
+        const std::size_t end = std::min(rest.find(L','), rest.size());
+        if (const unsigned long code = set_user_text(kCursors, part, std::wstring(rest.substr(0, end))); code != ERROR_SUCCESS) {
+            return code;
+        }
+        rest.remove_prefix(std::min(end + 1, rest.size()));
+    }
+    if (const unsigned long code = set_user_text(kCursors, nullptr, name); code != ERROR_SUCCESS) {
+        return code;
+    }
+    set_user_number(kCursors, L"Scheme Source", 2); // 2: one of Windows' own
+    return outcome(SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, SPIF_SENDCHANGE));
+}
+
+// ---- screen saver ----
+
+constexpr wchar_t kDesktop[] = L"Control Panel\\Desktop", kSaver[] = L"SCRNSAVE.EXE";
+constexpr const wchar_t* kSavers[] = {L"", L"scrnsave.scr", L"Bubbles.scr", L"Mystify.scr", L"Ribbons.scr", L"ssText3d.scr", L"PhotoScreensaver.scr"};
+
+std::optional<int> get_saver() {
+    const std::wstring path = user_text(kDesktop, kSaver).value_or(L"");
+    const std::wstring file = path.substr(path.find_last_of(L'\\') + 1);
+    const auto* const found = std::find_if(std::begin(kSavers), std::end(kSavers), [&file](const wchar_t* saver) { return _wcsicmp(saver, file.c_str()) == 0; });
+    return found != std::end(kSavers) ? static_cast<int>(found - std::begin(kSavers)) : -1;
+}
+unsigned long set_saver(int which) {
+    if (which == 0) {
+        const LSTATUS code = RegDeleteKeyValueW(HKEY_CURRENT_USER, kDesktop, kSaver);
+        return code == ERROR_SUCCESS || code == ERROR_FILE_NOT_FOUND ? outcome(SystemParametersInfoW(SPI_SETSCREENSAVEACTIVE, FALSE, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE))
+                                                                     : static_cast<unsigned long>(code);
+    }
+    wchar_t folder[MAX_PATH] = {};
+    if (GetSystemDirectoryW(folder, MAX_PATH) == 0) {
+        return GetLastError();
+    }
+    const std::wstring path = std::wstring(folder) + L"\\" + kSavers[which];
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return GetLastError();
+    }
+    const unsigned long code = set_user_text(kDesktop, kSaver, path);
+    return code != ERROR_SUCCESS ? code : outcome(SystemParametersInfoW(SPI_SETSCREENSAVEACTIVE, TRUE, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE));
+}
+/// The two rows about a screen saver are there only while there is one.
+template <Get Read> std::optional<int> with_saver() {
+    return get_saver() != 0 ? Read() : std::nullopt;
+}
+
+// ---- lights of keyboards, mice and cases: only on a Windows that has them ----
+
+constexpr wchar_t kLighting[] = L"Software\\Microsoft\\Lighting";
+constexpr wchar_t kLightOn[] = L"AmbientLightingEnabled", kLightAccent[] = L"UseSystemAccentColor", kLightLevel[] = L"Brightness";
+template <const wchar_t* Name> std::optional<int> get_light() {
+    return mapped(user_number(kLighting, Name), [](std::uint32_t number) { return static_cast<int>(number); });
+}
+template <const wchar_t* Name> unsigned long set_light(int value) {
+    return set_user_number(kLighting, Name, static_cast<std::uint32_t>(value));
+}
+
+constexpr Option kPointerColours[] = {{0, Text::sq_white}, {1, Text::sq_black}, {2, Text::sq_inverted}};
+constexpr Option kSaverNames[] = {{0, Text::sq_none}, {1, Text::sq_ss_blank}, {2, Text::sq_ss_bubbles}, {3, Text::sq_ss_mystify}, {4, Text::sq_ss_ribbons}, {5, Text::sq_ss_text}, {6, Text::sq_ss_photos}};
+constexpr Option kSaverTimes[] = {{60, {}, L"1 min"}, {180, {}, L"3 min"}, {300, {}, L"5 min"}, {600, {}, L"10 min"}, {900, {}, L"15 min"}, {1800, {}, L"30 min"}, {3600, {}, L"1 h"}};
+constexpr Option kSafe[] = {{0, Text::set_wifi_off}, {1, Text::sq_safe_some}, {2, Text::sq_safe_strict}};
+constexpr Option kNear[] = {{0, Text::set_wifi_off}, {1, Text::sq_near_mine}, {2, Text::sq_near_all}};
 constexpr Option kSides[] = {{0, Text::sq_left}, {1, Text::sq_right}};
 constexpr Option kLines[] = {{1, {}, L"1"}, {2, {}, L"2"}, {3, {}, L"3"}, {5, {}, L"5"}, {7, {}, L"7"}, {10, {}, L"10"}, {-1, Text::sq_w_page}};
 constexpr Option kTrails[] = {{0, Text::set_wifi_off}, {2, {}, L"2"}, {4, {}, L"4"}, {7, {}, L"7"}};
@@ -339,6 +449,7 @@ constexpr Option kSenseTimes[] = {{0, Text::sq_when_low}, {1, Text::sq_when_day}
 constexpr Option kAges[] = {{0, Text::set_never}, {1, {}, nullptr, true}, {14, {}, nullptr, true}, {30, {}, nullptr, true}, {60, {}, nullptr, true}};
 
 constexpr wchar_t kAdvanced[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", kToasts[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings",
+                  kSearch[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings", kUsb[] = L"Software\\Microsoft\\Shell\\USB",
                   kInput[] = L"Software\\Microsoft\\Input\\Settings", kGameBar[] = L"Software\\Microsoft\\GameBar", kSound[] = L"Software\\Microsoft\\Multimedia\\Audio", kWinlogon[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon";
 
 constexpr Quick kQuick[] = {
@@ -387,6 +498,8 @@ constexpr Quick kQuick[] = {
     {.page = Page::mouse, .group = Text::sq_pointer_group, .label = Text::sq_p_find, .picture = L'\xE81D', .get = spi_get<SPI_GETMOUSESONAR>, .set = spi_set<SPI_SETMOUSESONAR>},
     {.page = Page::mouse, .group = Text::sq_pointer_group, .label = Text::sq_p_shadow, .picture = L'\xE8B0', .get = spi_get<SPI_GETCURSORSHADOW>, .set = spi_set<SPI_SETCURSORSHADOW>},
     {.page = Page::mouse, .group = Text::sq_pointer_group, .label = Text::sq_p_jump, .picture = L'\xE8B0', .get = spi_get<SPI_GETSNAPTODEFBUTTON>, .set = spi_set<SPI_SETSNAPTODEFBUTTON>},
+    {.page = Page::mouse, .group = Text::sq_pointer_group, .label = Text::sq_p_size, .picture = L'\xE8B3', .shape = Shape::level, .get = get_pointer_size, .set = set_pointer_size, .low = 1, .high = kPointerSizes},
+    {.page = Page::mouse, .group = Text::sq_pointer_group, .label = Text::sq_p_colour, .picture = L'\xE790', .shape = Shape::choice, .get = get_pointer_colour, .set = set_pointer_colour, .options = kPointerColours},
     {Page::mouse, Text::sq_pad_group, Text::sq_t_tap, L'\xEFA5', Shape::toggle, WINCPP_PAD(tapEnabled)},
     {Page::mouse, Text::sq_pad_group, Text::sq_t_two, L'\xEFA5', Shape::toggle, WINCPP_PAD(twoFingerTapEnabled)},
     {Page::mouse, Text::sq_pad_group, Text::sq_t_drag, L'\xEFA5', Shape::toggle, WINCPP_PAD(tapAndDragEnabled)},
@@ -410,6 +523,12 @@ constexpr Quick kQuick[] = {
     {.page = Page::printers, .group = Text::sq_auto_group, .label = Text::sq_autoplay, .picture = L'\xE88E', .key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\AutoplayHandlers", .name = L"DisableAutoplay", .on = 0, .off = 1, .hint = Text::sq_autoplay_hint},
     {.page = Page::printers, .group = Text::sq_auto_group, .label = Text::sq_print_last, .picture = L'\xE749', .key = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows", .name = L"LegacyDefaultPrinterMode", .on = 0, .off = 1},
 
+    {.page = Page::printers, .group = Text::sq_usb_group, .label = Text::sq_usb_errors, .picture = L'\xE88E', .key = kUsb, .name = L"NotifyOnUsbErrors", .fallback = 1},
+    {.page = Page::printers, .group = Text::sq_usb_group, .label = Text::sq_usb_slow, .picture = L'\xE83E', .key = kUsb, .name = L"NotifyOnWeakCharger", .fallback = 1},
+    {.page = Page::bluetooth, .group = Text::sq_near_group, .label = Text::sq_near, .picture = L'\xE72D', .shape = Shape::choice, .key = L"Software\\Microsoft\\Windows\\CurrentVersion\\CDP", .name = L"NearShareChannelUserAuthzPolicy", .options = kNear, .hint = Text::sq_near_hint},
+    {.page = Page::display, .group = Text::sq_video_group, .label = Text::sq_video, .picture = L'\xE714', .key = L"Software\\Microsoft\\Windows\\CurrentVersion\\VideoSettings", .name = L"EnableAutoEnhanceDuringPlayback", .fallback = 1, .hint = Text::sq_video_hint},
+    {.page = Page::programs, .group = Text::sq_lists_group, .label = Text::sq_endings, .picture = L'\xE8AC', .key = kAdvanced, .name = L"HideFileExt", .on = 0, .off = 1, .fallback = 1, .hint = Text::sq_lists_hint},
+    {.page = Page::programs, .group = Text::sq_lists_group, .label = Text::sq_hidden, .picture = L'\xE7B3', .key = kAdvanced, .name = L"Hidden", .on = 1, .off = 2, .fallback = 2, .hint = Text::sq_lists_hint},
     {.page = Page::personalization, .group = Text::sq_colour_group, .label = Text::sq_accent_bars, .picture = L'\xE737', .key = L"Software\\Microsoft\\Windows\\DWM", .name = L"ColorPrevalence"},
     {.page = Page::personalization, .group = Text::sq_lock_group, .label = Text::sq_lock_tips, .picture = L'\xE82F', .key = kContent, .name = L"RotatingLockScreenOverlayEnabled", .fallback = 1},
     {.page = Page::personalization, .group = Text::sq_effects_group, .label = Text::sq_animations, .picture = L'\xE916', .get = spi_get<SPI_GETCLIENTAREAANIMATION>, .set = spi_set<SPI_SETCLIENTAREAANIMATION>},
@@ -418,6 +537,12 @@ constexpr Quick kQuick[] = {
     {.page = Page::personalization, .group = Text::sq_effects_group, .label = Text::sq_fx_fonts, .picture = L'\xE8D2', .get = spi_get<SPI_GETFONTSMOOTHING>, .set = spi_set<SPI_SETFONTSMOOTHING>},
     {.page = Page::personalization, .group = Text::sq_effects_group, .label = Text::sq_fx_lists, .picture = L'\xEA37', .get = spi_get<SPI_GETLISTBOXSMOOTHSCROLLING>, .set = spi_set<SPI_SETLISTBOXSMOOTHSCROLLING>},
 
+    {.page = Page::personalization, .group = Text::sq_saver_group, .label = Text::sq_saver, .picture = L'\xE7F4', .shape = Shape::choice, .get = get_saver, .set = set_saver, .options = kSaverNames},
+    {.page = Page::personalization, .group = Text::sq_saver_group, .label = Text::sq_saver_wait, .picture = L'\xE916', .shape = Shape::choice, .get = with_saver<spi_number<SPI_GETSCREENSAVETIMEOUT>>, .set = spi_set<SPI_SETSCREENSAVETIMEOUT>, .options = kSaverTimes},
+    {.page = Page::personalization, .group = Text::sq_saver_group, .label = Text::sq_saver_lock, .picture = L'\xE72E', .get = with_saver<spi_get<SPI_GETSCREENSAVESECURE>>, .set = spi_set<SPI_SETSCREENSAVESECURE>},
+    {.page = Page::personalization, .group = Text::sq_light_group, .label = Text::sq_light, .picture = L'\xE781', .get = get_light<kLightOn>, .set = set_light<kLightOn>, .hint = Text::sq_light_hint},
+    {.page = Page::personalization, .group = Text::sq_light_group, .label = Text::sq_light_level, .picture = L'\xE706', .shape = Shape::level, .get = get_light<kLightLevel>, .set = set_light<kLightLevel>, .high = 100},
+    {.page = Page::personalization, .group = Text::sq_light_group, .label = Text::sq_light_accent, .picture = L'\xE790', .get = get_light<kLightAccent>, .set = set_light<kLightAccent>},
     {.page = Page::accounts, .group = Text::sq_signin, .label = Text::sq_dynamic, .picture = L'\xE8EA', .key = kWinlogon, .name = L"EnableGoodbye", .hint = Text::sq_dynamic_hint},
     {.page = Page::accounts, .group = Text::sq_signin, .label = Text::sq_restart_apps, .picture = L'\xE777', .key = kWinlogon, .name = L"RestartApps"},
 
@@ -449,6 +574,10 @@ constexpr Quick kQuick[] = {
     {.page = Page::privacy, .group = Text::sq_general, .label = Text::sq_learn, .picture = L'\xE8D3', .get = get_learning, .set = set_learning},
     {.page = Page::privacy, .group = Text::sq_general, .label = Text::sq_speech, .picture = L'\xE720', .key = L"Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy", .name = L"HasAccepted"},
     {.page = Page::privacy, .group = Text::sq_general, .label = Text::sq_feedback, .picture = L'\xE939', .get = get_feedback, .set = set_feedback},
+    {.page = Page::privacy, .group = Text::sq_search_group, .label = Text::sq_safe, .picture = L'\xEA18', .shape = Shape::choice, .key = kSearch, .name = L"SafeSearchMode", .fallback = 1, .options = kSafe},
+    {.page = Page::privacy, .group = Text::sq_search_group, .label = Text::sq_search_own, .picture = L'\xE77B', .key = kSearch, .name = L"IsMSACloudSearchEnabled", .fallback = 1},
+    {.page = Page::privacy, .group = Text::sq_search_group, .label = Text::sq_search_work, .picture = L'\xE821', .key = kSearch, .name = L"IsAADCloudSearchEnabled", .fallback = 1},
+    {.page = Page::privacy, .group = Text::sq_search_group, .label = Text::sq_search_past, .picture = L'\xE81C', .key = kSearch, .name = L"IsDeviceSearchHistoryEnabled", .fallback = 1},
 };
 
 /// A list's value, a switch as 0 or 1, a level as its number.

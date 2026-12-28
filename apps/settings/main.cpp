@@ -220,6 +220,8 @@ struct State {
     HMENU styles = nullptr, languages = nullptr;
     wchar_t point = L'.';
     std::vector<st::Network> wifi; // of the Wi-Fi page, in the order of its rows
+    std::size_t wifi_near = 0; // the first so many of them are in range, the rest are saved ones
+    bool wifi_hidden = false;  // Windows does not tell what is in range
     std::wstring wifi_new;         // the profile just made for a new network: forgotten again if connecting fails
     // Windows Update: the list and the picks belong to the window's thread, the worker hands over through `lock`
     std::optional<std::vector<st::Update>> updates; // nothing: not looked yet
@@ -863,11 +865,14 @@ void menu_clicked(std::size_t index) {
 
 // ---- Windows Update ----
 
+std::wstring update_state() {
+    return g.update_busy ? std::wstring(t(g.update_doing)) : !g.update_note.empty() ? g.update_note : std::wstring(t(Text::set_upd_not_checked));
+}
+
 std::vector<st::Row> update_rows() {
     std::vector<st::Row> rows;
     rows.push_back({st::RowKind::header, std::wstring(t(Text::set_update)), L"", false, true, 0});
-    const std::wstring state = g.update_busy ? std::wstring(t(g.update_doing)) : !g.update_note.empty() ? g.update_note : std::wstring(t(Text::set_upd_not_checked));
-    rows.push_back({st::RowKind::info, state, L"", false, true, 0});
+    rows.push_back({st::RowKind::info, update_state(), L"", false, true, 0});
     rows.push_back({st::RowKind::action, std::wstring(t(Text::set_upd_check)), L"", false, !g.update_busy, kUpdCheck, 0, std::wstring(t(Text::set_do_check))});
     if (!g.updates) {
         return rows;
@@ -1210,20 +1215,36 @@ std::vector<st::Row> wifi_rows() {
         return rows;
     }
     st::WifiList list = st::wifi_networks();
-    if (list.denied) {
-        rows.push_back({st::RowKind::info, std::wstring(t(Text::set_wifi_denied)), L"", false, true, 0});
+    if (list.denied) { // the switch for it is on our own privacy page
+        rows.push_back({st::RowKind::action, std::wstring(t(Text::set_wifi_denied)), L"", false, true, kLinkFirst + static_cast<unsigned>(st::Page::privacy), 0,
+            std::wstring(t(Text::sq_wifi_allow))});
     }
     rows.push_back({st::RowKind::action, std::wstring(t(Text::set_wifi_scan)), L"", false, true, kWifiScan, 0, std::wstring(t(Text::set_do_search))});
-    rows.push_back({st::RowKind::header, tf<Text::set_wifi_count>(std::to_wstring(list.networks.size())), L"", false, true, 0});
+    constexpr std::size_t kMost = kWifiLast - kWifiFirst + 1;
     g.wifi = std::move(list.networks);
-    if (g.wifi.size() > kWifiLast - kWifiFirst + 1) {
-        g.wifi.resize(kWifiLast - kWifiFirst + 1);
+    g.wifi.resize(std::min(g.wifi.size(), kMost));
+    g.wifi_near = g.wifi.size();
+    if (!list.denied) {
+        rows.push_back({st::RowKind::header, tf<Text::set_wifi_count>(std::to_wstring(g.wifi_near)), L"", false, true, 0});
     }
-    for (std::size_t i = 0; i < g.wifi.size(); ++i) {
+    for (std::size_t i = 0; i < g.wifi_near; ++i) {
         const st::Network& n = g.wifi[i];
         const Text state = n.connected ? Text::set_net_connected : n.profile ? Text::set_wifi_saved : !n.security ? Text::set_wifi_company
             : st::needs_key(*n.security) ? Text::set_wifi_secured : Text::set_wifi_open;
         rows.push_back({st::RowKind::choice, n.name, std::wstring(t(state)) + L" \xB7 " + std::to_wstring(n.quality) + L"%", false, true, kWifiFirst + static_cast<unsigned>(i)});
+    }
+    for (st::Network& known : st::wifi_known()) {
+        const auto near_end = g.wifi.begin() + static_cast<std::ptrdiff_t>(g.wifi_near);
+        if (g.wifi.size() < kMost && std::none_of(g.wifi.begin(), near_end, [&known](const st::Network& n) { return n.profile == known.profile; })) {
+            g.wifi.push_back(std::move(known));
+        }
+    }
+    if (g.wifi.size() > g.wifi_near) {
+        rows.push_back({st::RowKind::header, tf<Text::sq_wifi_known>(std::to_wstring(g.wifi.size() - g.wifi_near)), L"", false, true, 0});
+    }
+    g.wifi_hidden = list.denied;
+    for (std::size_t i = g.wifi_near; i < g.wifi.size(); ++i) { // with the networks hidden, it may well be in range
+        rows.push_back({st::RowKind::choice, g.wifi[i].name, std::wstring(t(list.denied ? Text::set_wifi_saved : Text::sq_wifi_away)), false, true, kWifiFirst + static_cast<unsigned>(i)});
     }
     return rows;
 }
@@ -1268,7 +1289,7 @@ void wifi_clicked(std::size_t index, POINT at) {
     };
     if (network.connected) {
         offer(disconnect, Text::set_wifi_disconnect);
-    } else {
+    } else if (index < g.wifi_near || g.wifi_hidden) {
         offer(connect, Text::set_wifi_connect);
     }
     if (network.profile) {
@@ -2228,9 +2249,41 @@ void fill_home() {
     st::set_tiles(g.home, std::wstring(t(Text::set_title)), std::move(tiles));
 }
 
+/// The strip over the tiles: this PC, the network, the room on the Windows drive and Windows Update.
+void fill_home_facts() {
+    std::vector<st::Tile> facts;
+    const auto add = [&facts](st::Page page, std::wstring title, std::wstring value) {
+        facts.push_back({info_of(page).glyph, std::move(title), std::move(value), static_cast<unsigned>(page)});
+    };
+    std::wstring device, edition;
+    for (const auto& [fact, value] : st::about_facts(g.point)) {
+        if (fact == st::Fact::device) {
+            device = value;
+        } else if (fact == st::Fact::edition) {
+            edition = value;
+        }
+    }
+    add(st::Page::about, edition, device);
+    const std::vector<st::Adapter> adapters = st::adapters(); // connected ones first
+    add(st::Page::network, std::wstring(t(Text::set_network)), adapters.empty() ? std::wstring(t(Text::set_net_none)) : status_text(st::status(adapters.front())));
+    wchar_t windows[MAX_PATH] = {};
+    GetSystemWindowsDirectoryW(windows, MAX_PATH);
+    for (const st::Drive& drive : st::drives()) {
+        if (drive.letter == windows[0]) {
+            add(st::Page::storage, tf<Text::set_drive>(std::wstring(1, drive.letter)),
+                tf<Text::set_drive_free>(st::format_size(drive.free_bytes, g.point), st::format_size(drive.total, g.point)));
+        }
+    }
+    add(st::Page::update, std::wstring(t(Text::set_update)), update_state());
+    st::set_facts(g.home, std::move(facts));
+}
+
 /// The grid over everything, or the page list and the rows.
 void show_home_grid(bool on) {
     g.at_home = on;
+    if (on) {
+        fill_home_facts();
+    }
     const int pages = on ? SW_HIDE : SW_SHOW;
     for (const HWND nav : g.nav) {
         ShowWindow(nav, pages);
@@ -2779,8 +2832,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case st::kRowClicked:
         row_clicked(static_cast<unsigned>(wp));
         return 0;
-    case st::kTilePicked: // a tile of the home grid: its page opens
-        if (wp < st::kAreaCount) {
+    case st::kTilePicked: // a tile or a fact of the home grid: its page opens
+        if (wp < st::kPageCount) {
             go_to(kPageInfo[wp].page);
         }
         return 0;
@@ -2863,6 +2916,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kUpdateDone:
         update_done();
+        if (g.at_home) {
+            fill_home_facts();
+        }
         return 0;
     case kSecurityDone:
         security_done();

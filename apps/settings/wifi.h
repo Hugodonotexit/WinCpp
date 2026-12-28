@@ -27,6 +27,10 @@ struct WifiRadio {
 };
 std::optional<WifiRadio> wifi_radio();
 
+/// The saved profiles, in Windows' order: each a network with a name, a profile and its adapter. Unlike the networks
+/// in range, these are told while location access is off.
+std::vector<Network> wifi_known();
+
 /// Asks for a fresh scan; kWifiScanDone comes when it is ready. Not for every refresh: a scan makes a connected
 /// adapter leave its channel for a moment.
 void wifi_scan();

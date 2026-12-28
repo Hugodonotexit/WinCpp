@@ -482,6 +482,36 @@ TEST_CASE("settings: a Bluetooth device's address is found in its id and in a so
     CHECK(!path_has_address(L"short", L"A1B2C3D4E5F6"));
 }
 
+TEST_CASE("settings: the record of updates names apps plainly and folds repeats") {
+    using namespace wincpp::settings;
+    CHECK(update_title(L"9WZDNCRFJ3TJ-4DF9E0F8.Netflix") == L"Netflix");
+    CHECK(update_title(L"9NVMNJCR03XV-9426MICRO-STARINTERNATION.MSICenter") == L"MSICenter");
+    CHECK(update_title(L"9NVMNJCR03XV-Plain") == L"Plain");
+    CHECK(update_title(L"9NVMNJCR03XV-") == L"9NVMNJCR03XV-");
+    CHECK(update_title(L"INTERNATIONA-L.Device") == L"INTERNATIONA-L.Device"); // no digit: not a Store id
+    CHECK(update_title(L"2026-12 Cumulative Update (KB5072033)") == L"2026-12 Cumulative Update (KB5072033)");
+
+    const std::vector<PastUpdate> record{
+        {L"Defender - KB2267602 (Version 1.421.3.0) - Current", L"28.12.", true},
+        {L"9WZDNCRFJ3TJ-4DF9E0F8.Netflix", L"27.12.", true},
+        {L"Defender - KB2267602 (Version 1.421.2.0) - Current", L"26.12.", true},
+        {L"Defender - KB2267602 (Version 1.421.1.0) - Current", L"25.12.", false},
+        {L"Tool (x64)", L"24.12.", true},
+    };
+    const auto folded = fold_updates(record, 25);
+    REQUIRE(folded.size() == 4);
+    CHECK(folded[0].title == L"Defender - KB2267602 - Current");
+    CHECK(folded[0].date == L"28.12.");
+    CHECK(folded[0].times == 2);
+    CHECK(folded[1].title == L"Netflix");
+    CHECK(folded[2].title == L"Defender - KB2267602 (Version 1.421.1.0) - Current"); // the only failed one keeps its version
+    CHECK(!folded[2].ok);
+    CHECK(folded[3].title == L"Tool (x64)");
+    CHECK(fold_updates(record, 1).size() == 1);
+    CHECK(fold_updates(record, 1)[0].times == 2); // cut after counting
+    CHECK(fold_updates({}, 5).empty());
+}
+
 TEST_CASE("settings: the home grid lays out its tiles and follows the arrow keys") {
     using namespace wincpp::settings;
     CHECK(wants_home(L""));
@@ -510,6 +540,22 @@ TEST_CASE("settings: the home grid lays out its tiles and follows the arrow keys
     CHECK(!home_at(boxes, 24 + 204 + 6, 80)); // in the gap
     CHECK(!home_at(boxes, 30, 20));           // in the heading
     CHECK(!home_at({}, 30, 80));
+
+    const auto wide = home_plan(4, 11, 900, 700);
+    REQUIRE(wide.facts.size() == 4);
+    CHECK(wide.facts[0] == TileBox{24, 72, 204, 64});
+    CHECK(wide.facts[3].y == 72);
+    CHECK(wide.tiles[0] == TileBox{24, 72 + 64 + 12, 204, 124});
+    const auto middle = home_plan(4, 11, 660, 900); // three columns of tiles, two of facts
+    REQUIRE(middle.facts.size() == 4);
+    CHECK(middle.facts[1].x + middle.facts[1].w == 660 - 24);
+    CHECK(middle.facts[2].y == 72 + 64 + 12);
+    CHECK(middle.tiles[0].y == 72 + 2 * (64 + 12));
+    const auto low = home_plan(4, 11, 900, 500); // the tiles need the room
+    CHECK(low.facts.empty());
+    CHECK(low.tiles == home_layout(11, 900));
+    CHECK(home_plan(4, 11, 300, 5000).facts.empty());
+    CHECK(home_plan(0, 11, 900, 700).tiles == home_layout(11, 900));
 
     using K = HomeKey;
     CHECK(home_move(std::nullopt, K::down, 4, 12) == 0);
