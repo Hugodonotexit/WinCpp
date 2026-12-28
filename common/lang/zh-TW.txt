@@ -1170,6 +1170,10 @@ set_tb_seconds = 時鐘顯示秒數
 set_tb_tint = 玻璃色調
 set_about_update = WinCpp 更新
 set_about_newer = {0} 可用
+set_about_loading = 正在下載 {0}…
+set_about_ready = {0} 已下載
+set_about_installing = 正在安裝 {0}…
+set_about_installed = {0} 已安裝。已開啟的程式會在下次登入後使用新版本。
 
 # Settings: the names of the styles
 set_style_dark = Windows 11 (深色)

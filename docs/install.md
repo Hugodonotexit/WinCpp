@@ -167,7 +167,8 @@ restore point made before the install is the last resort.
 
 With the `updates` component installed, WinCpp looks for a newer release at every sign-in. A release is taken only
 if its list of files is signed with the key built into the installer, and only if it is newer than what is
-installed. By hand, from an administrator terminal:
+installed. Settings › About also looks when it is opened, downloads the newer release into
+`%LOCALAPPDATA%\WinCpp\update` and offers to install it. By hand, from an administrator terminal:
 
 ```powershell
 wincpp-installer update --check     # says what would change

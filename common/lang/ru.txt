@@ -1162,6 +1162,10 @@ set_tb_seconds = Секунды на часах
 set_tb_tint = Затемнение стекла
 set_about_update = Обновления WinCpp
 set_about_newer = Доступна версия {0}
+set_about_loading = Загрузка {0}…
+set_about_ready = Версия {0} загружена
+set_about_installing = Установка {0}…
+set_about_installed = Версия {0} установлена. Открытые программы перейдут на неё при следующем входе.
 
 # Settings: the names of the styles
 set_style_dark = Windows 11 (тёмная)

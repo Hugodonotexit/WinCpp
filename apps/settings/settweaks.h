@@ -51,7 +51,8 @@ std::optional<std::size_t> name_servers_index(std::wstring_view ipv4) noexcept;
 
 /// What `wincpp-settings --machine <job> <number> [target]` does. The number is 0 or 1 for a switch, days for a pause
 /// (0 ends it), start * 100 + end for the active hours, an index of name_servers(), 1 for a private network.
-enum class Machine { fast_startup, graphics_queue, newest_updates, pause_updates, active_hours, name_servers, private_network, pc_name, recovery_menu };
+/// The target of update_wincpp is the folder the update was downloaded into.
+enum class Machine { fast_startup, graphics_queue, newest_updates, pause_updates, active_hours, name_servers, private_network, pc_name, recovery_menu, update_wincpp };
 struct MachineJob {
     Machine what = Machine::fast_startup;
     int number = 0;

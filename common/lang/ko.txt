@@ -1170,6 +1170,10 @@ set_tb_seconds = 시계에 초 표시
 set_tb_tint = 유리 색조
 set_about_update = WinCpp 업데이트
 set_about_newer = {0} 사용 가능
+set_about_loading = {0} 다운로드 중…
+set_about_ready = {0} 다운로드됨
+set_about_installing = {0} 설치 중…
+set_about_installed = {0}이(가) 설치되었습니다. 열려 있는 프로그램에는 다음 로그인부터 적용됩니다.
 
 # Settings: the names of the styles
 set_style_dark = Windows 11 (어둡게)

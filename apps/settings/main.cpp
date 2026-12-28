@@ -180,6 +180,16 @@ constexpr bool pages_in_order() {
 }
 static_assert(pages_in_order(), "a page is looked up by its number");
 
+enum class AboutOffer { none, open, install };
+
+/// What the About page says about a newer WinCpp.
+struct AboutUpdate {
+    std::wstring note;    // what is happening, or how it ended
+    std::wstring version; // of the newer one, when it is offered
+    std::wstring folder;  // where its files were downloaded to
+    AboutOffer offer = AboutOffer::none;
+};
+
 struct State {
     HWND main = nullptr, rows = nullptr;
     HWND nav[st::kAreaCount] = {};
@@ -215,8 +225,8 @@ struct State {
     bool icons_busy = false;
     std::jthread icon_worker;
     bool about_busy = false;
-    std::wstring about_note, about_result; // how the look for a newer WinCpp ended; the second under `lock`
-    bool about_newer = false, about_newer_result = false;
+    bool about_looked = false;       // the About page looks for a newer WinCpp by itself once
+    AboutUpdate about, about_result; // the second under `lock`
     HMENU styles = nullptr, languages = nullptr;
     wchar_t point = L'.';
     std::vector<st::Network> wifi; // of the Wi-Fi page, in the order of its rows
@@ -2041,14 +2051,59 @@ void time_clicked(unsigned id, POINT at) {
 
 // ---- about ----
 
-/// Asks the release address for a newer WinCpp; installs nothing.
-void look_for_wincpp() {
-    background(g.about_busy, kAboutDone, [] {
-        const auto found = update::run(update::built_in(), install_root(), true);
-        std::wstring note = !found ? found.error().message : found.value().up_to_date ? std::wstring(t(Text::set_upd_none)) : tf<Text::set_about_newer>(to_wide(found.value().version));
+/// Hands a new state to the window; `more`: the worker is still at it.
+void tell_about(AboutUpdate now, bool more = false) {
+    {
         const std::lock_guard guard(g.lock);
-        g.about_result = std::move(note);
-        g.about_newer_result = found && !found.value().up_to_date;
+        g.about_result = std::move(now);
+    }
+    if (more) {
+        PostMessageW(g.main, kAboutDone, 1, 0); // the last one is posted by `background`
+    }
+}
+
+/// Asks the release address for a newer WinCpp and downloads it into the user's own folder; installs nothing.
+void look_for_wincpp() {
+    g.about_looked = true;
+    g.about = {std::wstring(t(Text::set_upd_checking))};
+    background(g.about_busy, kAboutDone, [] {
+        wil::unique_cotaskmem_string local;
+        if (const HRESULT hr = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local); FAILED(hr)) {
+            tell_about({update_error(Text::set_upd_check, false, std::format(L"0x{:08X}", static_cast<unsigned long>(hr)))});
+            return;
+        }
+        const std::filesystem::path cache = std::filesystem::path(local.get()) / L"WinCpp" / L"update";
+        std::wstring version; // set when there is a newer one
+        const auto got = update::download(update::built_in(), install_root(), cache, [&version](const update::Outcome& found) {
+            version = to_wide(found.version);
+            tell_about({tf<Text::set_about_loading>(version)}, true);
+        });
+        if (version.empty()) {
+            tell_about({got ? std::wstring(t(Text::set_upd_none)) : got.error().message});
+        } else if (!got || got.value().changed.empty()) { // not downloaded, or this copy was never installed
+            tell_about({got ? std::wstring() : got.error().message, version, {}, AboutOffer::open});
+        } else {
+            tell_about({L"", version, (cache / version).wstring(), AboutOffer::install});
+        }
+    });
+}
+
+/// Puts the downloaded files in place, in a process with administrator rights that checks them again.
+void install_wincpp() {
+    if (g.about_busy || g.about.offer != AboutOffer::install) {
+        return;
+    }
+    const AboutUpdate ready = g.about;
+    g.about = {tf<Text::set_about_installing>(ready.version)};
+    background(g.about_busy, kAboutDone, [ready] {
+        const unsigned long code = st::run_machine_job({st::Machine::update_wincpp, 0, ready.folder});
+        AboutUpdate now = ready;
+        if (code == ERROR_SUCCESS) {
+            now = {tf<Text::set_about_installed>(ready.version)};
+        } else {
+            now.note = code == ERROR_CANCELLED ? std::wstring() : update_error(Text::set_upd_install, false, std::to_wstring(code));
+        }
+        tell_about(std::move(now));
     });
 }
 
@@ -2078,10 +2133,12 @@ std::vector<st::Row> about_rows() {
     }
     rows.push_back({st::RowKind::header, L"WinCpp", L"", false, true, 0});
     rows.push_back({st::RowKind::info, std::wstring(t(Text::set_version)), to_wide(update::own_version()), false, true, 0});
-    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_about_update)), g.about_busy ? std::wstring(t(Text::set_upd_checking)) : g.about_newer ? std::wstring() : g.about_note, false,
+    rows.push_back({st::RowKind::action, std::wstring(t(Text::set_about_update)), g.about.offer == AboutOffer::none ? g.about.note : std::wstring(), false,
         !g.about_busy, kAboutCheck, 0, std::wstring(t(Text::set_do_check))});
-    if (g.about_newer) {
-        rows.push_back({st::RowKind::action, g.about_note, L"", false, true, kAboutGet, 0, std::wstring(t(Text::set_do_open))});
+    if (g.about.offer != AboutOffer::none) {
+        const bool here = g.about.offer == AboutOffer::install;
+        rows.push_back({st::RowKind::action, here ? tf<Text::set_about_ready>(g.about.version) : tf<Text::set_about_newer>(g.about.version), g.about.note, false, !g.about_busy, kAboutGet, 0,
+            std::wstring(t(here ? Text::set_do_install : Text::set_do_open))});
     }
     return rows;
 }
@@ -2308,6 +2365,9 @@ void open_page(st::Page page) {
         set_text(g.app_search, L""); // what was typed was for the other page
     }
     g.page = page;
+    if (page == st::Page::about && !g.about_looked) {
+        look_for_wincpp();
+    }
     if (apps_head()) {
         SendMessageW(g.app_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(page == st::Page::add ? Text::set_add_search : Text::set_apps_search).data()));
     }
@@ -2498,7 +2558,12 @@ void row_clicked(unsigned id) {
         look_for_wincpp();
         show(true);
     } else if (id == kAboutGet) {
-        open_release();
+        if (g.about.offer == AboutOffer::install) {
+            install_wincpp();
+            show(true);
+        } else {
+            open_release();
+        }
     } else if (id == kWifiSwitch) {
         if (const auto radio = st::wifi_radio(); g.page == st::Page::wifi && radio && radio->hardware_on) {
             if (!radio_job([on = !radio->software_on] { st::set_radio(st::RadioKind::wifi, on); })) {
@@ -2886,10 +2951,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case kAboutDone: {
         {
             const std::lock_guard guard(g.lock);
-            g.about_note = g.about_result;
-            g.about_newer = g.about_newer_result;
+            g.about = g.about_result;
         }
-        g.about_busy = false;
+        g.about_busy = g.about_busy && wp != 0;
         if (g.page == st::Page::about) {
             show(true);
         }

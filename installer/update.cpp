@@ -32,6 +32,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
+constexpr wchar_t kMarker[] = L"version.txt"; // in the install folder
+
 Error failed(Text what) {
     return Error{std::wstring(t(what))};
 }
@@ -367,7 +369,21 @@ Result<std::string> fetch(const std::wstring& url, std::size_t max) {
     }
 }
 
-Result<Outcome> run(const Source& source, const fs::path& install_dir, bool check_only) {
+namespace {
+
+struct Wanted {
+    std::string sha, name;
+    std::vector<fs::path> targets;
+};
+
+struct Found {
+    Outcome out;
+    std::vector<fs::path> folders; // the install folder and each component's own under it
+    std::vector<Wanted> wanted;
+};
+
+/// Reads the signed list and compares it with what is installed.
+Result<Found> look(const Source& source, const fs::path& install_dir) {
     if (source.base_url.empty() || source.key_hex.empty()) {
         return failed(Text::upd_no_source);
     }
@@ -383,11 +399,11 @@ Result<Outcome> run(const Source& source, const fs::path& install_dir, bool chec
     if (!manifest) {
         return manifest.error();
     }
-    Outcome out;
+    Found found;
+    Outcome& out = found.out;
     out.version = manifest.value().version;
-    const fs::path marker = install_dir / L"version.txt";
     std::optional<std::vector<std::uint64_t>> recorded;
-    if (const auto bytes = read_file(marker); bytes && bytes.value()) {
+    if (const auto bytes = read_file(install_dir / kMarker); bytes && bytes.value()) {
         recorded = parse_version(*bytes.value());
     }
     const Action action = version_action(*parse_version(out.version), recorded, parse_version(own_version()));
@@ -396,25 +412,19 @@ Result<Outcome> run(const Source& source, const fs::path& install_dir, bool chec
     }
     if (action == Action::up_to_date) {
         out.up_to_date = true;
-        return out;
+        return found;
     }
-    // each component has its own folder under the install folder
-    std::vector<fs::path> folders{install_dir};
+    found.folders.push_back(install_dir);
     std::error_code ec;
     for (fs::directory_iterator it(install_dir, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->is_directory(ec) && !it->is_symlink(ec)) {
-            folders.push_back(it->path());
+            found.folders.push_back(it->path());
         }
     }
-    struct Wanted {
-        std::string sha, name;
-        std::vector<fs::path> targets;
-    };
     // only what is installed is replaced: an update never adds a program
-    std::vector<Wanted> wanted;
     for (const auto& [sha, name] : manifest.value().files) {
         Wanted one{sha, name, {}};
-        for (const fs::path& folder : folders) {
+        for (const fs::path& folder : found.folders) {
             const auto installed = read_file(folder / to_wide(name));
             if (installed && installed.value() && sha256_hex(*installed.value()) != sha) {
                 one.targets.push_back(folder / to_wide(name));
@@ -422,10 +432,93 @@ Result<Outcome> run(const Source& source, const fs::path& install_dir, bool chec
         }
         if (!one.targets.empty()) {
             out.changed.push_back(to_wide(name));
-            wanted.push_back(std::move(one));
+            found.wanted.push_back(std::move(one));
         }
     }
-    if (check_only) {
+    return found;
+}
+
+/// The file's bytes from the release, checked against the signed list.
+Result<std::string> fetch_checked(const Source& source, const Wanted& one) {
+    std::wstring address = source.base_url + L"/";
+    for (const char c : one.name) {
+        address += c == ' ' ? std::wstring(L"%20") : std::wstring(1, static_cast<wchar_t>(c));
+    }
+    auto bytes = fetch(address, kMaxFile);
+    if (bytes && sha256_hex(bytes.value()) != one.sha) {
+        return Error{tf<Text::upd_hash>(to_wide(one.name))};
+    }
+    return bytes;
+}
+
+} // namespace
+
+std::optional<std::string> kept_file(const fs::path& path, std::string_view sha) {
+    std::error_code ec;
+    if (const auto size = fs::file_size(path, ec); ec || size > kMaxFile) {
+        return std::nullopt;
+    }
+    auto bytes = read_file(path);
+    if (!bytes || !bytes.value() || sha256_hex(*bytes.value()) != sha) {
+        return std::nullopt;
+    }
+    return std::move(*bytes.value());
+}
+
+void drop_other_versions(const fs::path& cache, std::string_view version) {
+    std::vector<fs::path> old;
+    std::error_code ec;
+    for (fs::directory_iterator it(cache, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = to_utf8(it->path().filename().wstring());
+        if (name != version && parse_version(name)) {
+            old.push_back(it->path());
+        }
+    }
+    for (const fs::path& folder : old) {
+        fs::remove_all(folder, ec);
+    }
+}
+
+Result<Outcome> download(const Source& source, const fs::path& install_dir, const fs::path& cache, const std::function<void(const Outcome&)>& on_found) {
+    auto found = look(source, install_dir);
+    if (!found) {
+        return found.error();
+    }
+    Outcome& out = found.value().out;
+    if (out.changed.empty() && parse_version(out.version) == parse_version(own_version())) {
+        out.up_to_date = true; // put in place by hand: the recorded version is an older one
+    }
+    drop_other_versions(cache, out.up_to_date ? std::string_view() : std::string_view(out.version));
+    if (out.up_to_date) {
+        return out;
+    }
+    on_found(out);
+    const fs::path folder = cache / to_wide(out.version);
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    for (const Wanted& one : found.value().wanted) {
+        const fs::path file = folder / to_wide(one.name);
+        if (kept_file(file, one.sha)) {
+            continue; // from an earlier look
+        }
+        const auto bytes = fetch_checked(source, one);
+        if (!bytes) {
+            return bytes.error();
+        }
+        if (const auto written = write_file_atomic(file, bytes.value()); !written) {
+            return written.error();
+        }
+    }
+    return out;
+}
+
+Result<Outcome> run(const Source& source, const fs::path& install_dir, bool check_only, const fs::path& kept) {
+    auto found = look(source, install_dir);
+    if (!found) {
+        return found.error();
+    }
+    const auto& [out, folders, wanted] = found.value();
+    if (check_only || out.up_to_date) {
         return out;
     }
     // every download is checked before the first file is touched
@@ -433,6 +526,7 @@ Result<Outcome> run(const Source& source, const fs::path& install_dir, bool chec
         sweep(folder);
     }
     const fs::path staging = install_dir / L"update-tmp"; // inside the install folder: only administrators write there
+    std::error_code ec;
     fs::remove_all(staging, ec);
     fs::create_directories(staging, ec);
     const auto clean = wil::scope_exit([&staging] {
@@ -440,20 +534,16 @@ Result<Outcome> run(const Source& source, const fs::path& install_dir, bool chec
         fs::remove_all(staging, ignored);
     });
     for (const Wanted& one : wanted) {
-        const std::string& sha = one.sha;
-        const std::string& name = one.name;
-        std::wstring address = source.base_url + L"/";
-        for (const char c : name) {
-            address += c == ' ' ? std::wstring(L"%20") : std::wstring(1, static_cast<wchar_t>(c));
-        }
-        const auto bytes = fetch(address, kMaxFile);
+        // anyone may write into `kept`: the bytes that were checked are the ones that are written, the file is not read again
+        std::optional<std::string> bytes = kept.empty() ? std::nullopt : kept_file(kept / to_wide(one.name), one.sha);
         if (!bytes) {
-            return bytes.error();
+            auto fetched = fetch_checked(source, one);
+            if (!fetched) {
+                return fetched.error();
+            }
+            bytes = std::move(fetched.value());
         }
-        if (sha256_hex(bytes.value()) != sha) {
-            return Error{tf<Text::upd_hash>(to_wide(name))};
-        }
-        if (const auto written = write_file_atomic(staging / to_wide(name), bytes.value()); !written) {
+        if (const auto written = write_file_atomic(staging / to_wide(one.name), *bytes); !written) {
             return written.error();
         }
     }
@@ -463,7 +553,7 @@ Result<Outcome> run(const Source& source, const fs::path& install_dir, bool chec
         }
     }
     // last: a run that stopped before this line is taken up again
-    if (const auto written = write_file_atomic(marker, out.version + "\n"); !written) {
+    if (const auto written = write_file_atomic(install_dir / kMarker, out.version + "\n"); !written) {
         return written.error();
     }
     return out;

@@ -175,12 +175,34 @@ TEST_CASE("a release folder becomes a manifest that verifies", "[update]") {
     fs::remove_all(dir, ec);
 }
 
+TEST_CASE("a kept download counts only with its hash, and other versions are dropped", "[update]") {
+    const fs::path dir = fresh_dir(L"kept");
+    for (const wchar_t* name : {L"v1.2.3", L"v1.2.4", L"other"}) {
+        fs::create_directories(dir / name);
+        std::ofstream(dir / name / L"wincpp-a.exe", std::ios::binary) << "abc";
+    }
+    const fs::path file = dir / L"v1.2.4" / L"wincpp-a.exe";
+    CHECK(update::kept_file(file, update::sha256_hex("abc")) == "abc");
+    CHECK(!update::kept_file(file, kEmptySha));
+    CHECK(!update::kept_file(dir / L"missing.exe", kEmptySha));
+    update::drop_other_versions(dir, "v1.2.4");
+    CHECK(!fs::exists(dir / L"v1.2.3"));
+    CHECK(fs::exists(file));
+    CHECK(fs::exists(dir / L"other")); // not named after a version: not ours
+    update::drop_other_versions(dir, "");
+    CHECK(!fs::exists(dir / L"v1.2.4"));
+    update::drop_other_versions(dir / L"missing", "");
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 TEST_CASE("a build knows the address and key it was given, does not update without them, and never fetches plain http", "[update]") {
     CHECK(update::built_in().base_url == to_wide(WINCPP_TEST_UPDATE_URL)); // update-source.cmake or -D; both may be empty
     CHECK(update::built_in().key_hex == WINCPP_TEST_UPDATE_KEY);
     const fs::path dir = fresh_dir(L"run");
     CHECK(!update::run({}, dir, true));
     CHECK(!update::run({L"https://example.invalid/x", ""}, dir, true));
+    CHECK(!update::download({}, dir, dir / L"cache", [](const update::Outcome&) {}));
     CHECK(!update::fetch(L"http://example.com/manifest.txt", 1024));
     CHECK(!update::fetch(L"file:///C:/Windows/win.ini", 1024));
     CHECK(!update::fetch(L"not an address", 1024));

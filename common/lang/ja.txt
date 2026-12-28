@@ -1170,6 +1170,10 @@ set_tb_seconds = 時計に秒を表示
 set_tb_tint = ガラスの濃さ
 set_about_update = WinCpp の更新
 set_about_newer = {0} が利用できます
+set_about_loading = {0} をダウンロードしています…
+set_about_ready = {0} をダウンロードしました
+set_about_installing = {0} をインストールしています…
+set_about_installed = {0} をインストールしました。開いているプログラムには次回のサインインから適用されます。
 
 # Settings: the names of the styles
 set_style_dark = Windows 11 (ダーク)

@@ -873,14 +873,15 @@ TEST_CASE("settings: name servers are known by their addresses") {
 TEST_CASE("settings: only checked jobs reach the process with administrator rights") {
     const std::wstring id = L"{01234567-89AB-CDEF-0123-456789ABCDEF}";
     const MachineJob good[] = {{Machine::fast_startup, 1}, {Machine::graphics_queue, 0}, {Machine::newest_updates, 1}, {Machine::pause_updates, 35}, {Machine::active_hours, 822}, {Machine::name_servers, 2, id},
-        {Machine::private_network, 1, id}, {Machine::pc_name, 0, L"DESK-1"}, {Machine::recovery_menu}};
+        {Machine::private_network, 1, id}, {Machine::pc_name, 0, L"DESK-1"}, {Machine::recovery_menu}, {Machine::update_wincpp, 0, L"C:\\Users\\A b\\AppData\\Local\\WinCpp\\update\\v1.2.3"}};
     for (const MachineJob& job : good) {
         const auto line = machine_arguments(job);
         REQUIRE(line);
         CHECK(machine_job_from(*line) == job); // the other side reads what was written
     }
     const MachineJob bad[] = {{Machine::fast_startup, 2}, {Machine::pause_updates, 36}, {Machine::active_hours, 808}, {Machine::active_hours, 2408}, {Machine::name_servers, 99, id}, {Machine::name_servers, 1},
-        {Machine::name_servers, 1, L"{x}"}, {Machine::private_network, 1, id + L" & calc"}, {Machine::pc_name, 0, L"a b"}, {Machine::recovery_menu, 0, L"x"}};
+        {Machine::name_servers, 1, L"{x}"}, {Machine::private_network, 1, id + L" & calc"}, {Machine::pc_name, 0, L"a b"}, {Machine::recovery_menu, 0, L"x"}, {Machine::update_wincpp}, {Machine::update_wincpp, 1, L"C:\\a"}, {Machine::update_wincpp, 0, L"C:\\a\\..\\b"},
+        {Machine::update_wincpp, 0, L"C:\\a\" 1"}, {Machine::update_wincpp, 0, L"\\\\server\\share"}, {Machine::update_wincpp, 0, L"update"}};
     for (const MachineJob& job : bad) {
         CHECK_FALSE(machine_arguments(job));
     }

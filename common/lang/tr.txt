@@ -1170,6 +1170,10 @@ set_tb_seconds = Saatte saniyeler
 set_tb_tint = Camın tonu
 set_about_update = WinCpp güncellemeleri
 set_about_newer = {0} kullanılabilir
+set_about_loading = {0} indiriliyor…
+set_about_ready = {0} indirildi
+set_about_installing = {0} yükleniyor…
+set_about_installed = {0} yüklendi. Açık programlar onu bir sonraki oturum açmadan itibaren kullanır.
 
 # Settings: the names of the styles
 set_style_dark = Windows 11 (koyu)

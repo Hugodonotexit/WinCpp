@@ -8,6 +8,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -84,6 +85,14 @@ struct Outcome {
     std::vector<std::wstring> changed; // the files replaced, or with `check_only` the ones that would be
     bool up_to_date = false;
 };
-Result<Outcome> run(const Source& source, const std::filesystem::path& install_dir, bool check_only);
+/// The bytes of a file that was downloaded before, when their hash still is `sha`.
+std::optional<std::string> kept_file(const std::filesystem::path& path, std::string_view sha);
+/// Deletes the folders in `cache` that are named after another version than `version`.
+void drop_other_versions(const std::filesystem::path& cache, std::string_view version);
+/// Downloads what `run` would replace into `cache`\<version> and installs nothing: needs no administrator rights.
+/// `on_found` is called before the first download when there is a newer version.
+Result<Outcome> download(const Source& source, const std::filesystem::path& install_dir, const std::filesystem::path& cache, const std::function<void(const Outcome&)>& on_found);
+/// `kept`: a folder of `download`; what is missing or changed in it is downloaded again.
+Result<Outcome> run(const Source& source, const std::filesystem::path& install_dir, bool check_only, const std::filesystem::path& kept = {});
 
 } // namespace wincpp::update

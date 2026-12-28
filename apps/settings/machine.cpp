@@ -17,8 +17,11 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 
+#include <wincpp/files.h>
 #include <wincpp/processes.h>
 #include <wincpp/registry.h>
+
+#include "update.h"
 
 namespace wincpp::settings {
 
@@ -137,7 +140,8 @@ unsigned long run_machine_job(const MachineJob& job) {
     if (!arguments) {
         return ERROR_INVALID_PARAMETER;
     }
-    return is_elevated() ? static_cast<unsigned long>(machine_job(job)) : run_self_elevated(*arguments);
+    // an update always gets a process of its own: closing the window must not stop it between two files
+    return is_elevated() && job.what != Machine::update_wincpp ? static_cast<unsigned long>(machine_job(job)) : run_self_elevated(*arguments);
 }
 
 int machine_job(const MachineJob& job) {
@@ -157,6 +161,7 @@ int machine_job(const MachineJob& job) {
         const auto run = run_and_wait(system_tool(L"shutdown.exe"), L"/r /o /t 0");
         return run ? static_cast<int>(run.value()) : ERROR_FILE_NOT_FOUND;
     }
+    case Machine::update_wincpp: return update::run(update::built_in(), install_root(), false, job.target) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
     }
     return ERROR_INVALID_PARAMETER;
 }

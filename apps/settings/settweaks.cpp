@@ -9,13 +9,20 @@ namespace wincpp::settings {
 namespace {
 
 constexpr std::pair<Machine, std::wstring_view> kJobs[] = {{Machine::fast_startup, L"fast-startup"}, {Machine::graphics_queue, L"graphics-queue"}, {Machine::newest_updates, L"newest-updates"},
-    {Machine::pause_updates, L"pause-updates"}, {Machine::active_hours, L"active-hours"}, {Machine::name_servers, L"name-servers"}, {Machine::private_network, L"private-network"}, {Machine::pc_name, L"pc-name"}, {Machine::recovery_menu, L"recovery-menu"}};
+    {Machine::pause_updates, L"pause-updates"}, {Machine::active_hours, L"active-hours"}, {Machine::name_servers, L"name-servers"}, {Machine::private_network, L"private-network"}, {Machine::pc_name, L"pc-name"}, {Machine::recovery_menu, L"recovery-menu"},
+    {Machine::update_wincpp, L"update-wincpp"}};
 
 constexpr NameServers kServers[] = {{L"", L"", L""}, {L"Cloudflare", L"1.1.1.1,1.0.0.1", L"2606:4700:4700::1111,2606:4700:4700::1001"}, {L"Google", L"8.8.8.8,8.8.4.4", L"2001:4860:4860::8888,2001:4860:4860::8844"},
     {L"Quad9", L"9.9.9.9,149.112.112.112", L"2620:fe::fe,2620:fe::9"}, {L"AdGuard", L"94.140.14.14,94.140.15.15", L"2a10:50c0::ad1:ff,2a10:50c0::ad2:ff"}};
 
 bool is_digit(wchar_t c) noexcept {
     return c >= L'0' && c <= L'9';
+}
+
+/// A whole path on a drive, with nothing in it that a command line or a path reads in another way.
+bool is_local_folder(std::wstring_view path) noexcept {
+    const bool on_drive = path.size() > 3 && path.size() < 260 && ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) && path.substr(1, 2) == L":\\";
+    return on_drive && path.back() != L' ' && path.find(L"..") == std::wstring_view::npos && std::none_of(path.begin() + 2, path.end(), [](wchar_t c) { return c < L' ' || std::wstring_view(L"\"/:*?<>|").find(c) != std::wstring_view::npos; });
 }
 
 bool valid(const MachineJob& job) {
@@ -30,6 +37,7 @@ bool valid(const MachineJob& job) {
     case Machine::private_network: return (job.number == 0 || job.number == 1) && is_guid(job.target);
     case Machine::pc_name: return job.number == 0 && valid_pc_name(job.target);
     case Machine::recovery_menu: return no_target && job.number == 0;
+    case Machine::update_wincpp: return job.number == 0 && is_local_folder(job.target);
     }
     return false;
 }
@@ -173,7 +181,7 @@ std::optional<MachineJob> machine_job_from(std::wstring_view arguments) {
     for (const wchar_t c : number) {
         job.number = job.number * 10 + (c - L'0');
     }
-    job.target = std::wstring(arguments); // the rest: valid() takes no spaces in it
+    job.target = std::wstring(arguments); // the rest: valid() takes spaces only in a path
     for (const auto& [known, called] : kJobs) {
         if (called == name) {
             job.what = known;

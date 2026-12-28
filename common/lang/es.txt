@@ -1170,6 +1170,10 @@ set_tb_seconds = Segundos en el reloj
 set_tb_tint = Tinte del cristal
 set_about_update = Actualizaciones de WinCpp
 set_about_newer = {0} está disponible
+set_about_loading = Descargando {0}…
+set_about_ready = {0} está descargada
+set_about_installing = Instalando {0}…
+set_about_installed = {0} está instalada. Los programas abiertos la usarán a partir del próximo inicio de sesión.
 
 # Settings: the names of the styles
 set_style_dark = Windows 11 (oscuro)
