@@ -67,6 +67,13 @@ struct Box {
 /// A window that covers its whole screen (a film, a game): the bar hides while it is in front. A maximized window
 /// does not: it ends where the bar begins.
 bool fills(const Box& window, const Box& screen) noexcept;
+/// How much of the screen's lower edge maximized windows leave free, in pixels of the screen: a bar's whole height,
+/// or a hair under a dock, which floats over them. Never nothing: a maximized window that covers the whole screen can
+/// be handed to the display by itself, past the desktop, and with some graphics drivers the mouse pointer stands
+/// still then.
+constexpr int kept_free(bool dock, int bar_height) noexcept {
+    return dock ? 2 : bar_height;
+}
 /// A desktop covers its screen and is no film: Explorer's (Progman, WorkerW) and ours, whose windows on the
 /// other screens have a class name of their own that begins like the main one's.
 bool desktop_class(std::wstring_view name) noexcept;

@@ -272,6 +272,9 @@ TEST_CASE("the bar hides only for a window that covers the whole screen", "[task
     CHECK(!fills({0, 0, 2560, 1396}, screen));        // maximized: it ends where the bar begins
     CHECK(!fills({100, 100, 900, 700}, screen));
     CHECK(!fills({0, 0, 2560, 1440}, Box{0, 0, 0, 0})); // no screen known
+    CHECK(kept_free(false, 48) == 48);
+    CHECK(kept_free(true, 48) > 0); // under a dock too a maximized window must not have the whole screen
+    CHECK(!fills({0, 0, 2560, 1440 - kept_free(true, 48)}, screen));
 }
 
 TEST_CASE("the same picture has the same mark, and a changed pixel another", "[taskbar]") {

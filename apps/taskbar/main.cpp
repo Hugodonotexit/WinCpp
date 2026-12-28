@@ -395,9 +395,9 @@ void hold_strip() {
         return;
     }
     const bool held = std::find(g_held.begin(), g_held.end(), screen) != g_held.end();
-    // the dock floats over the windows and keeps nothing free; a strip a bar before it cut (this program in another
-    // look, or one that was ended) is given back
-    const LONG wanted = monitor.rcMonitor.bottom - (g_dock ? 0 : strip_height());
+    // the dock floats over the windows and keeps only a hair free; a strip a bar before it cut (this program in
+    // another look, or one that was ended) is given back
+    const LONG wanted = monitor.rcMonitor.bottom - tb::kept_free(g_dock, strip_height());
     const bool left_over = g_dock && monitor.rcWork.bottom < wanted && monitor.rcWork.bottom >= wanted - px(64);
     if (monitor.rcWork.bottom > wanted || left_over || (held && monitor.rcWork.bottom != wanted)) {
         RECT work = monitor.rcWork;
@@ -485,7 +485,7 @@ void take_place() {
         bar.uEdge = ABE_BOTTOM;
         bar.rc = r;
         SHAppBarMessage(ABM_QUERYPOS, &bar);
-        bar.rc.top = bar.rc.bottom - (g_dock ? 0 : strip_height()); // the dock floats: it asks for no strip
+        bar.rc.top = bar.rc.bottom - tb::kept_free(g_dock, strip_height()); // the dock floats: it asks for next to nothing
         SHAppBarMessage(ABM_SETPOS, &bar);
         if (!g_dock) {
             r = bar.rc;
