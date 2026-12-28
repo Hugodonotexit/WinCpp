@@ -1,7 +1,7 @@
 // wincpp-snap: window snapping. It stays in the background; while a window is dragged to the top of a screen a
 // card with layouts drops down there, and letting go over one of its zones puts the window into that part of the
-// screen. Where Windows 11 shows its own such card (Explorer is running and the setting is on) this one keeps out
-// of the way.
+// screen. While Windows 11 shows its own such card (its setting "EnableSnapBar" is on) this one keeps out of the
+// way; the installer turns that setting off.
 
 #include "snapapp.h"
 
@@ -50,11 +50,9 @@ struct {
     return {r.left, r.top, r.right, r.bottom};
 }
 
-/// Windows 11 has a card of its own, drawn by Explorer, unless the user switched it off.
+/// Windows 11 has a card of its own unless it is switched off. It shows also while Explorer is not the shell, so
+/// only the setting counts.
 [[nodiscard]] bool windows_has_its_own() {
-    if (!explorer_has_taskbar()) { // our own taskbar has a window of that class too, for the tray
-        return false; // Explorer is not the shell
-    }
     wchar_t build[16] = {};
     DWORD size = sizeof(build);
     if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber", RRF_RT_REG_SZ, nullptr, build, &size) != ERROR_SUCCESS ||

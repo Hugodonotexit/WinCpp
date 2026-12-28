@@ -28,7 +28,7 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon", key.path + L"\\GameConfigStore", key.path + L"\\GameDVR", key.path + L"\\User Run"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon", key.path + L"\\GameConfigStore", key.path + L"\\GameDVR", key.path + L"\\User Run", key.path + L"\\Advanced"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
@@ -70,6 +70,43 @@ TEST_CASE("install puts the program in place and uninstall removes every trace",
     CHECK_FALSE(std::filesystem::exists(layout.root)); // nothing of WinCpp is left
     CHECK_FALSE(reg_key_exists(layout.app_paths).value());
     CHECK(std::filesystem::exists(layout.source / du().exe)); // the installer's own copy stays
+}
+
+TEST_CASE("window snapping turns Windows' own snap bar off, once, and gives it back", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& snap = *find_component(L"snap");
+    const auto bar = [&layout] { return reg_as_dword(*reg_read(layout.explorer_advanced, Layout::kSnapBar).value()); };
+    REQUIRE(reg_write(layout.explorer_advanced, Layout::kSnapBar, reg_dword(1)));
+    CHECK_FALSE(behind(snap, layout)); // not installed
+
+    { // as an earlier version left it: installed, the bar untouched
+        auto journal = journal::Journal::open(layout.journal(snap));
+        REQUIRE(journal);
+        REQUIRE(journal.value().make_dir(layout.target(snap).parent_path()));
+        REQUIRE(journal.value().put_file(layout.source / snap.exe, layout.target(snap)));
+    }
+    REQUIRE(is_installed(snap, layout));
+    CHECK(behind(snap, layout));
+
+    REQUIRE(install(snap, layout));
+    CHECK(bar() == 0U);
+    CHECK_FALSE(behind(snap, layout));
+
+    REQUIRE(reg_write(layout.explorer_advanced, Layout::kSnapBar, reg_dword(1))); // the user wants Windows' bar
+    REQUIRE(install(snap, layout)); // an update leaves that alone
+    CHECK(bar() == 1U);
+    REQUIRE(reg_write(layout.explorer_advanced, Layout::kSnapBar, reg_dword(0)));
+
+    REQUIRE(uninstall(snap, layout));
+    CHECK(bar() == 1U);
+    CHECK_FALSE(std::filesystem::exists(layout.root));
+
+    REQUIRE(reg_delete_value(layout.explorer_advanced, Layout::kSnapBar)); // as on a fresh Windows
+    REQUIRE(install(snap, layout));
+    CHECK(bar() == 0U);
+    REQUIRE(uninstall(snap, layout));
+    CHECK_FALSE(reg_read(layout.explorer_advanced, Layout::kSnapBar).value());
 }
 
 TEST_CASE("game recording goes off without a program and comes back as it was", "[install][system]") {

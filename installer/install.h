@@ -42,6 +42,9 @@ struct Layout {
     std::wstring winlogon_key; // "Winlogon": its value "Shell" names the program Windows starts as the shell at sign-in
     std::wstring game_store, game_capture; // the user's two keys that say whether Windows records games
     std::wstring user_run; // the user's own "Run" list: Settings puts its night light there
+    std::wstring explorer_advanced; // the user's Explorer settings: whether Windows shows its own snap bar is one of them
+
+    static constexpr const wchar_t* kSnapBar = L"EnableSnapBar"; // in explorer_advanced; not there: on
 
     /// In Program Files on purpose: the elevated uninstall replays the journal, so a file a user could edit
     /// would be a way to write any HKLM value.

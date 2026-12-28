@@ -246,6 +246,15 @@ bool game_bar_there(const Component& openwith, const Layout& layout) {
     return false;
 }
 
+/// Whether an install turned Windows' own snap bar off already. Once only: a user who turns it on again keeps it.
+bool snap_bar_done(const journal::Journal& journal) {
+    const auto entries = journal.entries();
+    return entries && std::any_of(entries.value().begin(), entries.value().end(), [](const journal::Entry& entry) {
+        const auto* reg = std::get_if<journal::RegEntry>(&entry);
+        return reg != nullptr && reg->name == Layout::kSnapBar;
+    });
+}
+
 Result<void> apply(journal::Journal& journal, const Component& c, const Layout& layout) {
     if (c.id == L"gamerecording") {
         for (const auto& [key, name] : layout.game_recording()) {
@@ -299,6 +308,12 @@ Result<void> apply(journal::Journal& journal, const Component& c, const Layout& 
         // keeps what was there, so another replacement's value (Process Explorer writes the same one) comes back
         // on uninstall. Last, after the file: with the value set and no exe, Ctrl+Shift+Esc would start nothing.
         return journal.set_reg(layout.task_manager_key(), L"Debugger", reg_sz(L"\"" + target.native() + L"\""));
+    }
+    if (c.id == L"snap" && !snap_bar_done(journal)) {
+        // Windows' bar and ours would both come down at the top of the screen; ours stays away while that one is on
+        if (const auto r = journal.set_reg(layout.explorer_advanced, Layout::kSnapBar, reg_dword(0)); !r) {
+            return r;
+        }
     }
     drop_old_start(c, layout, target);
     return register_starts(journal, c, layout, target);
@@ -539,6 +554,10 @@ bool behind(const Component& c, const Layout& layout) {
         const auto now = reg_read(layout.kept_off_key(c), L"Debugger");
         return now && !now.value();
     }
+    if (c.id == L"snap" && is_installed(c, layout)) {
+        const auto journal = journal::Journal::open(layout.journal(c));
+        return journal && !snap_bar_done(journal.value());
+    }
     if (c.id != L"files") {
         return false;
     }
@@ -556,7 +575,7 @@ Layout system_layout() {
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
         LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true,
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon)", LR"(HKCU\System\GameConfigStore)", LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR)",
-        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Run)"};
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced)"};
 }
 
 std::wstring shell_command(const std::filesystem::path& exe) {
@@ -632,6 +651,7 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
         steps.push_back(tf<Text::inst_step_signin_task>(Layout::kClipTask));
     }
     if (c.id == L"snap") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.explorer_advanced + L"\\" + Layout::kSnapBar + L" = 0"));
         steps.push_back(tf<Text::inst_step_signin_task>(Layout::kSnapTask));
     }
     if (c.id == L"switch") {

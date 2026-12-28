@@ -72,7 +72,7 @@ Some add more, and `--dry-run` says so:
 | `taskmgr` | a registry value that hands Ctrl+Shift+Esc and every other start of Windows' Task Manager to `wincpp-taskmgr` |
 | `files` | registry values for your user that open folders, drives and new Explorer windows other programs ask for in `wincpp-files`; a browser's upload box is Windows' own and stays |
 | `clip` | the scheduled task `\WinCpp\Clipboard history`: the clipboard history starts at sign-in |
-| `snap` | the scheduled task `\WinCpp\Window snapping`: window snapping starts at sign-in |
+| `snap` | the scheduled task `\WinCpp\Window snapping`: window snapping starts at sign-in; `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced`, value `EnableSnapBar` = 0: Windows' own snap bar stays away, so only one shows (Settings › Multitasking turns it on again; ours then keeps out of the way) |
 | `switch` | the scheduled task `\WinCpp\Window switcher`: the window switcher starts at sign-in |
 | `volume` | the scheduled task `\WinCpp\Volume bar`: the volume bar starts at sign-in |
 | `openwith` | registry values for your user: files of a kind no program is registered for open `wincpp-openwith`, and, where Xbox Game Bar is not installed, so do its links `ms-gamebar:` and `ms-gamingoverlay:`, which it ends without a window |
