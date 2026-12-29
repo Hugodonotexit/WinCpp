@@ -41,6 +41,9 @@ These change the live system:
   `wincpp-snip` without `--stay` or `--to <file>` (replaces the clipboard and writes into Pictures\Screenshots),
   `wincpp-snap` without `--stay` (moves other programs' windows), `wincpp-switch` without `--stay` (takes Alt+Tab
   and brings other programs' windows to the front), `wincpp-volume` without `--stay` (takes the volume keys).
+- `wincpp-ext install`, `remove`, `on`, `off` or `update` with the real profile: they change the extensions the running
+  taskbar and file manager use, and what they install runs programs. With `APPDATA` and `LOCALAPPDATA` set to a scratch
+  folder for the process they are fine; `list` and `check <folder>` always are.
 - "Open" in `wincpp-openwith` starts a program, and its "Always open" tick writes under `HKCU\Software\Classes`.
 
 Do not bypass UAC. Opening a window to look at it is fine: `wincpp-taskbar` without options is a preview strip

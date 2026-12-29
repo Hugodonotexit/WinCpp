@@ -8,5 +8,5 @@ wincpp_target_defaults(wincpp-taskbar-inputs)
 target_include_directories(wincpp-taskbar-inputs PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(wincpp-taskbar-inputs PUBLIC wincpp-common PRIVATE user32 imm32 ole32 oleaut32 shlwapi advapi32 uuid)
 
-wincpp_add_exe(wincpp-taskbar WIN32 main.cpp startmenu.cpp)
-target_link_libraries(wincpp-taskbar PRIVATE wincpp-taskbar-core wincpp-taskbar-inputs wincpp-ui shell32 dwmapi ole32 oleaut32 comctl32 powrprof)
+wincpp_add_exe(wincpp-taskbar WIN32 main.cpp startmenu.cpp widgets.cpp)
+target_link_libraries(wincpp-taskbar PRIVATE wincpp-taskbar-core wincpp-taskbar-inputs wincpp-ext-core wincpp-ui shell32 dwmapi ole32 oleaut32 comctl32 powrprof)

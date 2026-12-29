@@ -45,6 +45,7 @@ constexpr Component kComponents[] = {
     {L"snap", L"wincpp-snap.exe", Text::comp_snap},
     {L"switch", L"wincpp-switch.exe", Text::comp_switch},
     {L"volume", L"wincpp-volume.exe", Text::comp_volume},
+    {L"ext", L"wincpp-ext.exe", Text::comp_ext},
     {L"openwith", L"wincpp-openwith.exe", Text::comp_openwith},
     {L"updates", L"wincpp-installer.exe", Text::comp_updates},
     {L"taskbar", L"wincpp-taskbar.exe", Text::comp_taskbar},
@@ -144,7 +145,7 @@ std::wstring_view start_task(std::wstring_view id) {
 }
 
 bool one_of_starts(std::wstring_view id) {
-    return id == L"shell" || !start_task(id).empty();
+    return id == L"shell" || id == L"settings" || !start_task(id).empty();
 }
 
 /// The `Run` value of this component from a version up to 0.2.1 goes, if it is still that one.
@@ -162,7 +163,7 @@ void drop_old_start(const Component& c, const Layout& layout, const std::filesys
     }
 }
 
-/// What starts a program at sign-in. Apart from the file, so that an update, which only swaps files, can bring an
+/// What starts a program at sign-in, and Settings from a link. Apart from the file, so that an update, which only swaps files, can bring an
 /// older install's entries up to date (refresh_starts).
 Result<void> register_starts(journal::Journal& journal, const Component& c, const Layout& layout, const std::filesystem::path& target) {
     if (const std::wstring_view task = start_task(c.id); !task.empty()) {
@@ -177,6 +178,14 @@ Result<void> register_starts(journal::Journal& journal, const Component& c, cons
         // desktop never come up. The journal keeps the value that was there. Last, after the file: with the value
         // set and no exe a sign-in would end at a black screen.
         return journal.set_reg(layout.winlogon_key, L"Shell", reg_sz(shell_command(target)));
+    }
+    if (c.id == L"settings") {
+        for (const Layout::ClassValue& one : layout.link_values(c)) {
+            if (const auto r = journal.set_reg(one.key, one.name, reg_sz(one.value)); !r) {
+                return r;
+            }
+        }
+        return {};
     }
     if (c.id == L"updates" && layout.live) {
         return journal.add_system_task(tasks::AtLogon{Layout::kUpdateTask, target.native(), L"autoupdate"});
@@ -526,7 +535,7 @@ std::vector<Layout::FolderCommand> Layout::folder_commands(const Component& file
         {classes + LR"(\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command)", program}};
 }
 
-std::vector<Layout::ClassValue> Layout::open_with_values(const Component& openwith, bool links) const {
+std::vector<Layout::ClassValue> Layout::open_with_values(const Component& openwith, bool game_links) const {
     const std::wstring command = L"\"" + target(openwith).native() + L"\" \"%1\"";
     std::vector<ClassValue> out;
     // "Unknown": a file whose kind nothing is registered for; "Undecided": several programs are, and none was chosen.
@@ -535,7 +544,7 @@ std::vector<Layout::ClassValue> Layout::open_with_values(const Component& openwi
         out.push_back({classes + verb, L"", command});
         out.push_back({classes + verb, L"DelegateExecute", L""});
     }
-    if (links) {
+    if (game_links) {
         for (const wchar_t* link : {LR"(\ms-gamebar)", LR"(\ms-gamingoverlay)"}) {
             out.push_back({classes + link, L"URL Protocol", L""});
             out.push_back({classes + link, L"NoOpenWith", L""}); // not offered as a program to choose
@@ -543,6 +552,10 @@ std::vector<Layout::ClassValue> Layout::open_with_values(const Component& openwi
         }
     }
     return out;
+}
+
+std::vector<Layout::ClassValue> Layout::link_values(const Component& settings) const {
+    return {{links, L"", L"URL:WinCpp"}, {links, L"URL Protocol", L""}, {links + LR"(\shell\open\command)", L"", L"\"" + target(settings).native() + L"\" --link \"%1\""}};
 }
 
 std::vector<std::pair<std::wstring, std::wstring>> Layout::game_recording() const {
@@ -575,7 +588,7 @@ Layout system_layout() {
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options)",
         LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked)", LR"(HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Classes)", start_menu, true,
         LR"(HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon)", LR"(HKCU\System\GameConfigStore)", LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR)",
-        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced)"};
+        LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Run)", LR"(HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced)", LR"(HKLM\SOFTWARE\Classes\wincpp)"};
 }
 
 std::wstring shell_command(const std::filesystem::path& exe) {
@@ -598,6 +611,9 @@ void refresh_starts(const Layout& layout) {
         if (c.id == L"shell") {
             const auto now = reg_read(layout.winlogon_key, L"Shell");
             current = now && now.value() && reg_as_string(*now.value()) == std::optional<std::wstring>(shell_command(target));
+        } else if (c.id == L"settings") {
+            const auto now = reg_read(layout.links, L"URL Protocol");
+            current = now && now.value();
         } else if (layout.live) {
             const auto there = tasks::enabled(start_task(c.id));
             current = there && there.value();
@@ -646,6 +662,9 @@ std::vector<std::wstring> plan(const Component& c, const Layout& layout) {
     if (c.id == L"taskmgr") {
         steps.push_back(tf<Text::inst_step_reg>(layout.task_manager_key() + L"\\Debugger"));
         steps.emplace_back(t(Text::inst_step_taskmgr));
+    }
+    if (c.id == L"settings") {
+        steps.push_back(tf<Text::inst_step_reg>(layout.links));
     }
     if (c.id == L"clip") {
         steps.push_back(tf<Text::inst_step_signin_task>(Layout::kClipTask));

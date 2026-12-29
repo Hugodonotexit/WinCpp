@@ -50,6 +50,7 @@
 #include "barcore.h"
 #include "inputs.h"
 #include "startmenu.h"
+#include "widgets.h"
 
 using namespace wincpp;
 using namespace wincpp::ui;
@@ -60,6 +61,7 @@ namespace {
 constexpr wchar_t kClass[] = L"WinCppTaskbar";
 constexpr UINT kAppBar = WM_APP + 1, kKey = WM_APP + 2; // kKey: the keyboard hook asks for wparam = a KeyAction
 constexpr UINT kBalloon = WM_APP + 3;                    // the card of the notification with the number wparam is gone
+constexpr UINT kWidgets = WM_APP + 4;                    // a widget has another text
 constexpr UINT_PTR kRefresh = 1, kTick = 2, kTip = 3, kGlass = 4, kPeek = 5, kInputLook = 6; // kTip: the mouse rested long enough for a tooltip; kGlass: what is behind the bars may have changed
 constexpr int kHeight = 44, kGap = 4, kStart = 44, kClock = 96, kMinButton = 44, kTrayIcon = 28, kStatus = 34, kBattery = 58, kInput = 40;
 constexpr wchar_t kTrayClass[] = L"Shell_TrayWnd";
@@ -522,8 +524,22 @@ int input_width() {
     return g.input.layout != nullptr ? px(kInput) : 0;
 }
 
+/// How wide the text of each widget is with the room around it, in steps, so that "9%" and "10%" do not move the bar.
+std::vector<int> widget_widths() {
+    std::vector<int> out;
+    if (tb::widgets::shown().empty()) {
+        return out;
+    }
+    const wil::unique_hdc_window dc(GetDC(g.main));
+    const int step = px(12);
+    for (const tb::widgets::Shown& one : tb::widgets::shown()) {
+        out.push_back((text_width(dc.get(), one.text) + px(12) + step - 1) / step * step);
+    }
+    return out;
+}
+
 int side_now() {
-    return tb::side_width(tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width());
+    return tb::side_width(tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width(), widget_widths());
 }
 
 tb::Layout layout_now() {
@@ -540,7 +556,7 @@ tb::SideHit side_at(int x) {
     if (x < left) {
         return {};
     }
-    return tb::side_hit(x - left, tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width());
+    return tb::side_hit(x - left, tray_cells(), g.battery, px(kTrayIcon), px(kStatus), px(kBattery), px(kClock), input_width(), widget_widths());
 }
 
 /// The language of the window that has the keyboard. While the bar or one of its menus has it, the last one stays.
@@ -628,6 +644,8 @@ std::wstring tip_now() {
         const auto shown = tray_shown();
         return static_cast<std::size_t>(g.side.tray) < shown.size() ? shown[static_cast<std::size_t>(g.side.tray)]->tip : std::wstring();
     }
+    case tb::Side::widget:
+        return static_cast<std::size_t>(g.side.tray) < tb::widgets::shown().size() ? tb::widgets::shown()[static_cast<std::size_t>(g.side.tray)].name : std::wstring();
     case tb::Side::input:
         return g.input.name;
     case tb::Side::network:
@@ -1108,6 +1126,15 @@ void paint(Surface& s, const RECT& r, bool background) {
     int x = r.right - px(kGap) - side_now();
     const auto hovered_side = [&](tb::Side side, int tray = 0) { return g.hover.part == tb::Part::clock && g.side == tb::SideHit{side, tray}; };
     int number = 0;
+    const std::vector<int> widths = widget_widths();
+    for (std::size_t i = 0; i < widths.size(); ++i) {
+        const RECT cell{x, top, x + widths[i], bottom};
+        if (hovered_side(tb::Side::widget, static_cast<int>(i))) {
+            s.round(cell, px(6), p.hover);
+        }
+        s.label(tb::widgets::shown()[i].text, cell, p.text, DT_CENTER);
+        x += widths[i];
+    }
     if (g_wishes.tray_menu && tray_cells() != 0) { // the arrow the icons wait behind
         const RECT cell{x, top, x + px(kTrayIcon), bottom};
         if (hovered_side(tb::Side::tray, 0)) {
@@ -1559,6 +1586,10 @@ void input_menu() {
 void side_click(const tb::SideHit& at, bool right) {
     if (at.side == tb::Side::input) {
         input_menu();
+        return;
+    }
+    if (at.side == tb::Side::widget) {
+        tb::widgets::click(static_cast<std::size_t>(at.tray));
         return;
     }
     if (at.side == tb::Side::network || at.side == tb::Side::volume || at.side == tb::Side::clock) {
@@ -2410,11 +2441,17 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == settings_message()) {
         if (!g_bars.empty() && h == g_bars.front().window) {
             apply_look(); // once for all bars
+            tb::widgets::load(h, kWidgets);
         }
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
     switch (msg) {
+    case kWidgets:
+        if (tb::widgets::take()) {
+            refresh(); // a dock is as wide as what is on it
+        }
+        return 0;
     case WM_SIZE:
     case WM_MOVE:
         if (msg == WM_SIZE) {
@@ -2785,6 +2822,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
     tb::start::warm(g.main);
     ShowWindow(g.main, SW_SHOWNOACTIVATE);
     open_other_bars();
+    tb::widgets::load(g.main, kWidgets);
     if (!g.replace && GetEnvironmentVariableW(L"WINCPP_TASKBAR_START", nullptr, 0) != 0) {
         tb::start::toggle(g.main); // for a look at the Start menu without a click
     }
@@ -2793,6 +2831,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    tb::widgets::end();
     // before COM goes: a pointer released after it crashes the process on its way out
     g.speakers.reset();
     g.network.reset();

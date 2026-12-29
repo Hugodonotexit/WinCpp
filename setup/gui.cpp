@@ -698,7 +698,7 @@ void language_picked() {
     if (auto config = load_config(config_path())) {
         config.value().set("general", "language", code);
         if (save_config(config_path(), config.value())) {
-            set_style(current_style()); // writes nothing new, but tells every WinCpp window to read the file again
+            announce_settings(); // tells every WinCpp window to read the file again
         }
     }
     show_page(g.page);

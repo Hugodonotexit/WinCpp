@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -183,16 +184,16 @@ struct TrayClick {
 /// or, for version 4, the position and the message with the id.
 TrayClick tray_click(const TrayIcon& icon, std::uint32_t mouse_message, int x, int y) noexcept;
 
-/// The right side of the bar, from its left edge: tray icons, the input language (`input` wide; 0 for none), then
+/// The right side of the bar, from its left edge: the texts of extensions (`widgets`: how wide each is), tray icons, the input language (`input` wide; 0 for none), then
 /// network, volume, battery, then the clock.
-enum class Side { none, tray, network, volume, battery, clock, input };
+enum class Side { none, tray, network, volume, battery, clock, input, widget };
 struct SideHit {
     Side side = Side::none;
-    int tray = 0;
+    int tray = 0; // which icon, or which widget
     bool operator==(const SideHit&) const = default;
 };
-int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input = 0) noexcept;
-SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input = 0) noexcept;
+int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input = 0, std::span<const int> widgets = {}) noexcept;
+SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input = 0, std::span<const int> widgets = {}) noexcept;
 
 /// The two short lines that stand for what the keyboard types: the language as Windows abbreviates it ("ENG"), and
 /// under it the country ("US"), which tells two layouts of one language apart. For Chinese, Japanese and Korean

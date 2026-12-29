@@ -28,7 +28,7 @@ namespace {
 struct Sandbox {
     test::TempDir dir;
     test::TempKey key;
-    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon", key.path + L"\\GameConfigStore", key.path + L"\\GameDVR", key.path + L"\\User Run", key.path + L"\\Advanced"};
+    Layout layout{dir.path / L"source", dir.path / L"Program Files" / L"WinCpp", key.path + L"\\App Paths", key.path + L"\\Exe Options", key.path + L"\\Blocked", key.path + L"\\Run", key.path + L"\\Classes", dir.path / L"Start Menu", false, key.path + L"\\Winlogon", key.path + L"\\GameConfigStore", key.path + L"\\GameDVR", key.path + L"\\User Run", key.path + L"\\Advanced", key.path + L"\\Links"};
 
     Sandbox() {
         std::filesystem::create_directories(layout.source);
@@ -47,7 +47,7 @@ const Component& du() {
 } // namespace
 
 TEST_CASE("components are found by their name", "[install]") {
-    CHECK(components().size() == 32);
+    CHECK(components().size() == 33);
     REQUIRE(find_component(L"diskmap") != nullptr);
     CHECK(find_component(L"diskmap")->exe == L"wincpp-diskmap.exe");
     CHECK(find_component(L"topbar") == nullptr);
@@ -70,6 +70,23 @@ TEST_CASE("install puts the program in place and uninstall removes every trace",
     CHECK_FALSE(std::filesystem::exists(layout.root)); // nothing of WinCpp is left
     CHECK_FALSE(reg_key_exists(layout.app_paths).value());
     CHECK(std::filesystem::exists(layout.source / du().exe)); // the installer's own copy stays
+}
+
+TEST_CASE("Settings opens the store's links, also after an update from a version without them", "[install][system]") {
+    const Sandbox box;
+    const Layout& layout = box.layout;
+    const Component& settings = *find_component(L"settings");
+    const auto command = [&layout] { return reg_read(layout.links + LR"(\shell\open\command)", L"").value(); };
+    refresh_starts(layout);
+    CHECK_FALSE(command()); // not installed: nothing is written
+    REQUIRE(install(settings, layout));
+    CHECK(reg_as_string(*command()) == L"\"" + layout.target(settings).native() + L"\" --link \"%1\"");
+    CHECK(reg_read(layout.links, L"URL Protocol").value());
+    REQUIRE(reg_delete_tree(layout.links));
+    refresh_starts(layout);
+    CHECK(command());
+    REQUIRE(uninstall(settings, layout));
+    CHECK_FALSE(reg_key_exists(layout.links).value());
 }
 
 TEST_CASE("window snapping turns Windows' own snap bar off, once, and gives it back", "[install][system]") {

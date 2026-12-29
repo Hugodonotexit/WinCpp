@@ -4,6 +4,7 @@
 #include <array>
 #include <cstring>
 #include <cwctype>
+#include <numeric>
 #include <utility>
 
 #include <windows.h>
@@ -398,13 +399,19 @@ TrayClick tray_click(const TrayIcon& icon, std::uint32_t mouse_message, int x, i
     return {icon.callback, icon.id, mouse_message};
 }
 
-int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input) noexcept {
-    return std::max(tray_icons, 0) * icon + std::max(input, 0) + 2 * status + (battery ? battery_width : 0) + clock;
+int side_width(int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input, std::span<const int> widgets) noexcept {
+    return std::max(tray_icons, 0) * icon + std::max(input, 0) + 2 * status + (battery ? battery_width : 0) + clock + std::accumulate(widgets.begin(), widgets.end(), 0);
 }
 
-SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input) noexcept {
+SideHit side_hit(int x, int tray_icons, bool battery, int icon, int status, int battery_width, int clock, int input, std::span<const int> widgets) noexcept {
     if (x < 0 || icon <= 0) {
         return {};
+    }
+    for (std::size_t i = 0; i < widgets.size(); ++i) {
+        if (x < widgets[i]) {
+            return {Side::widget, static_cast<int>(i)};
+        }
+        x -= widgets[i];
     }
     if (x < tray_icons * icon) {
         return {Side::tray, x / icon};

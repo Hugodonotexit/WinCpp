@@ -43,6 +43,7 @@ struct Layout {
     std::wstring game_store, game_capture; // the user's two keys that say whether Windows records games
     std::wstring user_run; // the user's own "Run" list: Settings puts its night light there
     std::wstring explorer_advanced; // the user's Explorer settings: whether Windows shows its own snap bar is one of them
+    std::wstring links; // the key that says what opens "wincpp:" links, for every user: the extension store's Install button
 
     static constexpr const wchar_t* kSnapBar = L"EnableSnapBar"; // in explorer_advanced; not there: on
 
@@ -75,7 +76,9 @@ struct Layout {
     struct ClassValue {
         std::wstring key, name, value;
     };
-    std::vector<ClassValue> open_with_values(const Component& openwith, bool links) const;
+    std::vector<ClassValue> open_with_values(const Component& openwith, bool game_links) const;
+    /// What `settings` writes under `links`.
+    std::vector<ClassValue> link_values(const Component& settings) const;
     /// The scheduled task that runs the search index server as SYSTEM. Only made on the real system.
     static constexpr wchar_t kSearchTask[] = L"\\WinCpp\\Search index";
     static constexpr wchar_t kTaskbarRun[] = L"WinCppTaskbar";

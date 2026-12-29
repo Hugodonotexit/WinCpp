@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace wincpp::ui {
@@ -69,8 +70,23 @@ Style current_style();
 const Palette& palette();
 /// Reads the settings file again now: the style and the language.
 void reload_settings();
-/// Writes the style to the settings file and tells every WinCpp window to repaint.
+/// Writes the style to the settings file and tells every WinCpp window to repaint. Colours of an extension end with it.
 void set_style(Style style);
+/// Tells every WinCpp window to read the settings file again; writes nothing.
+void announce_settings();
+
+// An extension's look is a style with other colours: "palette" and "palette-from" beside "style" in [look]. The colours
+// themselves are kept there, so that a window needs nothing of the extension.
+
+/// Seven colours "#rrggbb", in the order of Palette. Nothing for any other text.
+std::optional<Palette> parse_palette(std::string_view text) noexcept;
+std::string palette_text(const Palette& palette);
+/// `from`: "<extension>/<look>".
+void set_palette(Style base, const Palette& palette, std::string_view from);
+/// Whether the style in use has an extension's colours.
+bool other_colours() noexcept;
+/// Which extension's look is in use; empty for a style of our own.
+std::string palette_from();
 /// The registered window message "settings changed", sent to all top-level windows.
 unsigned settings_message() noexcept;
 

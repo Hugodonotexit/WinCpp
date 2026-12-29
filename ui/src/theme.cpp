@@ -410,7 +410,7 @@ void apply(HWND main) {
     // Not for a window whose title bar continues a strip of its own, nor one without a title bar (their backdrop,
     // if any, is glass: look.h).
     const bool titled = (GetWindowLongPtrW(main, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
-    const bool mica = titled && mica_wanted(current_style()) && GetPropW(main, kStripProp) == nullptr;
+    const bool mica = titled && mica_wanted(current_style()) && !other_colours() && GetPropW(main, kStripProp) == nullptr;
     constexpr DWORD kAsWindows = 0xFFFF'FFFFu; // DWMWA_COLOR_DEFAULT
     const DWORD backdrop = mica ? 2u : 1u;     // 38: DWMSBT_MAINWINDOW (Mica), DWMSBT_NONE
     const bool has_mica = titled && SUCCEEDED(DwmSetWindowAttribute(main, 38, &backdrop, sizeof(backdrop))) && mica;

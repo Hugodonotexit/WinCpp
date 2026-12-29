@@ -2,7 +2,9 @@
 
 #include <wincpp/ui/look.h>
 
+#include <charconv>
 #include <cmath>
+#include <format>
 
 #include <windows.h>
 
@@ -57,7 +59,10 @@ bool windows_light() {
         && value != 0;
 }
 
-Palette palette_now(Style style) {
+Palette palette_now(Style style, const std::optional<Palette>& other) {
+    if (other) {
+        return *other;
+    }
     Palette out = palette_of(style);
     if (is_fluent(style)) {
         std::uint8_t tones[32] = {};
@@ -84,7 +89,10 @@ bool font_installed(const wchar_t* face) {
     return found;
 }
 
+std::optional<Palette> g_other; // the colours an extension gives the style
+
 Style read_style() {
+    g_other.reset();
     wchar_t forced[32] = {};
     // WINCPP_STYLE overrides the file for this process only: to look at a style without switching every window
     const DWORD n = GetEnvironmentVariableW(L"WINCPP_STYLE", forced, static_cast<DWORD>(std::size(forced)));
@@ -93,6 +101,9 @@ Style read_style() {
     }
     const auto config = load_config(config_path());
     const auto named = config ? config.value().get("look", "style") : std::nullopt;
+    if (config) {
+        g_other = parse_palette(config.value().get("look", "palette").value_or(""));
+    }
     return named && !named->empty() ? parse_style(*named) : default_style(windows_light());
 }
 
@@ -198,7 +209,7 @@ Style current_style() {
     const ULONGLONG now = GetTickCount64();
     if (!g_read || now - g_read_at > 1000) {
         g_style = read_style();
-        g_palette = palette_now(g_style);
+        g_palette = palette_now(g_style, g_other);
         g_read = true;
         g_read_at = now;
     }
@@ -217,17 +228,80 @@ void reload_settings() {
     reload_look();
 }
 
-void set_style(Style style) {
+namespace {
+
+void write_look(Style style, std::string_view palette, std::string_view from) {
     auto config = load_config(config_path());
     if (config) {
         config.value().set("look", "style", style_name(style));
+        if (!palette.empty() || config.value().get("look", "palette")) {
+            config.value().set("look", "palette", palette);
+            config.value().set("look", "palette-from", from);
+        }
         (void)save_config(config_path(), config.value());
     }
     g_style = style;
-    g_palette = palette_now(style);
+    g_other = parse_palette(palette);
+    g_palette = palette_now(style, g_other);
     g_read = true;
     g_read_at = GetTickCount64();
+    announce_settings();
+}
+
+} // namespace
+
+void set_style(Style style) {
+    write_look(style, "", "");
+}
+
+void announce_settings() {
     PostMessageW(HWND_BROADCAST, settings_message(), 0, 0);
+}
+
+std::optional<Palette> parse_palette(std::string_view text) noexcept {
+    Colour colours[7] = {};
+    for (std::size_t i = 0; i < std::size(colours); ++i) {
+        if (i != 0) {
+            if (text.empty() || text.front() != ' ') {
+                return std::nullopt;
+            }
+            text.remove_prefix(1);
+        }
+        unsigned value = 0;
+        if (text.size() < 7 || text.front() != '#') {
+            return std::nullopt;
+        }
+        if (const auto [end, ec] = std::from_chars(text.data() + 1, text.data() + 7, value, 16); ec != std::errc() || end != text.data() + 7) {
+            return std::nullopt;
+        }
+        colours[i] = rgb(value >> 16, value >> 8, value);
+        text.remove_prefix(7);
+    }
+    if (!text.empty()) {
+        return std::nullopt;
+    }
+    return Palette{colours[0], colours[1], colours[2], colours[3], colours[4], colours[5], colours[6]};
+}
+
+std::string palette_text(const Palette& p) {
+    std::string out;
+    for (const Colour c : {p.bg, p.line, p.hover, p.active, p.accent, p.text, p.dim}) {
+        out += std::format("{}#{:02x}{:02x}{:02x}", out.empty() ? "" : " ", c & 255u, (c >> 8) & 255u, (c >> 16) & 255u);
+    }
+    return out;
+}
+
+void set_palette(Style base, const Palette& palette, std::string_view from) {
+    write_look(base, palette_text(palette), from);
+}
+
+bool other_colours() noexcept {
+    return g_other.has_value();
+}
+
+std::string palette_from() {
+    const auto config = load_config(config_path());
+    return config && parse_palette(config.value().get("look", "palette").value_or("")) ? config.value().get("look", "palette-from").value_or("") : std::string();
 }
 
 unsigned settings_message() noexcept {

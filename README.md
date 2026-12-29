@@ -70,6 +70,7 @@ The same from a terminal opened as administrator, with `wincpp-setup.exe` from t
 | `switch` | `wincpp-switch` | Window switcher on Alt+Tab, with a picture of every window, where Explorer is not the shell |
 | `volume` | `wincpp-volume` | The bar that shows the volume when a volume key is pressed, and a laptop's brightness where Explorer is not the shell |
 | `openwith` | `wincpp-openwith` | Asks which program opens a file of an unknown kind, in place of "Pick an app"; links to a missing Xbox Game Bar end quietly |
+| `ext` | `wincpp-ext` | Extensions on the command line: looks, right-click commands and taskbar texts made by others, installed from the [extension store](https://wincpp.zetalon.com/extensions/) or GitHub. Settings › Apps › Extensions does the same with a window; [how to write one](docs/extensions.md) |
 | `regedit` | `wincpp-regedit` | Registry editor that backs up before it deletes |
 | `events` | `wincpp-events` | Event viewer |
 | `devices` | `wincpp-devices` | Device manager that protects the devices Windows needs |
@@ -132,6 +133,7 @@ The exes land in `build\release\bin`. Most run from there without installing. Mo
 ## More
 
 - [docs/install.md](docs/install.md): installing, uninstalling, updating, going back to Explorer
+- [docs/extensions.md](docs/extensions.md): installing extensions and writing your own
 - [docs/build.md](docs/build.md): building, testing, the layout of the code and its rules
 - [docs/release.md](docs/release.md): how signed updates work and how a release is made
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md)

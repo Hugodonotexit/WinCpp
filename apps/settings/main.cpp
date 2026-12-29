@@ -48,6 +48,8 @@
 #include "btaudio.h"
 #include "ctxmenu.h"
 #include "display.h"
+#include "extcore.h"
+#include "extensions.h"
 #include "net.h"
 #include "netextras.h"
 #include "machine.h"
@@ -168,7 +170,8 @@ constexpr PageInfo kPageInfo[] = {{st::Page::system, Text::set_system, L"\xE770"
     {st::Page::add, Text::set_add, L"\xE710", Text::set_home_add},
     {st::Page::defaults, Text::set_defaults, L"\xE7AC", Text::set_home_defaults},
     {st::Page::startup, Text::set_startup, L"\xE768", Text::set_home_startup},
-    {st::Page::security, Text::set_security, L"\xE83D", Text::set_home_security}};
+    {st::Page::security, Text::set_security, L"\xE83D", Text::set_home_security},
+    {st::Page::extensions, Text::set_ext, L"\xEA86", Text::set_home_ext}};
 static_assert(std::size(kPageInfo) == st::kPageCount);
 constexpr bool pages_in_order() {
     for (std::size_t i = 0; i < std::size(kPageInfo); ++i) {
@@ -1391,7 +1394,7 @@ void set_video_choice(const livewall::Choice& choice) {
         info(g.main, saved.error().message);
         return;
     }
-    set_style(current_style()); // announces the change: the desktop reads the file again
+    announce_settings(); // the desktop reads the file again
 }
 
 /// The file dialog of Windows, for videos. Nothing when the user gave up.
@@ -1467,7 +1470,8 @@ std::wstring style_title(Style style) {
 std::vector<st::Row> personalization_rows() {
     std::vector<st::Row> rows;
     rows.push_back({st::RowKind::header, L"WinCpp", L"", false, true, 0});
-    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_style)), style_title(current_style()), false, true, kStyle});
+    const std::wstring worn = st::extension_look();
+    rows.push_back({st::RowKind::choice, std::wstring(t(Text::set_style)), worn.empty() ? style_title(current_style()) : worn, false, true, kStyle});
     const std::string code = language_code();
     std::wstring language;
     for (const Language& l : kLanguages) {
@@ -2437,7 +2441,7 @@ void set_language(const char* code) {
         info(g.main, saved.error().message);
         return;
     }
-    set_style(current_style()); // writes nothing new, but announces the change: every WinCpp window reads the file again
+    announce_settings(); // every WinCpp window reads the file again
     retitle();
 }
 
@@ -3076,7 +3080,13 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         return 1;
     }
     const std::wstring_view wanted = arguments != nullptr ? arguments : L"";
-    if (st::wants_home(wanted)) {
+    if (wanted.starts_with(L"--link")) { // a link on the web, so nothing happens without a question
+        g.history = st::History(st::Place(st::Page::extensions));
+        if (const auto id = ext::parse_link(wanted)) {
+            st::more_install(main, *id); // first, so that the page shows that it is busy
+        }
+        open_page(st::Page::extensions);
+    } else if (st::wants_home(wanted)) {
         g.page = st::Page::personalization; // nothing reads Windows until a tile is picked
         show(false);
         show_home_grid(true);

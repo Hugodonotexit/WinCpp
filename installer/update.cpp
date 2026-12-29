@@ -323,7 +323,7 @@ std::string own_version() {
     return WINCPP_VERSION_TEXT;
 }
 
-Result<std::string> fetch(const std::wstring& url, std::size_t max) {
+Result<std::string> fetch(const std::wstring& url, std::size_t max, const wchar_t* accept) {
     const auto bad = [&url](DWORD code) { return Error{tf<Text::upd_download>(url, code)}; };
     URL_COMPONENTS parts = {};
     parts.dwStructSize = sizeof(parts);
@@ -340,7 +340,8 @@ Result<std::string> fetch(const std::wstring& url, std::size_t max) {
     }
     const Internet session(WinHttpOpen(L"wincpp-update", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     const Internet connection(session ? WinHttpConnect(session.get(), host, parts.nPort, 0) : nullptr);
-    const Internet request(connection ? WinHttpOpenRequest(connection.get(), L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr);
+    const wchar_t* kinds[] = {accept, nullptr};
+    const Internet request(connection ? WinHttpOpenRequest(connection.get(), L"GET", path, nullptr, WINHTTP_NO_REFERER, accept != nullptr ? kinds : WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr);
     if (!request) {
         return bad(GetLastError());
     }

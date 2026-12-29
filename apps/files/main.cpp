@@ -37,6 +37,7 @@
 #include <wincpp/config.h>
 #include <wincpp/files.h>
 #include <wincpp/mft.h>
+#include <wincpp/processes.h>
 #include <wincpp/text.h>
 #include <wincpp/utf16.h>
 #include <wincpp/ui/place.h>
@@ -45,6 +46,7 @@
 #include <shlwapi.h>
 
 #include "bin.h"
+#include "extcore.h"
 #include "filecore.h"
 #include "fileops.h"
 #include "packbox.h"
@@ -75,6 +77,7 @@ enum Command : UINT {
     kSortFirst = 1110, // one for each of fm::SortBy
     kColumnFirst = 1120,
     kKindFirst = 1200, // one for each of the "New" menu, only while that menu is open
+    kExtFirst = 1400,  // one for each command of an extension, only while the menu is open
 };
 
 /// The commands of the bar under the address, in the Windows 11 look. The other looks have the menu bar instead.
@@ -2532,6 +2535,41 @@ void command(UINT id) {
     }
 }
 
+struct ExtCommand {
+    std::filesystem::path folder;
+    ext::MenuCommand command;
+};
+
+/// The commands of extensions that are for everything selected, or for the open folder when nothing is.
+std::vector<ExtCommand> ext_commands() {
+    std::vector<const fm::Entry*> picked;
+    for (const std::size_t row : selected_rows()) {
+        if (const fm::Entry* entry = entry_at(row)) {
+            picked.push_back(entry);
+        }
+    }
+    std::vector<ExtCommand> out;
+    for (const ext::Installed& one : ext::in_use()) {
+        for (const ext::MenuCommand& command : one.extension.menu) {
+            const bool fits = picked.empty() ? ext::is_for(command, L"", true) : std::ranges::all_of(picked, [&](const fm::Entry* entry) { return ext::is_for(command, entry->name, entry->folder); });
+            if (fits && out.size() < 100) {
+                out.push_back({one.folder, command});
+            }
+        }
+    }
+    return out;
+}
+
+void run_ext(const ExtCommand& one) {
+    std::vector<std::wstring> paths = selected_paths();
+    if (paths.empty()) {
+        paths.push_back(g.shown);
+    }
+    if (!run_as_desktop_user(ext::command_line(one.folder, one.command.run, paths), one.folder, false)) {
+        info(g.main, io_error(one.command.name, GetLastError()).message);
+    }
+}
+
 /// The right-click menu of the selection, or of the folder when nothing is selected.
 void context_menu(POINT at) {
     const std::size_t picked = selected_rows().size();
@@ -2597,6 +2635,16 @@ void context_menu(POINT at) {
     if (picked == 0 && in_folder && !g_steps.empty()) {
         offer(Text::fm_m_undo, kUndo);
     }
+    const std::vector<ExtCommand> added = in_folder ? ext_commands() : std::vector<ExtCommand>();
+    if (!added.empty()) {
+        if (!lines.empty() && !lines.back().label.empty()) { // "New" ends with a line of its own
+            lines.push_back({});
+        }
+        for (std::size_t i = 0; i < added.size(); ++i) {
+            lines.push_back({added[i].command.name, kExtFirst + static_cast<UINT>(i), false, {}});
+        }
+        lines.push_back({});
+    }
     if (picked == 1 || (picked == 0 && in_folder)) {
         const fm::Entry* entry = picked == 1 ? entry_at(selected_rows().front()) : nullptr;
         const std::wstring folder = picked == 0 ? g.shown : entry != nullptr && entry->folder ? fm::join(g.shown, entry->name) : std::wstring();
@@ -2618,6 +2666,10 @@ void context_menu(POINT at) {
     if (const UINT choice = choose(g.main, lines, at.x, at.y); choice != 0) {
         if (choice >= kKindFirst && choice - kKindFirst < kinds.size()) {
             make_new(kinds[choice - kKindFirst]);
+            return;
+        }
+        if (choice >= kExtFirst && choice - kExtFirst < added.size()) {
+            run_ext(added[choice - kExtFirst]);
             return;
         }
         if (choice != kMore) {

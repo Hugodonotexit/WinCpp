@@ -28,7 +28,7 @@ struct Area {
     std::span<const Page> pages;
 };
 constexpr Page kSystem[] = {Page::display, Page::sound, Page::notify, Page::power, Page::storage, Page::multitask, Page::recovery, Page::about}, kDevices[] = {Page::bluetooth, Page::mouse, Page::keyboard, Page::printers},
-    kNetwork[] = {Page::wifi}, kLooks[] = {Page::taskbar, Page::menu}, kPrograms[] = {Page::apps, Page::add, Page::defaults, Page::startup}, kPrivate[] = {Page::security};
+    kNetwork[] = {Page::wifi}, kLooks[] = {Page::taskbar, Page::menu}, kPrograms[] = {Page::apps, Page::add, Page::defaults, Page::startup, Page::extensions}, kPrivate[] = {Page::security};
 constexpr Area kAreas[] = {{Page::system, kSystem}, {Page::devices, kDevices}, {Page::network, kNetwork}, {Page::personalization, kLooks}, {Page::programs, kPrograms}, {Page::privacy, kPrivate}};
 
 /// "Definitions - KB2267602 (Version 1.421.123.0) - Current" without the bracket that holds a version.
@@ -227,7 +227,7 @@ Page page_for(std::wstring_view argument) {
         {L"notifications", Page::notify}, {L"quiethours", Page::notify}, {L"notify", Page::notify}, {L"multitask", Page::multitask}, {L"clipboard", Page::multitask}, {L"recovery", Page::recovery}, {L"backup", Page::recovery}, {L"mouse", Page::mouse}, {L"devices-touchpad", Page::mouse}, {L"touchpad", Page::mouse},
         {L"typing", Page::keyboard}, {L"devicestyping", Page::keyboard}, {L"devices-typing", Page::keyboard}, {L"printers", Page::printers}, {L"autoplay", Page::printers}, {L"usb", Page::printers}, {L"devices", Page::devices},
         {L"power", Page::power}, {L"battery", Page::power}, {L"storage", Page::storage}, {L"disksandvolumes", Page::storage}, {L"savelocations", Page::storage}, {L"lockscreen", Page::personalization}, {L"personalization", Page::personalization}, {L"colors", Page::personalization},
-        {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"startup", Page::startup}, {L"defaultapps", Page::defaults}, {L"defaults", Page::defaults}, {L"addapps", Page::add}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::programs}, {L"programs", Page::programs},
+        {L"themes", Page::personalization}, {L"look", Page::personalization}, {L"startup", Page::startup}, {L"extensions", Page::extensions}, {L"defaultapps", Page::defaults}, {L"defaults", Page::defaults}, {L"addapps", Page::add}, {L"appsfeatures", Page::apps}, {L"apps", Page::apps}, {L"optionalfeatures", Page::programs}, {L"programs", Page::programs},
         {L"yourinfo", Page::accounts}, {L"accounts", Page::accounts}, {L"signinoptions", Page::accounts}, {L"emailandaccounts", Page::accounts}, {L"otherusers", Page::accounts}, {L"family", Page::accounts}, {L"sync", Page::accounts}, {L"gaming", Page::gaming}, {L"easeofaccess", Page::access}, {L"accessibility", Page::access}, {L"access", Page::access}, {L"privacy", Page::privacy},
         {L"time", Page::time}, {L"dateandtime", Page::time}, {L"regionlanguage", Page::time}, {L"regionformatting", Page::time}, {L"region", Page::time}, {L"language", Page::time}, {L"keyboard-advanced", Page::time}, {L"keyboard", Page::keyboard},
         {L"about", Page::about}, {L"system", Page::system}};

@@ -39,6 +39,7 @@ std::vector<std::uint8_t> directory(std::span<const Entry> entries, std::uint64_
 struct Progress {
     std::atomic<std::uint64_t> total{0}, done{0}; // bytes of the files, unpacked; `total` is 0 until they are counted
     std::atomic<bool> cancel{false};
+    std::uint64_t most = 0; // more bytes than this end it as `cancel` does; 0: no limit. For archives from strangers
 };
 /// How long the rest takes at the pace so far, in seconds; nothing while that would be a guess.
 std::optional<std::uint64_t> seconds_left(std::uint64_t done, std::uint64_t total, std::uint64_t elapsed_ms) noexcept;

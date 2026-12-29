@@ -26,6 +26,8 @@ void more_opened(HWND main, Page page);
 std::optional<Page> more_link(unsigned id) noexcept;
 /// Shows its own lists, questions and errors.
 void more_clicked(HWND main, Page page, unsigned id, POINT at);
+/// Asks about an extension of the store and installs it, as a click on the Extensions page does.
+void more_install(HWND main, const std::string& id);
 void more_slid(Page page, unsigned id, float level);
 /// For kMoreDone and kMoreBright.
 void more_done(HWND main, UINT message, WPARAM wp, LPARAM lp);

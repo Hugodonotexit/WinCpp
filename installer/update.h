@@ -78,7 +78,8 @@ struct Source {
 Source built_in();
 std::string own_version();
 /// The whole file at an https address, at most `max` bytes.
-Result<std::string> fetch(const std::wstring& url, std::size_t max);
+/// `accept`: the kind of answer to ask for, where an address has more than one.
+Result<std::string> fetch(const std::wstring& url, std::size_t max, const wchar_t* accept = nullptr);
 
 struct Outcome {
     std::string version;

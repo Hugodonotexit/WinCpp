@@ -125,6 +125,16 @@ void Config::set(std::string_view section, std::string_view key, std::string_vie
     items_.push_back(Item{std::string(section), std::string(key), std::move(clean)});
 }
 
+std::vector<std::string> Config::sections() const {
+    std::vector<std::string> out;
+    for (const Item& item : items_) {
+        if (std::find(out.begin(), out.end(), item.section) == out.end()) {
+            out.push_back(item.section);
+        }
+    }
+    return out;
+}
+
 Result<Config> load_config(const std::filesystem::path& path) {
     auto text = read_file(path);
     if (!text) {

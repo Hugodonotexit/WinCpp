@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(WinCpp VERSION 0.2.9.2 LANGUAGES CXX RC)
+project(WinCpp VERSION 0.3.0.0 LANGUAGES CXX RC)
 
 # The release build is optimised as a whole program: the linker sees every function of ours and inlines across
 # the libraries. /Ob3 inlines more, /Gw and /Gy let the linker drop and fold what nothing uses.
@@ -48,6 +48,7 @@ add_subdirectory(apps/notepad)
 add_subdirectory(apps/regedit)
 add_subdirectory(apps/events)
 add_subdirectory(apps/files)
+add_subdirectory(apps/ext)
 add_subdirectory(apps/taskbar)
 add_subdirectory(apps/devices)
 add_subdirectory(apps/notify)

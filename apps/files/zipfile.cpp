@@ -44,7 +44,7 @@ struct Source {
 };
 
 bool stopped(const Progress* progress) {
-    return progress != nullptr && progress->cancel;
+    return progress != nullptr && (progress->cancel || (progress->most != 0 && progress->done > progress->most));
 }
 
 void advance(Progress* progress, std::uint64_t bytes) {

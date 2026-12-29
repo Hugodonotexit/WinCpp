@@ -190,6 +190,11 @@ TEST_CASE("the parts of the bar's right side", "[taskbar]") {
     CHECK(side_hit(176, 2, true, 28, 32, 56, 96) == SideHit{Side::clock, 0});
     CHECK(side_hit(120, 2, false, 28, 32, 56, 96) == SideHit{Side::clock, 0}); // no battery: the clock moves up
     CHECK(side_hit(272, 2, true, 28, 32, 56, 96) == SideHit{});
+    const int widgets[] = {48, 60}; // texts of extensions stand before everything else
+    CHECK(side_width(2, true, 28, 32, 56, 96, 0, widgets) == 108 + 56 + 64 + 56 + 96);
+    CHECK(side_hit(47, 2, true, 28, 32, 56, 96, 0, widgets) == SideHit{Side::widget, 0});
+    CHECK(side_hit(48, 2, true, 28, 32, 56, 96, 0, widgets) == SideHit{Side::widget, 1});
+    CHECK(side_hit(108, 2, true, 28, 32, 56, 96, 0, widgets) == SideHit{Side::tray, 0});
     CHECK(side_hit(-1, 2, true, 28, 32, 56, 96) == SideHit{});
     // the input language, 34 wide, stands between the tray and the network
     CHECK(side_width(2, true, 28, 32, 56, 96, 34) == 56 + 34 + 64 + 56 + 96);

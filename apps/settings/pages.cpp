@@ -28,6 +28,7 @@
 #include <wincpp/utf16.h>
 #include <wincpp/ui/ui.h>
 
+#include "extensions.h"
 #include "machine.h"
 #include "mixer.h"
 #include "people.h"
@@ -45,7 +46,7 @@ using namespace wincpp::ui;
 namespace {
 
 constexpr unsigned kQuickFirst = kMoreFirst, kToolFirst = kMoreFirst + 500, kOwnFirst = kMoreFirst + 700, kSenderFirst = kMoreFirst + 1000, kPrinterFirst = kMoreFirst + 1200, kPermissionFirst = kMoreFirst + 1300,
-                   kGameFirst = kMoreFirst + 1400, kKindFirst = kMoreFirst + 1600, kMixerFirst = kMoreFirst + 1700, kFolderFirst = kMoreFirst + 1800, kEnd = kMoreFirst + 1900;
+                   kGameFirst = kMoreFirst + 1400, kKindFirst = kMoreFirst + 1600, kMixerFirst = kMoreFirst + 1700, kFolderFirst = kMoreFirst + 1800, kEnd = kMoreFirst + 1900, kExtensionFirst = kMoreFirst + 2000;
 
 /// Rows that are neither in the table of quick.cpp nor a tool to open.
 enum Own : unsigned {
@@ -1243,6 +1244,9 @@ void own_clicked(HWND main, unsigned id, POINT at) {
 } // namespace
 
 std::vector<Row> more_rows(Page page, wchar_t point) {
+    if (page == Page::extensions) {
+        return extension_rows(kExtensionFirst);
+    }
     std::vector<Row> own = own_rows(page, point), quick = quick_rows(page, kQuickFirst);
     std::vector<Row> rows = own_first(page) ? with_groups(std::move(own), std::move(quick)) : with_groups(std::move(quick), std::move(own));
     return with_groups(std::move(rows), tool_rows(page));
@@ -1269,13 +1273,21 @@ std::optional<Page> more_link(unsigned id) noexcept {
     return id == kLanguages ? std::optional(Page::time) : std::nullopt;
 }
 
+void more_install(HWND main, const std::string& id) {
+    extension_get(main, to_wide(id), later);
+}
+
 void more_clicked(HWND main, Page page, unsigned id, POINT at) {
     const auto failed = [main](std::wstring_view what, unsigned long code) {
         if (code != ERROR_SUCCESS) {
             os_error(main, what, code);
         }
     };
-    if (id < kQuickFirst + quick_count()) {
+    if (id >= kExtensionFirst && id < kExtensionFirst + kExtensionIds) {
+        if (page == Page::extensions) {
+            extension_clicked(main, id - kExtensionFirst, later);
+        }
+    } else if (id < kQuickFirst + quick_count()) {
         failed(quick_name(id - kQuickFirst), quick_clicked(id - kQuickFirst, main, at.x, at.y));
     } else if (id >= kToolFirst && id < kToolFirst + std::size(kTools)) {
         const Tool& tool = kTools[id - kToolFirst];
@@ -1362,7 +1374,7 @@ std::vector<Setting> more_settings() {
         {Text::sq_folders, storage}, {Text::sq_printers, Page::printers}, {Text::sq_add_printer, Page::printers}, {Text::sq_connected, Page::printers}, {Text::sq_picture, personalization}, {Text::sq_accent, personalization}, {Text::sq_lock_picture, personalization},
         {Text::sq_web, defaults}, {Text::sq_mail, defaults}, {Text::sq_microsoft, accounts}, {Text::sq_others, accounts}, {Text::sq_lock_now, accounts}, {Text::sq_graphics_queue, gaming}, {Text::sq_card_group, gaming}, {Text::sq_add_program, gaming}, {Text::sq_place, network},
         {Text::sq_servers, network}, {Text::sq_forget_names, network}, {Text::sq_pause, Page::update}, {Text::sq_newest, Page::update}, {Text::sq_hours, Page::update}, {Text::sq_history, Page::update}, {Text::sq_recovery_menu, recovery}, {Text::sq_card, about}, {Text::sq_board, about},
-        {Text::sq_bios, about}, {Text::sq_installed, about}, {Text::sq_uptime, about}, {Text::sq_rename, about}, {Text::sq_copy, about}};
+        {Text::set_ext_get, extensions}, {Text::set_ext_newer, extensions}, {Text::sq_bios, about}, {Text::sq_installed, about}, {Text::sq_uptime, about}, {Text::sq_rename, about}, {Text::sq_copy, about}};
     for (const auto& [name, page] : kNamed) {
         out.push_back({std::wstring(t(name)), {}, page});
     }

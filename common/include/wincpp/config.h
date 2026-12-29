@@ -25,6 +25,8 @@ public:
 
     std::optional<std::string> get(std::string_view section, std::string_view key) const;
     void set(std::string_view section, std::string_view key, std::string_view value);
+    /// The sections that hold a key, in the order of the file.
+    std::vector<std::string> sections() const;
 
 private:
     struct Item {

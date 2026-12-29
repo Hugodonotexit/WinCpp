@@ -52,9 +52,9 @@ inline bool clickable(const Row& row) noexcept {
 /// under the list of its pages.
 enum class Page {
     system, devices, network, personalization, programs, accounts, time, gaming, access, privacy, update,
-    display, sound, notify, power, storage, multitask, recovery, about, bluetooth, mouse, keyboard, printers, wifi, taskbar, menu, apps, add, defaults, startup, security,
+    display, sound, notify, power, storage, multitask, recovery, about, bluetooth, mouse, keyboard, printers, wifi, taskbar, menu, apps, add, defaults, startup, security, extensions,
 };
-inline constexpr std::size_t kAreaCount = 11, kPageCount = 31;
+inline constexpr std::size_t kAreaCount = 11, kPageCount = 32;
 /// The area a page is in; an area is in itself.
 Page area_of(Page page) noexcept;
 /// The pages of an area, in the order to list them; none for an area that is one page, and for a page in one.

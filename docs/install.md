@@ -75,7 +75,9 @@ Some add more, and `--dry-run` says so:
 | `snap` | the scheduled task `\WinCpp\Window snapping`: window snapping starts at sign-in; `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced`, value `EnableSnapBar` = 0: Windows' own snap bar stays away, so only one shows (Settings › Multitasking turns it on again; ours then keeps out of the way) |
 | `switch` | the scheduled task `\WinCpp\Window switcher`: the window switcher starts at sign-in |
 | `volume` | the scheduled task `\WinCpp\Volume bar`: the volume bar starts at sign-in |
+| `settings` | the key `HKLM\SOFTWARE\Classes\wincpp`: a link `wincpp:extension/<id>`, as the extension store has them, opens Settings, which asks before it installs that extension |
 | `openwith` | registry values for your user: files of a kind no program is registered for open `wincpp-openwith`, and, where Xbox Game Bar is not installed, so do its links `ms-gamebar:` and `ms-gamingoverlay:`, which it ends without a window |
+| `ext` | nothing. The extensions you install, here or in Settings, are in `%LOCALAPPDATA%\WinCpp\extensions` and stay when WinCpp is uninstalled; delete that folder to be rid of them. A look in use is in the settings file |
 | `snip` | a Start menu shortcut; with the WinCpp taskbar, Win+Shift+S starts it |
 | `search` | the scheduled task `\WinCpp\Search index`: the index server, as SYSTEM, at sign-in |
 | `updates` | the scheduled task `\WinCpp\Update`: looks for a signed update, as SYSTEM, at sign-in |
