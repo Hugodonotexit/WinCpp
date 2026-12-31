@@ -111,7 +111,7 @@ LRESULT CALLBACK hot_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
 }
 
 /// One row, drawn by us: the list view's own rows cannot be made higher, and its mark of the chosen row is
-/// Windows' own. Every column's text, the icon of the first, and the mark in the style.
+/// Windows' own. Every column's text, the icon of the first, and the mark in the style. A row with LVIS_CUT is pale.
 void draw_row(const DRAWITEMSTRUCT& d) {
     const HWND list = d.hwndItem;
     const Palette& p = palette();
@@ -121,7 +121,9 @@ void draw_row(const DRAWITEMSTRUCT& d) {
     const RECT row = d.rcItem;
     fill(d.hDC, row, ground);
     list_mark(d.hDC, list, static_cast<int>(d.itemID), fluent ? RECT{row.left + px(4), row.top + 1, row.right - px(4), row.bottom - 1} : row, (d.itemState & ODS_SELECTED) != 0, true);
-    const auto text_colour = static_cast<Colour>(SendMessageW(list, LVM_GETTEXTCOLOR, 0, 0));
+    const auto set_colour = static_cast<Colour>(SendMessageW(list, LVM_GETTEXTCOLOR, 0, 0));
+    const bool pale = (SendMessageW(list, LVM_GETITEMSTATE, d.itemID, LVIS_CUT) & LVIS_CUT) != 0;
+    const Colour full = set_colour == CLR_DEFAULT ? p.text : set_colour, text_colour = pale ? mix(full, ground, 0.5F) : full;
     const HGDIOBJ before = SelectObject(d.hDC, reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0)));
     const HWND header = reinterpret_cast<HWND>(SendMessageW(list, LVM_GETHEADER, 0, 0));
     const int columns = std::max(static_cast<int>(SendMessageW(header, HDM_GETITEMCOUNT, 0, 0)), 1);
@@ -143,7 +145,7 @@ void draw_row(const DRAWITEMSTRUCT& d) {
             int w = 0, h = 0;
             if (icons != nullptr && ImageList_GetIconSize(icons, &w, &h) && SendMessageW(list, LVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&facts)) && facts.iImage >= 0
                 && SendMessageW(list, LVM_GETSUBITEMRECT, static_cast<WPARAM>(item), reinterpret_cast<LPARAM>(&place))) {
-                ImageList_Draw(icons, facts.iImage, d.hDC, place.left + shift, (row.top + row.bottom - h) / 2, ILD_TRANSPARENT);
+                ImageList_DrawEx(icons, facts.iImage, d.hDC, place.left + shift, (row.top + row.bottom - h) / 2, 0, 0, CLR_NONE, CLR_NONE, static_cast<UINT>(pale ? ILD_TRANSPARENT | ILD_BLEND50 : ILD_TRANSPARENT));
             }
             cell.left += shift;
         }
@@ -160,7 +162,7 @@ void draw_row(const DRAWITEMSTRUCT& d) {
         const RECT inside{cell.left + (column == 0 ? px(2) : side), row.top, cell.right - side - (column == columns - 1 ? shift : 0), row.bottom};
         if (inside.right > inside.left) {
             label(d.hDC, std::wstring_view(get.pszText != nullptr ? get.pszText : words, std::min(length, std::size(words) - 1)), inside,
-                text_colour == CLR_DEFAULT ? p.text : text_colour, align | DT_NOPREFIX | DT_END_ELLIPSIS);
+                text_colour, align | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
     }
     SelectObject(d.hDC, before);

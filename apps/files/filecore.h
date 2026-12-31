@@ -104,6 +104,15 @@ bool same_folder(std::wstring_view a, std::wstring_view b) noexcept;
 /// Whether a drop of these files on `folder` would leave everything where it is: all lie in it already, or it is one
 /// of them.
 bool drop_stays(std::span<const std::wstring> paths, std::wstring_view folder);
+/// What a paste into `folder` has to ask about.
+struct PasteSort {
+    std::vector<std::wstring> free;  // no question: a taken name gets " - Copy" (a copy beside itself, a second one of a name)
+    std::vector<std::wstring> taken; // the folder has another one of that name
+    bool operator==(const PasteSort&) const = default;
+};
+/// `clashes`: whether the folder holds something else under the name that `path` could take the place of. Cut files
+/// that lie in the folder already are in neither list.
+PasteSort sort_paste(std::span<const std::wstring> paths, std::wstring_view folder, bool cut, const std::function<bool(const std::wstring& path, const std::wstring& name)>& clashes);
 /// The names in `now` that were not in `before`, as far as they are in `awaited` (any case); all of them with `any`.
 std::vector<std::wstring> arrivals(std::span<const Entry> before, std::span<const Entry> now, std::span<const std::wstring> awaited, bool any);
 /// The way down to a folder for the tree: This PC, the drive or share, then each folder: "", "C:\\", "C:\\Users".
@@ -132,7 +141,9 @@ double used_share(std::uint64_t total, std::uint64_t free_bytes) noexcept;
 /// One thing the file manager did to a file. `from` is where it was (empty for a new folder), `to` where it is now
 /// (empty for a deleted one).
 struct Done {
-    enum class Kind { renamed, made, copied, moved, removed } kind = Kind::made;
+    /// overwrote: put in the place of another, or into a folder that was there. Taking it back would take the
+    /// folder's own files along, and the old file is gone.
+    enum class Kind { renamed, made, copied, moved, removed, overwrote } kind = Kind::made;
     std::wstring from, to;
     bool operator==(const Done&) const = default;
 };
@@ -143,7 +154,8 @@ struct Back {
     std::wstring path, target;
     bool operator==(const Back&) const = default;
 };
-/// Whether the step can be taken back from here: a delete cannot, its files wait in the Recycle Bin.
+/// Whether the step can be taken back from here: a delete cannot, its files wait in the Recycle Bin, and neither can
+/// a step that only overwrote.
 bool can_undo(std::span<const Done> step) noexcept;
 /// The way back, last thing first. Nothing for a step that cannot be undone or that names no usable path.
 std::vector<Back> undo_of(std::span<const Done> step);

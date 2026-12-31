@@ -105,16 +105,8 @@ wil::com_ptr<IDataObject> data_of(std::span<const std::wstring> paths) {
     return data;
 }
 
-/// The files a data object holds; none for what a program would only make when it is dropped.
-std::vector<std::wstring> files_in(IDataObject* data) {
+std::vector<std::wstring> files_of(HDROP drop) {
     std::vector<std::wstring> out;
-    FORMATETC format = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    STGMEDIUM medium = {};
-    if (data == nullptr || FAILED(data->GetData(&format, &medium))) {
-        return out;
-    }
-    const auto free_medium = wil::scope_exit([&medium] { ReleaseStgMedium(&medium); });
-    const auto drop = static_cast<HDROP>(medium.hGlobal);
     const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
     for (UINT i = 0; i < count; ++i) {
         std::wstring path(DragQueryFileW(drop, i, nullptr, 0) + std::size_t{1}, L'\0');
@@ -122,6 +114,17 @@ std::vector<std::wstring> files_in(IDataObject* data) {
         out.push_back(std::move(path));
     }
     return out;
+}
+
+/// The files a data object holds; none for what a program would only make when it is dropped.
+std::vector<std::wstring> files_in(IDataObject* data) {
+    FORMATETC format = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM medium = {};
+    if (data == nullptr || FAILED(data->GetData(&format, &medium))) {
+        return {};
+    }
+    const auto free_medium = wil::scope_exit([&medium] { ReleaseStgMedium(&medium); });
+    return files_of(static_cast<HDROP>(medium.hGlobal));
 }
 
 /// Hands every drop on to the drop target the shell has for the folder under the pointer.
@@ -403,6 +406,33 @@ bool can_paste() {
     return IsClipboardFormatAvailable(CF_HDROP) != FALSE;
 }
 
+std::optional<std::vector<std::wstring>> cut_files() {
+    std::vector<std::wstring> out;
+    if (!IsClipboardFormatAvailable(drop_effect_format()) || !can_paste()) {
+        return out;
+    }
+    if (!OpenClipboard(nullptr)) {
+        return std::nullopt;
+    }
+    const auto close = wil::scope_exit([] { CloseClipboard(); });
+    // both belong to the clipboard: they are only read
+    const HANDLE effect = GetClipboardData(drop_effect_format());
+    if (effect == nullptr || GlobalSize(effect) < sizeof(DWORD)) {
+        return out;
+    }
+    const auto* value = static_cast<const DWORD*>(GlobalLock(effect));
+    const bool cut = value != nullptr && (*value & DROPEFFECT_MOVE) != 0;
+    GlobalUnlock(effect);
+    if (const HANDLE files = cut ? GetClipboardData(CF_HDROP) : nullptr) {
+        out = files_of(static_cast<HDROP>(files));
+    }
+    return out;
+}
+
+void forget_cut() {
+    OleSetClipboard(nullptr);
+}
+
 namespace {
 
 std::wstring path_of(IShellItem* item) {
@@ -436,7 +466,7 @@ class Arrivals : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClas
     HRESULT note(IShellItem* item, HRESULT result, IShellItem* now, bool moved) {
         if (SUCCEEDED(result) && seen.size() < 10000) {
             try {
-                Pasted one{path_of(item), path_of(now), moved};
+                Pasted one{path_of(item), path_of(now), moved, false};
                 if (!one.from.empty() && !one.to.empty()) {
                     seen.push_back(std::move(one));
                 }
@@ -455,6 +485,61 @@ bool move_into(HWND owner, const std::wstring& path, const std::wstring& folder)
     const auto into = item_of(folder);
     return op && item && into && SUCCEEDED(op->MoveItem(item.get(), into.get(), nullptr, nullptr)) && perform(*op);
 }
+
+namespace {
+
+enum class Clash : std::size_t { rename, overwrite, skip }; // in the order of the buttons
+
+/// Whether `folder` holds something else called `name` that `path` could take the place of: a file for a file, a folder
+/// for a folder. The very same one under another path (a mapped drive) is not something else.
+bool clashes(const std::wstring& folder, const std::wstring& path, const std::wstring& name) {
+    const std::wstring there = join(folder, name);
+    const DWORD old = GetFileAttributesW(there.c_str()), fresh = GetFileAttributesW(path.c_str());
+    std::error_code ec;
+    return old != INVALID_FILE_ATTRIBUTES && fresh != INVALID_FILE_ATTRIBUTES && ((old ^ fresh) & FILE_ATTRIBUTE_DIRECTORY) == 0 && !std::filesystem::equivalent(there, path, ec);
+}
+
+/// What to do with the files whose names are taken; nothing when the paste was called off.
+std::optional<Clash> ask_clash(HWND owner, std::span<const std::wstring> taken) {
+    constexpr std::size_t kNamed = 5;
+    std::wstring names;
+    for (std::size_t i = 0; i < std::min(taken.size(), kNamed); ++i) {
+        names += L"\n" + std::wstring(leaf_of(taken[i]));
+    }
+    if (taken.size() > kNamed) {
+        names += L"\n\x2026";
+    }
+    const bool one = taken.size() == 1;
+    const bool folders = std::any_of(taken.begin(), taken.end(), [](const std::wstring& path) { return (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_DIRECTORY) != 0; });
+    const std::wstring answers[] = {std::wstring(t(Text::fm_clash_rename)), std::wstring(t(folders ? Text::fm_clash_merge : Text::fm_clash_overwrite)), std::wstring(t(Text::fm_clash_skip))};
+    const auto picked = ui::ask(owner, t(Text::fm_clash_title), one ? tf<Text::fm_clash_one>(leaf_of(taken.front())) : tf<Text::fm_clash_many>(taken.size()) + names, answers);
+    return picked ? std::optional(static_cast<Clash>(*picked)) : std::nullopt;
+}
+
+/// One run of the shell's copying or moving.
+bool put(HWND owner, IDataObject* data, IShellItem* into, bool move, bool over, std::vector<Pasted>* done) {
+    // over: the user has just said so, for these files. Otherwise nothing is written over, whatever comes up meanwhile
+    const auto op = operation(owner, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | static_cast<DWORD>(over ? FOF_NOCONFIRMATION : FOF_RENAMEONCOLLISION));
+    if (!op || data == nullptr) {
+        return false;
+    }
+    const auto arrivals = done != nullptr ? Microsoft::WRL::Make<Arrivals>() : nullptr;
+    DWORD cookie = 0;
+    const bool watched = arrivals && SUCCEEDED(op->Advise(arrivals.Get(), &cookie));
+    const HRESULT queued = move ? op->MoveItems(data, into) : op->CopyItems(data, into);
+    const bool ok = SUCCEEDED(queued) && perform(*op);
+    if (watched) {
+        op->Unadvise(cookie);
+        // what arrived is told even when the user stopped half way: that half can be undone too
+        for (Pasted& one : arrivals->seen) {
+            one.over = over;
+            done->push_back(std::move(one));
+        }
+    }
+    return ok;
+}
+
+} // namespace
 
 bool paste(HWND owner, const std::wstring& folder, std::vector<Pasted>* done) {
     wil::com_ptr<IDataObject> data;
@@ -477,24 +562,35 @@ bool paste(HWND owner, const std::wstring& folder, std::vector<Pasted>* done) {
         }
         ReleaseStgMedium(&medium);
     }
-    // a copy into the folder it came from gets "name - Copy" instead of a question
-    const auto op = operation(owner, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOF_RENAMEONCOLLISION);
     const auto into = item_of(folder);
-    if (!op || !into) {
+    if (!into) {
         return false;
     }
-    const auto arrivals = done != nullptr ? Microsoft::WRL::Make<Arrivals>() : nullptr;
-    DWORD cookie = 0;
-    const bool watched = arrivals && SUCCEEDED(op->Advise(arrivals.Get(), &cookie));
-    const HRESULT queued = move ? op->MoveItems(data.get(), into.get()) : op->CopyItems(data.get(), into.get());
-    const bool ok = SUCCEEDED(queued) && perform(*op);
-    if (watched) {
-        op->Unadvise(cookie);
-        // what arrived is told even when the user stopped half way: that half can be undone too
-        *done = std::move(arrivals->seen);
-    }
-    if (!ok) {
-        return false;
+    const std::vector<std::wstring> paths = files_in(data.get());
+    PasteSort sorted = sort_paste(paths, folder, move, [&folder](const std::wstring& path, const std::wstring& name) { return clashes(folder, path, name); });
+    if (sorted.free.size() == paths.size()) {
+        // as the clipboard has them: files of the Recycle Bin get their names back that way
+        if (!put(owner, data.get(), into.get(), move, false, done)) {
+            return false;
+        }
+    } else {
+        bool over = false;
+        if (!sorted.taken.empty()) {
+            const auto answer = ask_clash(owner, sorted.taken);
+            if (!answer) {
+                return false;
+            }
+            over = *answer == Clash::overwrite;
+            if (*answer == Clash::rename) {
+                sorted.free.insert(sorted.free.end(), sorted.taken.begin(), sorted.taken.end());
+            }
+        }
+        if (!over && sorted.free.empty()) {
+            return false; // all skipped, or cut and pasted where they are: they stay on the clipboard
+        }
+        if ((over && !put(owner, data_of(sorted.taken).get(), into.get(), move, true, done)) || (!sorted.free.empty() && !put(owner, data_of(sorted.free).get(), into.get(), move, false, done))) {
+            return false;
+        }
     }
     if (move) {
         OleSetClipboard(nullptr); // cut files are pasted once

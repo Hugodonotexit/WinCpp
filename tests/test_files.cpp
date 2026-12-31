@@ -496,6 +496,31 @@ TEST_CASE("a drop that would change nothing is seen", "[files]") {
     CHECK(!fm::drop_stays(Paths{}, L"C:\\a"));
 }
 
+TEST_CASE("a paste asks about names that are taken by something else") {
+    using Paths = std::vector<std::wstring>;
+    const auto taken = [](const std::wstring&, const std::wstring& name) { return iequals(name, L"a.txt") || iequals(name, L"b.txt"); };
+    const auto sorted = [&taken](const Paths& paths, bool cut) { return fm::sort_paste(paths, L"C:\\to", cut, taken); };
+    CHECK(sorted(Paths{L"C:\\x\\a.txt", L"C:\\x\\new.txt"}, false) == fm::PasteSort{{L"C:\\x\\new.txt"}, {L"C:\\x\\a.txt"}});
+    CHECK(sorted(Paths{L"C:\\x\\a.txt"}, true) == fm::PasteSort{{}, {L"C:\\x\\a.txt"}});
+    // two of one name: the second never writes over the first
+    CHECK(sorted(Paths{L"C:\\x\\a.txt", L"C:\\y\\A.TXT", L"C:\\y\\b.txt"}, false) == fm::PasteSort{{L"C:\\y\\A.TXT"}, {L"C:\\x\\a.txt", L"C:\\y\\b.txt"}});
+    // where they are already: a copy gets another name, cut files stay
+    CHECK(sorted(Paths{L"c:\\TO\\a.txt"}, false) == fm::PasteSort{{L"c:\\TO\\a.txt"}, {}});
+    CHECK(sorted(Paths{L"C:\\to\\a.txt"}, true) == fm::PasteSort{});
+    CHECK(sorted(Paths{L"D:\\"}, false) == fm::PasteSort{{L"D:\\"}, {}});
+}
+
+TEST_CASE("what was overwritten is left alone by undo") {
+    using fm::Back;
+    using fm::Done;
+    const std::vector<Done> only{{Done::Kind::overwrote, L"D:\\src\\one", L"C:\\a\\one"}};
+    CHECK(!fm::can_undo(only));
+    CHECK(fm::undo_of(only).empty());
+    const std::vector<Done> mixed{{Done::Kind::overwrote, L"D:\\src\\one", L"C:\\a\\one"}, {Done::Kind::moved, L"D:\\src\\two", L"C:\\a\\two"}};
+    CHECK(fm::can_undo(mixed));
+    CHECK(fm::undo_of(mixed) == std::vector<Back>{{Back::Kind::move, L"C:\\a\\two", L"D:\\src"}});
+}
+
 TEST_CASE("what arrived in a folder is told from what was there", "[files]") {
     const std::vector<fm::Entry> before{file(L"a.txt"), file(L"B.txt")}, now{file(L"A.TXT"), file(L"b.txt"), file(L"c.txt"), file(L"d.txt")};
     const std::vector<std::wstring> awaited{L"C.txt", L"a.txt"};

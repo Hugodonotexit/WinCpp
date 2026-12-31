@@ -176,6 +176,9 @@ std::optional<std::filesystem::path> open_file(HWND owner, std::wstring_view fil
 std::optional<std::filesystem::path> save_file(HWND owner, const std::filesystem::path& initial, std::wstring_view filter);
 /// A modal one-line input box. No value when cancelled.
 std::optional<std::wstring> prompt(HWND owner, std::wstring_view title, std::wstring_view initial);
+/// A question with an answer on each button, one under the other, and Cancel below them. The first one has the
+/// keyboard. The value is the answer's index; nothing when it was cancelled.
+std::optional<std::size_t> ask(HWND owner, std::wstring_view title, std::wstring_view question, std::span<const std::wstring> answers);
 /// Which items hold every typed word, in any case and with or without accents, in their own order.
 std::vector<std::size_t> matching(std::span<const std::wstring> items, std::wstring_view typed);
 /// A list too long for pick(): a modal dialog with the list and a box that narrows it to what is typed. The value

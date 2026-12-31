@@ -73,6 +73,20 @@ void end_modal(HWND h, HWND owner) {
     }
 }
 
+constexpr UINT kFirstAnswer = 300;
+
+LRESULT CALLBACK ask_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_COMMAND && HIWORD(wp) == BN_CLICKED && LOWORD(wp) >= kFirstAnswer) {
+        SetWindowLongPtrW(h, GWLP_USERDATA, LOWORD(wp) - kFirstAnswer);
+        g_answer = Answer::ok;
+        return 0;
+    }
+    if (msg == WM_COMMAND && LOWORD(wp) == IDOK) {
+        return 0; // no such button: Enter without one that has the keyboard
+    }
+    return prompt_proc(h, msg, wp, lp);
+}
+
 constexpr UINT kListSearch = 200, kListItems = 201;
 
 /// The dialog of pick_from_list while it is open.
@@ -207,6 +221,41 @@ std::optional<std::wstring> prompt(HWND owner, std::wstring_view title, std::wst
     std::optional<std::wstring> out;
     if (run_modal(h, owner, edit)) {
         out = text(edit);
+    }
+    end_modal(h, owner);
+    return out;
+}
+
+std::optional<std::size_t> ask(HWND owner, std::wstring_view title, std::wstring_view question, std::span<const std::wstring> answers) {
+    const HWND h = window(L"WinCppAsk", title, 440, 200, ask_proc, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
+    if (h == nullptr) {
+        return std::nullopt;
+    }
+    const int side = px(20), wide = static_cast<int>(client(h).cx) - 2 * side, high = px(34), step = high + px(8);
+    RECT words = {0, 0, wide, 0};
+    {
+        const wil::unique_hdc_window dc = wil::GetDC(h);
+        const auto font = wil::SelectObject(dc.get(), ui_font());
+        DrawTextW(dc.get(), question.data(), static_cast<int>(question.size()), &words, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+    }
+    int y = px(18);
+    place(ctl(h, L"STATIC", question, SS_LEFT | SS_NOPREFIX | SS_EDITCONTROL, 0, 0), side, y, wide, words.bottom + px(4));
+    y += words.bottom + px(18);
+    HWND first = nullptr;
+    for (std::size_t i = 0; i < answers.size(); ++i, y += step) {
+        const HWND button = ctl(h, L"BUTTON", answers[i], WS_TABSTOP | (i == 0 ? BS_DEFPUSHBUTTON : 0), 0, kFirstAnswer + static_cast<UINT>(i));
+        place(button, side, y, wide, high);
+        first = first != nullptr ? first : button;
+    }
+    const HWND cancel = ctl(h, L"BUTTON", t(Text::ui_cancel), WS_TABSTOP, 0, IDCANCEL);
+    place(cancel, side, y, wide, high);
+    RECT all = {};
+    GetWindowRect(h, &all);
+    const int frame = all.bottom - all.top - static_cast<int>(client(h).cy);
+    SetWindowPos(h, nullptr, 0, 0, all.right - all.left, frame + y + high + px(18), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    std::optional<std::size_t> out;
+    if (run_modal(h, owner, first != nullptr ? first : cancel)) {
+        out = static_cast<std::size_t>(GetWindowLongPtrW(h, GWLP_USERDATA));
     }
     end_modal(h, owner);
     return out;

@@ -24,13 +24,18 @@ bool new_folder(HWND owner, const std::wstring& folder, const std::wstring& name
 bool to_clipboard(std::span<const std::wstring> paths, bool cut);
 /// Whether the clipboard holds files.
 bool can_paste();
-/// One file or folder a paste put into the folder.
+/// The files on the clipboard that were cut, here or in Explorer, and wait to be pasted. Nothing at all while another
+/// program holds the clipboard: ask again.
+std::optional<std::vector<std::wstring>> cut_files();
+/// Takes cut files off the clipboard: they stay where they are.
+void forget_cut();
+/// One file or folder a paste put into the folder. `over`: in the place of another, or into a folder of that name.
 struct Pasted {
     std::wstring from, to;
-    bool moved = false;
+    bool moved = false, over = false;
 };
-/// Copies the clipboard's files into `folder`, or moves them when they were cut. `done`, when given, gets what
-/// arrived there, for undo.
+/// Copies the clipboard's files into `folder`, or moves them when they were cut. Where the folder has another file of
+/// a name it asks: rename the new one, overwrite, or skip. `done`, when given, gets what arrived there, for undo.
 bool paste(HWND owner, const std::wstring& folder, std::vector<Pasted>* done = nullptr);
 /// Moves one file or folder into `folder`.
 bool move_into(HWND owner, const std::wstring& path, const std::wstring& folder);

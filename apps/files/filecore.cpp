@@ -382,6 +382,23 @@ bool drop_stays(std::span<const std::wstring> paths, std::wstring_view folder) {
     });
 }
 
+PasteSort sort_paste(std::span<const std::wstring> paths, std::wstring_view folder, bool cut, const std::function<bool(const std::wstring& path, const std::wstring& name)>& clashes) {
+    PasteSort out;
+    for (const std::wstring& path : paths) {
+        if (const auto home = parent_of(path); home && !home->empty() && same_folder(*home, folder)) {
+            if (!cut) {
+                out.free.push_back(path);
+            }
+            continue;
+        }
+        const std::wstring name(leaf_of(path));
+        // of two with one name only the first may take the place: the second would write over the first
+        const bool second = std::any_of(out.taken.begin(), out.taken.end(), [&name](const std::wstring& one) { return iequals(leaf_of(one), name); });
+        (!second && clashes(path, name) ? out.taken : out.free).push_back(path);
+    }
+    return out;
+}
+
 std::vector<std::wstring> arrivals(std::span<const Entry> before, std::span<const Entry> now, std::span<const std::wstring> awaited, bool any) {
     const auto lower = [](std::wstring_view name) {
         std::wstring out(name);
@@ -553,7 +570,8 @@ bool own_icon(std::wstring_view extension) noexcept {
 namespace wincpp::files {
 
 bool can_undo(std::span<const Done> step) noexcept {
-    return !step.empty() && std::none_of(step.begin(), step.end(), [](const Done& done) { return done.kind == Done::Kind::removed; });
+    return std::none_of(step.begin(), step.end(), [](const Done& done) { return done.kind == Done::Kind::removed; }) &&
+           std::any_of(step.begin(), step.end(), [](const Done& done) { return done.kind != Done::Kind::overwrote; });
 }
 
 std::vector<Back> undo_of(std::span<const Done> step) {

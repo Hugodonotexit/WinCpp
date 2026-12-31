@@ -18,6 +18,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <windows.h>
@@ -67,6 +68,7 @@ constexpr UINT kPictures = WM_APP + 6; // from the thread that makes the picture
 constexpr UINT kChanged = WM_APP + 2; // from the watcher: wParam is the number of the folder it watches
 constexpr UINT kNamed = WM_APP + 7;   // the box for a name lost the focus: lParam is that box
 constexpr UINT_PTR kChangeTimer = 1;
+constexpr UINT_PTR kCutTimer = 3;  // the clipboard was in use when it was to be read
 constexpr UINT_PTR kLateTimer = 2; // once, after the window was drawn: what nobody needs before that
 constexpr UINT kBackId = 1, kForwardId = 2, kUpId = 3, kAddressId = 4, kFilterId = 5, kListId = 6, kStatusId = 7, kTreeId = 8, kMoreId = 9, kPlacesId = 10, kHomeId = 11, kNamingId = 12, kPlusId = 2999, kFirstTabId = 3000;
 enum Command : UINT {
@@ -191,6 +193,7 @@ struct State {
         std::vector<std::wstring> names, arrived;
         ULONGLONG since = 0;
     } awaited;
+    std::unordered_set<std::wstring> cut; // files that were cut and not pasted yet, in lower case: they are pale
     int drop_row = -1; // the folder of the list under files that are dragged
     std::wstring pick;              // started with --pick: the file the picked program's path is written into
     fm::SortBy sort_by = fm::SortBy::name;
@@ -1170,6 +1173,33 @@ RECT mark_place(int row) {
     return {middle - across, r.top - px(1), middle + across, r.top + px(2) + side + px(5) + 2 * line_height() + px(3)};
 }
 
+std::wstring lower(std::wstring path) {
+    CharLowerBuffW(path.data(), static_cast<DWORD>(path.size()));
+    return path;
+}
+
+bool is_cut(const fm::Entry& entry) {
+    return !g.cut.empty() && in_folder_now() && g.cut.contains(lower(fm::join(g.shown, entry.name)));
+}
+
+/// The clipboard changed, by whatever program: cut files are pale in every window, and no longer once they are pasted.
+void read_cut() {
+    KillTimer(g.main, kCutTimer);
+    const auto files = fm::ops::cut_files();
+    if (!files) {
+        SetTimer(g.main, kCutTimer, 60, nullptr);
+        return;
+    }
+    std::unordered_set<std::wstring> cut;
+    for (const std::wstring& path : *files) {
+        cut.insert(lower(path));
+    }
+    if (cut != g.cut) {
+        g.cut = std::move(cut);
+        InvalidateRect(g.list, nullptr, FALSE);
+    }
+}
+
 /// One file in a view without columns.
 void draw_icon(HDC dc, int row) {
     const fm::Entry* entry = entry_at(static_cast<std::size_t>(row));
@@ -1180,6 +1210,8 @@ void draw_icon(HDC dc, int row) {
     const RECT mark = mark_place(row);
     const bool chosen = (ListView_GetItemState(g.list, row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
     const std::wstring name = shown_name(*entry);
+    const bool cut = is_cut(*entry), pale = entry->hidden || cut;
+    const Colour ink = cut ? mix(palette().text, palette().bg, 0.5F) : palette().text;
     const auto before = wil::SelectObject(dc, ui_font());
     int image = 0;
     describe(*entry, image, nullptr);
@@ -1187,8 +1219,8 @@ void draw_icon(HDC dc, int row) {
         list_mark(dc, g.list, row, mark, chosen, true);
         int w = 0, h = 0;
         ImageList_GetIconSize(g.small_icons, &w, &h);
-        ImageList_Draw(g.small_icons, image, dc, mark.left + px(8), (mark.top + mark.bottom - h) / 2, static_cast<UINT>(entry->hidden ? ILD_TRANSPARENT | ILD_BLEND50 : ILD_TRANSPARENT));
-        label(dc, name, {mark.left + px(14) + w, mark.top, mark.right - px(4), mark.bottom}, palette().text, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+        ImageList_DrawEx(g.small_icons, image, dc, mark.left + px(8), (mark.top + mark.bottom - h) / 2, 0, 0, CLR_NONE, CLR_NONE, static_cast<UINT>(pale ? ILD_TRANSPARENT | ILD_BLEND50 : ILD_TRANSPARENT));
+        label(dc, name, {mark.left + px(14) + w, mark.top, mark.right - px(4), mark.bottom}, ink, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
         return;
     }
     const int side = px(fm::picture_size(g.view)), middle = (icon.left + icon.right) / 2, across = static_cast<int>(icon_room().cx) / 2 - px(3);
@@ -1198,7 +1230,7 @@ void draw_icon(HDC dc, int row) {
     list_mark(dc, g.list, row, mark, chosen, false);
     const fm::pictures::Picture* picture = in_folder_now() ? fm::pictures::get(fm::join(g.shown, entry->name), entry->written, side) : nullptr;
     if (picture != nullptr) {
-        fm::pictures::draw(dc, *picture, box, entry->hidden);
+        fm::pictures::draw(dc, *picture, box, pale);
     } else {
         static const wil::com_ptr_nothrow<IImageList> large = [] { // until the picture is there, and for what has none
             wil::com_ptr_nothrow<IImageList> out;
@@ -1207,11 +1239,11 @@ void draw_icon(HDC dc, int row) {
         }();
         int w = 0, h = 0;
         if (large && SUCCEEDED(large->GetIconSize(&w, &h))) {
-            ImageList_Draw(IImageListToHIMAGELIST(large.get()), image, dc, (box.left + box.right - w) / 2, (box.top + box.bottom - h) / 2, ILD_TRANSPARENT);
+            ImageList_DrawEx(IImageListToHIMAGELIST(large.get()), image, dc, (box.left + box.right - w) / 2, (box.top + box.bottom - h) / 2, 0, 0, CLR_NONE, CLR_NONE, static_cast<UINT>(pale ? ILD_TRANSPARENT | ILD_BLEND50 : ILD_TRANSPARENT));
         }
     }
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, palette().text);
+    SetTextColor(dc, ink);
     DrawTextW(dc, name.c_str(), static_cast<int>(name.size()), &words, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | DT_END_ELLIPSIS);
 }
 
@@ -1959,7 +1991,8 @@ void undo() {
     const std::vector<fm::Done> step = std::move(g_steps.back());
     g_steps.pop_back();
     if (!fm::can_undo(step)) {
-        info(g.main, t(Text::fm_undo_deleted));
+        const bool deleted = std::any_of(step.begin(), step.end(), [](const fm::Done& done) { return done.kind == fm::Done::Kind::removed; });
+        info(g.main, t(deleted ? Text::fm_undo_deleted : Text::fm_undo_overwrote));
         return;
     }
     std::vector<std::wstring> to_bin;
@@ -2461,16 +2494,19 @@ void command(UINT id) {
             const bool pasted = fm::ops::paste(g.main, g.shown, &arrived);
             std::vector<fm::Done> step;
             std::vector<std::wstring> names;
+            bool renamed = false; // it came under another name because its own was taken
             for (fm::ops::Pasted& one : arrived) {
                 // what lies inside a pasted folder comes and goes with it
                 if (const auto home = fm::parent_of(one.to); home && fm::same_folder(*home, g.shown)) {
                     names.emplace_back(fm::leaf_of(one.to));
-                    step.push_back({one.moved ? fm::Done::Kind::moved : fm::Done::Kind::copied, std::move(one.from), std::move(one.to)});
+                    renamed = !iequals(fm::leaf_of(one.from), names.back()) && !fm::same_folder(fm::parent_of(one.from).value_or(std::wstring()), g.shown);
+                    step.push_back({one.over ? fm::Done::Kind::overwrote : one.moved ? fm::Done::Kind::moved : fm::Done::Kind::copied, std::move(one.from), std::move(one.to)});
                 }
             }
             remember(std::move(step));
             if (pasted || !arrived.empty()) {
-                show_new(g.shown, std::move(names), false);
+                const bool name_it = renamed && names.size() == 1; // the user can type a better one right away
+                show_new(g.shown, std::move(names), name_it);
             }
         }
         break;
@@ -3044,6 +3080,9 @@ LRESULT CALLBACK list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWO
             id = kNewWindow;
         } else if (control && shift && wp >= L'1' && wp <= L'6') { // as in Windows
             id = kViewFirst + static_cast<UINT>(wp - L'1');
+        } else if (wp == VK_ESCAPE && !g.cut.empty()) {
+            fm::ops::forget_cut();
+            return 0;
         } else if (control && wp == L'L') {
             SetFocus(g.address);
             SendMessageW(g.address, EM_SETSEL, 0, -1);
@@ -3264,6 +3303,7 @@ void create(HWND h) {
     SendMessageW(g.filter, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(t(Text::fm_filter).data()));
     const Column columns[] = {{std::wstring(t(Text::fm_col_name)), kColumnWidths[0]}};
     g.list = virtual_list(h, kListId, columns);
+    ListView_SetCallbackMask(g.list, LVIS_CUT); // the list asks us which files are cut
     // the system's icon list is shared by every program: the list must not destroy it. And it must not paint over the
     // box a name is typed in
     SetWindowLongPtrW(g.list, GWL_STYLE, (GetWindowLongPtrW(g.list, GWL_STYLE) | LVS_SHAREIMAGELISTS | WS_CLIPSIBLINGS) & ~static_cast<LONG_PTR>(LVS_SINGLESEL));
@@ -3382,6 +3422,9 @@ LRESULT notify(const NMHDR* n) {
         }
         if ((info->item.mask & LVIF_IMAGE) != 0) {
             describe(*entry, info->item.iImage, nullptr);
+        }
+        if ((info->item.mask & LVIF_STATE) != 0 && (info->item.stateMask & LVIS_CUT) != 0) {
+            info->item.state = (info->item.state & ~static_cast<UINT>(LVIS_CUT)) | (is_cut(*entry) ? LVIS_CUT : 0U);
         }
     } else if (n->code == LVN_COLUMNCLICK) {
         const fm::SortBy by = g.columns[static_cast<std::size_t>(std::clamp(reinterpret_cast<const NMLISTVIEW*>(n)->iSubItem, 0, static_cast<int>(g.columns.size()) - 1))];
@@ -3605,9 +3648,17 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(h, kLateTimer);
             input_method(true);
             take_drops();
+            AddClipboardFormatListener(h);
+            read_cut();
+        } else if (wp == kCutTimer) {
+            read_cut();
         }
         return 0;
+    case WM_CLIPBOARDUPDATE:
+        read_cut();
+        return 0;
     case WM_DESTROY:
+        RemoveClipboardFormatListener(h);
         for (const HWND window : {g.list, g.places, g.tree, g.home}) {
             fm::ops::refuse_drops(window);
         }
